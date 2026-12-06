@@ -465,7 +465,8 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .u-cluster { margin-left: auto; display: flex; align-items: center; gap: 4px; height: 22px; }
 #app.v .u-chip { position: relative; width: 22px; height: 22px; flex: none; padding: 0; border-radius: 50%; }
 #app.v .u-chip:focus-visible { outline: 2px solid #ffe14a; outline-offset: 1px; }
-#app.v .u-icon, #app.v .u-icon svg { position: absolute; left: 4px; top: 4px; width: 14px; height: 14px; image-rendering: pixelated; pointer-events: none; }
+#app.v .u-icon { position: absolute; left: 4px; top: 4px; width: 14px; height: 14px; pointer-events: none; }
+#app.v .u-icon svg { display: block; position: static; width: 14px; height: 14px; image-rendering: pixelated; }
 #app.v .u-ring { position: absolute; inset: 0; width: 22px; height: 22px; overflow: visible; }
 #app.v .u-ring circle { fill: none; stroke-width: 2; }
 #app.v .u-track { stroke: var(--track); }

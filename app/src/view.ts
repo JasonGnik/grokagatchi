@@ -270,6 +270,14 @@ function clock(mins: number | null, words: boolean): string {
   return rest ? `${hours}h ${rest}m` : `${hours}h`;
 }
 
+function idleAgo(mins: number | null): string {
+  if (mins == null) return "";
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  if (mins < 2880) return `${Math.floor(mins / 60)}h ago`;
+  return `${Math.floor(mins / 1440)}d ago`;
+}
+
 const PROVIDER_META: Record<Provider, { label: string; icon: string }> = {
   codex: { label: "Codex", icon: codexIcon },
   grok: { label: "Grok Build", icon: grokIcon },
@@ -418,7 +426,7 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode:
           `<div class="vemp">${pets ? `<div class="slp">${pets}<i class="zz z1">z</i><i class="zz z2">z</i></div>` : ""}` +
           `<div class="t1">No bots working right now</div>` +
           `<div class="t2">${asleep.length} sleeping</div>` +
-          `${last ? `<div class="t2">Last: ${esc(last.bot)}${ago != null ? `, ${ago < 1 ? "just now" : `${ago} min ago`}` : ""}</div>` : ""}</div>`,
+          `${last ? `<div class="t2">Last: ${esc(last.bot)}${ago != null ? `, ${idleAgo(ago)}` : ""}</div>` : ""}</div>`,
         foot: footer(hint, "main"),
       },
     };
@@ -708,7 +716,7 @@ function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
       const ago = lead.last_activity_at ? onTask(lead.last_activity_at, input.now) : null;
       const state = lead.state === "done" || lead.attention === "finished" ? "done" : "idle";
       const line =
-        ago == null ? "" : ago < 1 ? (state === "done" ? "done just now" : "idle now") : state === "done" ? `done ${clock(ago, false)} ago` : `idle ${clock(ago, false)}`;
+        ago == null ? "" : ago < 1 ? (state === "done" ? "done just now" : "idle now") : state === "done" ? `done ${idleAgo(ago)}` : `idle ${idleAgo(ago).replace(/ ago$/, "")}`;
       const badge = state === "done" ? alertHtml({ ...lead, attention: "finished" }, input.acked) : "";
       return (
         `<button type="button" class="vcot${i === index ? " sel" : ""}" data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" data-tauri-drag-region="false" style="--c:${sprite.color}">` +

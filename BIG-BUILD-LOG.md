@@ -7,3 +7,5 @@
 - Unit 1 complete. Fixed cap label centering, Settings layout, 70%-200% resize checks, removed stale Size/GitHub expectations, saved visual evidence under artifacts/big-build, and passed Rust/app/verify checks; macOS aarch64 DMG remains CI-only from this Linux host.
 - Unit 3 started. Replace the header lightning/bar with provider usage rings from the approved design, add assets, tooltips, screenshots, and verification.
 - Unit 3 complete. Added fixed-order provider usage rings with real Codex limits only, dotted no-limit chips and tooltips, copied design icon assets with license notes, saved screenshots, and passed cargo/app/verify checks.
+- Unit 3b started. Fix usage ring icon centering, show only connected providers, and use humane idle time units.
+- Unit 3b complete. Centered inline provider icons inside rings, verified chip count matches detected providers, changed stale idle text to h/d units, refreshed screenshots, and passed cargo/app/provider/active checks.

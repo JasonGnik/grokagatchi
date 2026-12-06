@@ -939,10 +939,12 @@ async function checkSubs(ctx) {
 
 async function checkLimit(ctx) {
   const { body } = await summaryOf(ctx.instance);
+  const detected = new Set(body.agents.map((agent) => agent.provider));
   const used = Math.round(body.weekly_limit_percent);
   const leftLabel = `${100 - used}% left`;
   const chip = ctx.page.locator(".u-chip[aria-label*='Codex']");
   await chip.waitFor({ timeout: 15000 });
+  if ((await ctx.page.locator(".u-chip").count()) !== detected.size) throw new Error("provider chips do not match detected providers");
   const label = (await chip.getAttribute("aria-label")) ?? "";
   if (!label.includes(leftLabel)) throw new Error(label);
   const arc = await chip.evaluate((el) => getComputedStyle(el).getPropertyValue("--arc").trim());
@@ -1330,9 +1332,18 @@ async function checkProviders(ctx) {
     if (!chipLabels.some((label) => label.includes(word))) throw new Error(`missing chip ${word}: ${chipLabels.join("|")}`);
   }
   if (!chipLabels.some((label) => label.includes("Codex") && label.includes("% left this week"))) throw new Error(chipLabels.join("|"));
+  if (chipLabels.length !== providers.size) throw new Error(`chip count ${chipLabels.length} for providers ${[...providers].join(",")}`);
   for (const word of ["Grok Build", "Claude", "Gemini"]) {
     if (!chipLabels.some((label) => label.includes(word) && label.includes("No limit reported"))) throw new Error(chipLabels.join("|"));
   }
+  const iconFit = await ctx.page.locator(".u-chip").evaluateAll((chips) =>
+    chips.map((chip) => {
+      const ring = chip.getBoundingClientRect();
+      const icon = chip.querySelector(".u-icon svg")?.getBoundingClientRect();
+      return icon ? icon.left >= ring.left + 3 && icon.top >= ring.top + 3 && icon.right <= ring.right - 3 && icon.bottom <= ring.bottom - 3 : false;
+    }),
+  );
+  if (iconFit.some((ok) => !ok)) throw new Error(`provider icon outside ring ${JSON.stringify(iconFit)}`);
   await ctx.page.locator(".u-chip[aria-label*='Codex']").focus();
   if (!(await ctx.page.locator(".u-tip", { hasText: "% left this week" }).isVisible())) throw new Error("Codex tooltip did not show on focus");
   const grokChip = ctx.page.locator(".u-chip[aria-label*='Grok Build']");
@@ -1523,6 +1534,7 @@ async function checkActiveEmpty(ctx) {
   const text = await ctx.page.locator(".lcd").innerText();
   if (!(await ctx.page.locator(".u-chip[aria-label*='Codex'][aria-label*='% left this week']").count())) throw new Error("weekly limit chip is not on the empty screen");
   if (!text.includes("WORKING 0")) throw new Error(text);
+  if (/\b\d+\s+min ago\b/.test(text)) throw new Error(`empty screen uses raw minutes: ${text}`);
   if (await ctx.page.locator(".vtl").count()) throw new Error("a bot tile is on the empty screen");
   await capture(ctx.page, ctx.evidence, "empty");
   return `0 of ${full.body.agents.length} active; weekly ${active.weekly_limit_percent}%`;
