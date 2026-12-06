@@ -136,7 +136,10 @@ mod tests {
         assert!(origin_allowed(Some("http://127.0.0.1:8787"), &[]));
         assert!(!origin_allowed(Some("https://evil.example"), &[]));
         assert!(!origin_allowed(Some("null"), &[]));
-        assert!(origin_allowed(Some("https://friend.example"), &extra(&["friend.example"])));
+        assert!(origin_allowed(
+            Some("https://friend.example"),
+            &extra(&["friend.example"])
+        ));
     }
 
     #[test]
