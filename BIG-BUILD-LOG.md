@@ -9,3 +9,5 @@
 - Unit 3 complete. Added fixed-order provider usage rings with real Codex limits only, dotted no-limit chips and tooltips, copied design icon assets with license notes, saved screenshots, and passed cargo/app/verify checks.
 - Unit 3b started. Fix usage ring icon centering, show only connected providers, and use humane idle time units.
 - Unit 3b complete. Centered inline provider icons inside rings, verified chip count matches detected providers, changed stale idle text to h/d units, refreshed screenshots, and passed cargo/app/provider/active checks.
+- Unit 4 started. Make setup docs/scripts correct for main/v0.1.0 release assets, checksum-first installs, tailnet-only serve, account guidance, and dry-run verification.
+- Unit 4 complete. Updated setup docs for v0.1.0/main release assets, checksum-first server download with cargo fallback only when absent, same-account Tailscale guidance, and verified setup drive plus no-tunnel installer smoke.

@@ -17,7 +17,7 @@ Anyone on the same tailnet can read the feed. Serve is HTTPS on the tailnet (por
 
 ## Steps
 
-1. Confirm you are on the Linux computer where the agents run. `git`, `curl`, `python3`, and `tar` need to be on `PATH`. Rust is not required once a `v*` release exists. Until that tag is published, the script builds from source and needs Rust 1.85 or newer. Install it with rustup, then re-run:
+1. Confirm you are on the Linux computer where the agents run. `git`, `curl`, `python3`, and `tar` need to be on `PATH`. After `v0.1.0` is tagged, Rust is not required for normal installs: the script downloads the prebuilt server asset first, verifies it against `SHA256SUMS`, and only falls back to cargo when that selected release asset is absent. Until that tag is published, or when a release lacks this platform's server asset, the fallback needs Rust 1.85 or newer. Install it with rustup, then re-run:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
@@ -69,7 +69,7 @@ bash scripts/status.sh
 
 Repeat until `tunnel=online` and a `tailnet_url` line is present. Give the human a minute after they say they finished. The watchdog applies serve within about 15 seconds of the node coming online. If `tunnel=online` and there is still no `tailnet_url`, run `bash scripts/install-server.sh` once more and read stdout again. On a brand-new tailnet, Serve and HTTPS certificates may still be off. The human turns both on in the Tailscale admin console. HTTPS certificates are at https://login.tailscale.com/admin/dns . Then run the install again.
 
-6. Send the human the message in [Relay to the user](#relay-to-the-user). The app download is not printed by the script. You always include it.
+6. Send the human the message in [Relay to the user](#relay-to-the-user). The app download is not printed by the script. You always include it, along with `account=` and `tailnet=` from `scripts/status.sh` so they sign the laptop into the same Tailscale account.
 
 Useful flags, all optional:
 
@@ -110,7 +110,7 @@ Node sharing keeps the server on its current account and lets your laptop see th
 
 Or tell me to sign the server in again. I will run `tailscale up --force-reauth` and send you a new link. Open that link while the Tailscale menu shows the account you want.
 
-Download the Grokagatchi app from https://github.com/JasonGnik/grokagatchi/releases/latest (Mac .dmg, Windows .msi or .exe, Linux .AppImage or .deb).
+Download the Grokagatchi app from https://github.com/JasonGnik/grokagatchi/releases/latest . For `v0.1.0`, use the file for your laptop OS from the release assets produced by `.github/workflows/release.yml`: macOS Apple Silicon `.dmg` from `codex-live-popup-aarch64-apple-darwin`, macOS Intel `.dmg` from `codex-live-popup-x86_64-apple-darwin`, Windows `.msi` or `.exe` from `codex-live-popup-x86_64-pc-windows-msvc`, or Linux `.AppImage` / `.deb` from `codex-live-popup-x86_64-unknown-linux-gnu`.
 
 On a Mac, the app is unsigned. Right-click it, choose Open, then Open again. Or run: `xattr -dr com.apple.quarantine "/Applications/Grokagatchi.app"`
 
@@ -184,11 +184,11 @@ The address has to stay on `127.0.0.1`. The tailnet URL does not change. It is s
 
 ### No release binary
 
-If no `v*` tag has been published yet, the script builds with `cargo` (Rust 1.85 or newer) instead of downloading. Install Rust with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` when `cargo` is missing. Publishing binaries is a tag push, described in the README section [Releases](../README.md#releases). Do not invent a tag yourself unless the human asked you to publish a release.
+If no `v*` tag has been published yet, or if the selected release does not have this platform's server asset, the script builds with `cargo` (Rust 1.85 or newer) instead of downloading. A bad checksum, missing `SHA256SUMS`, or an `http://` release base is a refusal and never falls through to cargo. Install Rust with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` when `cargo` is missing. Publishing binaries is a tag push, described in the README section [Releases](../README.md#releases). Do not invent a tag yourself unless the human asked you to publish a release.
 
 ## How the script decides
 
-OS and CPU detection is only in `scripts/platform.sh`. The release asset name is `codex-live-server-<rust-target>`, for example `codex-live-server-x86_64-unknown-linux-gnu` and `codex-live-server-aarch64-unknown-linux-gnu`. The script checks that asset against `SHA256SUMS` from the same release before it marks the file executable or runs it. `--release-base` has to be `https://`.
+OS and CPU detection is only in `scripts/platform.sh`. The server release asset name is exactly `codex-live-server-<rust-target>` or `codex-live-server-<rust-target>.exe`, for example `codex-live-server-x86_64-unknown-linux-gnu`, `codex-live-server-aarch64-unknown-linux-gnu`, `codex-live-server-aarch64-apple-darwin`, and `codex-live-server-x86_64-pc-windows-msvc.exe`. The script checks that asset against `SHA256SUMS` from the same release before it marks the file executable or runs it. `--release-base` has to be `https://`.
 
 Tailscale is a pinned official static tarball from `pkgs.tailscale.com`, checked against `tailscale_<version>_<arch>.tgz.sha256` before it is unpacked, and run as the current user:
 
