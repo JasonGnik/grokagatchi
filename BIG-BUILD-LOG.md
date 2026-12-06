@@ -13,3 +13,5 @@
 - Unit 4 complete. Updated setup docs for v0.1.0/main release assets, checksum-first server download with cargo fallback only when absent, same-account Tailscale guidance, and verified setup drive plus no-tunnel installer smoke.
 - Unit 5 started. Add Friends scaffolding behind friends_enabled=false, Supabase RLS migrations/tests/docs, and no calls unless enabled/configured.
 - Unit 5 complete. Added off-by-default Friends client gate, Supabase schema with RLS and policy test script, setup docs, verified no network calls while disabled, and passed cargo/app/device checks.
+- Unit 2 started. Final security review across Units 1, 3, 3b, 4, and 5: host/origin, API key secrecy, docs/tunnel policy, installer hardening, secret scan, and SECURITY.md.
+- Unit 2 complete. Added foreign Origin rejection and tests, added SECURITY.md, confirmed API key secrecy/docs/installer hardening, ran secret scans including history allowlisting only planted tests, and passed cargo/app/feed/setup checks.

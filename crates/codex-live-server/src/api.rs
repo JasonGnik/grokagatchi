@@ -5,6 +5,7 @@
 //! ```text
 //! Host: loopback (any port) | *.ts.net | ALLOWED_HOSTS → continue
 //! anything else, including Host: attacker.example      → 403
+//! Origin, when present, must be one of those same hosts.
 //! ALLOWED_LOGINS set, Tailscale-User-Login not listed  → 403
 //! ```
 //!
@@ -113,6 +114,13 @@ async fn allow_host(
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
     if !host::host_allowed(host, &state.config.allowed_hosts) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let origin = request
+        .headers()
+        .get(axum::http::header::ORIGIN)
+        .and_then(|value| value.to_str().ok());
+    if !host::origin_allowed(origin, &state.config.allowed_hosts) {
         return Err(StatusCode::FORBIDDEN);
     }
     let login = request

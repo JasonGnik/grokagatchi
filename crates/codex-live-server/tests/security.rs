@@ -43,6 +43,14 @@ fn request(path: &str, host: &str, login: Option<&str>) -> Request<Body> {
     builder.body(Body::empty()).unwrap()
 }
 
+fn request_with_origin(path: &str, host: &str, origin: &str) -> Request<Body> {
+    Request::get(path)
+        .header("host", host)
+        .header("origin", origin)
+        .body(Body::empty())
+        .unwrap()
+}
+
 async fn status(state: AppState, host: &str, login: Option<&str>) -> u16 {
     router(state)
         .oneshot(request("/health", host, login))
@@ -96,6 +104,29 @@ async fn allowed_hosts_and_logins_are_exact() {
         status(state, "evil.example", Some("me@tailnet.ts.net")).await,
         StatusCode::FORBIDDEN.as_u16()
     );
+}
+
+#[tokio::test]
+async fn foreign_origin_is_forbidden() {
+    let state = state_with(&[], &[]);
+    let ok = router(state.clone())
+        .oneshot(request_with_origin(
+            "/summary",
+            "box.tailnet.ts.net",
+            "https://box.tailnet.ts.net",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    let bad = router(state)
+        .oneshot(request_with_origin(
+            "/summary",
+            "box.tailnet.ts.net",
+            "https://evil.example",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

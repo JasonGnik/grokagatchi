@@ -29,6 +29,20 @@ pub fn host_allowed(host_header: &str, extra: &[String]) -> bool {
     })
 }
 
+pub fn origin_allowed(origin: Option<&str>, extra: &[String]) -> bool {
+    let Some(origin) = origin.map(str::trim).filter(|s| !s.is_empty()) else {
+        return true;
+    };
+    let Some(rest) = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let host = rest.split('/').next().unwrap_or("");
+    host_allowed(host, extra)
+}
+
 /// An empty allowlist means the header is not required. A non-empty list must match.
 pub fn login_allowed(login: Option<&str>, allowed: &[String]) -> bool {
     if allowed.is_empty() {
@@ -113,6 +127,16 @@ mod tests {
         assert!(host_allowed("friend.example", &listed));
         assert!(host_allowed("Friend.Example:443", &listed));
         assert!(!host_allowed("evil.example", &listed));
+    }
+
+    #[test]
+    fn foreign_origins_are_rejected() {
+        assert!(origin_allowed(None, &[]));
+        assert!(origin_allowed(Some("https://box.tailnet.ts.net"), &[]));
+        assert!(origin_allowed(Some("http://127.0.0.1:8787"), &[]));
+        assert!(!origin_allowed(Some("https://evil.example"), &[]));
+        assert!(!origin_allowed(Some("null"), &[]));
+        assert!(origin_allowed(Some("https://friend.example"), &extra(&["friend.example"])));
     }
 
     #[test]
