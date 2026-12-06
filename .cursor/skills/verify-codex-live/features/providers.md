@@ -1,16 +1,16 @@
 # Providers
 
-The popup shows Codex, Claude Code, Gemini CLI, and Grok Build in one tree. Each cell names its provider. A missing install is absent, not an error. The header lists a weekly limit only for a provider that recorded one. Cached tokens stay a count. Nothing on screen is a price.
+The popup shows Codex, Claude Code, Gemini CLI, and Grok Build in one tree. Each cell names its provider. A missing install is absent, not an error. The header shows one provider chip for each provider that has run code. A ring appears only for a provider that recorded a real limit; the others say No limit reported. Cached tokens stay a count. Nothing on screen is a price.
 
 ## Sub-features
 
-- `providers-mixed` reads a binary server pointed at all four fixture trees. The full summary has Codex, Claude, Gemini, and Grok. The playground shows the active ones, Codex and Grok, with a weekly limit only for Codex.
+- `providers-mixed` reads a binary server pointed at all four fixture trees. The full summary has Codex, Claude, Gemini, and Grok. The playground shows the active ones, Codex and Grok, and the header shows four provider chips with a weekly ring only for Codex.
 
 ## How to get to it (user POV)
 
 - Run the server on the machine where the agents write their session files.
 - Open the popup. Each bot cell leads with the provider name.
-- The weekly limit row appears for Codex. Claude, Gemini, and Grok do not add a second row, because those tools do not store a limit window in the files the server reads.
+- The header shows Codex, Grok Build, Claude, and Gemini chips after those providers have run code. Codex can show a weekly ring. Claude, Gemini, and Grok show No limit reported because those tools do not store a limit window in the files the server reads.
 
 ## Driving it with verify-codex-live
 
@@ -20,7 +20,7 @@ Preconditions:
 - `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports bridge status `live`.
 - The launch copies `fixtures/claude`, `fixtures/gemini`, and `fixtures/grok` plus the Codex fixtures, and writes a bots file that colors Music Makers `#11aa77` without renaming it.
 
-- **Mixed providers.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive providers`. `GET /summary` contains an agent for each of `codex`, `claude`, `gemini`, and `grok`. `rate_limits` has one Codex row. The body does not contain `ping`, `do-not-read`, `costUsd`, or `$`. The Gemini Music Makers agent has color `#11aa77`. Main does not include `MUSIC MAKERS`, `CLAUDE`, `GEMINI`, or `REDWOOD RAG`. Main plus the nap zone includes `CODEX`, `GROK`, `CAREER AGENT`, and `DYSON SWARM`, and the energy line shows a percent. The weekly row is not prefixed with Claude, Gemini, or Grok. Evidence gains `mixed.png`.
+- **Mixed providers.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive providers`. `GET /summary` contains an agent for each of `codex`, `claude`, `gemini`, and `grok`. `rate_limits` has one Codex row. The body does not contain `ping`, `do-not-read`, `costUsd`, or `$`. The Gemini Music Makers agent has color `#11aa77`. Main does not include `MUSIC MAKERS`, `CLAUDE`, `GEMINI`, or `REDWOOD RAG`. Main plus the nap zone includes `CODEX`, `GROK`, `CAREER AGENT`, and `DYSON SWARM`; the header has Codex, Grok Build, Claude, and Gemini chips, with `% left this week` only on Codex and `No limit reported` on the others. Evidence gains `mixed.png`.
 
 ## Gotchas
 

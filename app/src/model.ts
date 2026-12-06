@@ -46,6 +46,15 @@ export interface Limit {
   resetsAtMs: number | null;
 }
 
+export interface ProviderUsage {
+  provider: Provider;
+  usedPercent: number | null;
+  leftPercent: number | null;
+  resetsAtMs: number | null;
+}
+
+const PROVIDER_ORDER: Provider[] = ["codex", "grok", "claude", "gemini"];
+
 const byStart = (a: Agent, b: Agent) => a.started_at.localeCompare(b.started_at) || a.id.localeCompare(b.id);
 
 export function childrenOf(s: Summary, id: string): Agent[] {
@@ -142,6 +151,24 @@ export function limits(s: Summary): Limit[] {
     percent: s.weekly_limit_percent ?? null,
     resetsAtMs: s.weekly_reset_at ? s.weekly_reset_at.epoch * 1000 : null,
   }];
+}
+
+/** Providers that have run code, with real limits only when the feed recorded one. */
+export function providerUsage(s: Summary): ProviderUsage[] {
+  const ran = new Set<Provider>();
+  for (const agent of s.agents) ran.add(agent.provider);
+  const byProvider = new Map<Provider, Limit>();
+  for (const row of limits(s)) byProvider.set(row.provider, row);
+  return PROVIDER_ORDER.filter((provider) => ran.has(provider)).map((provider) => {
+    const row = byProvider.get(provider);
+    const used = typeof row?.percent === "number" ? Math.max(0, Math.min(100, Math.round(row.percent))) : null;
+    return {
+      provider,
+      usedPercent: used,
+      leftPercent: used == null ? null : Math.max(0, 100 - used),
+      resetsAtMs: row?.resetsAtMs ?? null,
+    };
+  });
 }
 
 export function totals(s: Summary) {

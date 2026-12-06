@@ -446,26 +446,39 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.screen.v.stack,
 #app.screen.v.quad,
 #app.screen.v.nine { display: grid; gap: 2px; padding: 4px 2px 4px; }
-#app.screen.v.one { grid-template-columns: minmax(0, 1fr); grid-template-rows: 16px minmax(0, 1fr) auto; }
-#app.screen.v.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 16px minmax(0, 1fr) auto; }
+#app.screen.v.one { grid-template-columns: minmax(0, 1fr); grid-template-rows: 28px minmax(0, 1fr) auto; }
+#app.screen.v.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 28px minmax(0, 1fr) auto; }
 #app.screen.v.stack,
-#app.screen.v.quad { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 16px minmax(0, 1fr) minmax(0, 1fr) auto; }
-#app.screen.v.nine { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: 16px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto; }
+#app.screen.v.quad { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 28px minmax(0, 1fr) minmax(0, 1fr) auto; }
+#app.screen.v.nine { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: 28px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto; }
 #app.v .v-hd { grid-column: 1 / -1; grid-row: 1; }
 #app.v.one .v-ft, #app.v.pair .v-ft { grid-column: 1 / -1; grid-row: 3; }
 #app.v.stack .v-ft, #app.v.quad .v-ft { grid-column: 1 / -1; grid-row: 4; }
 #app.v.nine .v-ft { grid-column: 1 / -1; grid-row: 5; }
 #app.v.stack .vtl.span { grid-column: 1 / -1; }
 #app.v .one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-#app.v .v-hd { display: flex; align-items: center; height: 16px; gap: 6px; padding: 0 2px; border-bottom: 1px solid var(--line); }
+#app.v .v-hd { display: flex; align-items: center; height: 28px; gap: 6px; padding: 2px; border-bottom: 1px solid var(--line); }
 #app.v .v-t { font: 8px/8px "Press Start 2P", monospace; color: #ffe14a; white-space: nowrap; }
 #app.v .re { flex: none; color: #ffe14a; font: 16px/16px "VT323", monospace; }
-#app.v .v-pg { margin: 0 auto; display: flex; align-items: center; gap: 4px; }
+#app.v .v-pg { margin: 0 0 0 2px; display: flex; align-items: center; gap: 4px; }
 #app.v .pg { color: var(--txt); font: 16px/15px "VT323", monospace; background: transparent; }
-#app.v .v-en { margin-left: auto; display: flex; align-items: center; gap: 4px; white-space: nowrap; color: #b6ff3b; font-size: 16px; }
-#app.v .v-pel { display: flex; gap: 2px; }
-#app.v .v-pel i { width: 6px; height: 7px; background: #22262f; }
-#app.v .v-pel i.on { background: currentColor; }
+#app.v .u-cluster { margin-left: auto; display: flex; align-items: center; gap: 4px; height: 22px; }
+#app.v .u-chip { position: relative; width: 22px; height: 22px; flex: none; padding: 0; border-radius: 50%; }
+#app.v .u-chip:focus-visible { outline: 2px solid #ffe14a; outline-offset: 1px; }
+#app.v .u-icon, #app.v .u-icon svg { position: absolute; left: 4px; top: 4px; width: 14px; height: 14px; image-rendering: pixelated; pointer-events: none; }
+#app.v .u-ring { position: absolute; inset: 0; width: 22px; height: 22px; overflow: visible; }
+#app.v .u-ring circle { fill: none; stroke-width: 2; }
+#app.v .u-track { stroke: var(--track); }
+#app.v .u-arc { stroke: var(--ring); stroke-dasharray: var(--arc) var(--circ); transform: rotate(-90deg); transform-origin: 11px 11px; }
+#app.v .u-dot { stroke: #6b7388; stroke-linecap: round; stroke-dasharray: 0 4.19; }
+#app.v .u-tip {
+  display: none; position: absolute; top: 26px; right: var(--tip-right); z-index: 8;
+  max-width: 248px; padding: 2px 5px; border: 1px solid #4a4f5c;
+  background: #14151b; color: #f4f1e8; font: 16px/16px "VT323", monospace;
+  white-space: pre; pointer-events: none; box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+#app.v .u-tip::after { content: ""; position: absolute; right: 7px; top: -5px; width: 8px; height: 8px; background: #14151b; border-left: 1px solid #4a4f5c; border-top: 1px solid #4a4f5c; transform: rotate(45deg); }
+#app.v .u-chip:hover .u-tip, #app.v .u-chip:focus-visible .u-tip { display: block; }
 #app.v .v-ft { border-top: 1px solid var(--line); padding-top: 3px; }
 #app.v.bot .v-ft, #app.v.vlog .v-ft, #app.v.sleeping .v-ft, #app.v.friends .v-ft, #app.v.settings .v-ft, #app.v.empty .v-ft {
   position: absolute; left: 5px; right: 5px; bottom: 4px; background: #07080c;
@@ -505,7 +518,7 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .hl { display: flex; align-items: center; gap: 3px; margin-top: 6px; min-width: 0; }
 #app.v .wk { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 4px; }
 #app.v .vemp, #app.v .lock {
-  position: absolute; left: 3px; right: 3px; top: 23px; bottom: 41px;
+  position: absolute; left: 3px; right: 3px; top: 35px; bottom: 41px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center;
 }
 #app.v .vemp .t1, #app.v .lock .t1 { font-size: 20px; line-height: 19px; max-width: 230px; }
@@ -592,7 +605,7 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .lg-row.ask .lg-tx { color: #ff7ab4; }
 #app.v .pg.dim { color: #3a4050; }
 #app.v.sleeping .cots {
-  position: absolute; left: 3px; right: 3px; top: 24px;
+  position: absolute; left: 3px; right: 3px; top: 36px;
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; justify-content: stretch;
 }
 #app.v .vcot { display: flex; flex-direction: column; align-items: center; min-width: 0; background: transparent; color: inherit; padding: 2px 0; }
@@ -611,7 +624,7 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .vsl em { font: 16px/15px "VT323", monospace; }
 #app.v.settings { position: absolute; inset: 0; min-height: 0; }
 #app.v.settings .set-body {
-  position: absolute; left: 3px; right: 3px; top: 22px; bottom: 39px;
+  position: absolute; left: 3px; right: 3px; top: 34px; bottom: 39px;
   display: flex; flex-direction: column; gap: 1px; overflow: hidden;
 }
 #app.v.settings .vcrs { flex: 1 1 auto; min-height: 0; overflow: hidden; }

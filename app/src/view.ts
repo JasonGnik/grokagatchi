@@ -8,17 +8,22 @@ import {
   ctWhen,
   displayName,
   esc,
-  limits,
   onTask,
+  providerUsage,
   splitBots,
   type BotView,
   type FeedSnapshot,
+  type ProviderUsage,
 } from "./model";
 import { formatCount } from "./count.mjs";
 import { cycleShell, miniEgg, shellLabel, type LocalSettings } from "./shell";
 import { character, visualOf } from "./states";
 import { POOL, characterKey, characterLabel, cycleKey, defaultCharacter, spriteByKey, spriteFor, type Sprite } from "./sprites";
-import type { Agent } from "./types.gen";
+import type { Agent, Provider } from "./types.gen";
+import codexIcon from "./assets/provider-icons/codex.svg?raw";
+import grokIcon from "./assets/provider-icons/grok.svg?raw";
+import claudeIcon from "./assets/provider-icons/claude.svg?raw";
+import geminiIcon from "./assets/provider-icons/gemini.svg?raw";
 
 export type Sections = Record<string, string>;
 
@@ -265,18 +270,41 @@ function clock(mins: number | null, words: boolean): string {
   return rest ? `${hours}h ${rest}m` : `${hours}h`;
 }
 
-function bolt(): string {
-  return `<svg class="bolt" width="10" height="12" viewBox="0 0 5 6" shape-rendering="crispEdges"><path fill="#ffe14a" d="M2 0h3L3 2h2L1 6l1-3H0z"/></svg>`;
+const PROVIDER_META: Record<Provider, { label: string; icon: string }> = {
+  codex: { label: "Codex", icon: codexIcon },
+  grok: { label: "Grok Build", icon: grokIcon },
+  claude: { label: "Claude", icon: claudeIcon },
+  gemini: { label: "Gemini", icon: geminiIcon },
+};
+
+function providerTip(row: ProviderUsage): string {
+  const label = PROVIDER_META[row.provider].label;
+  if (row.leftPercent == null) return `${label} - No limit reported`;
+  const reset = row.resetsAtMs ? `\nresets ${ctWhen(row.resetsAtMs).replace(" CT", "")}` : "";
+  return `${label} - ${row.leftPercent}% left this week${reset}`;
 }
 
-function energy(snap: FeedSnapshot): string {
-  const row = snap.summary ? limits(snap.summary)[0] : undefined;
-  if (row?.percent == null) return "";
-  const left = Math.max(0, Math.min(100, Math.round(100 - row.percent)));
-  const on = Math.round((left / 100) * 6);
-  const cells = Array.from({ length: 6 }, (_, i) => `<i class="${i < on ? "on" : ""}"></i>`).join("");
-  const hue = left <= 15 ? "#ff3b3b" : "#b6ff3b";
-  return `<span class="v-en" role="img" aria-label="${left}% of weekly limit left" style="color:${hue}">${bolt()}<span class="v-pel">${cells}</span>${left}% left</span>`;
+function providerChip(row: ProviderUsage, tipShift: number): string {
+  const meta = PROVIDER_META[row.provider];
+  const left = row.leftPercent;
+  const known = typeof left === "number";
+  const low = known && left < 10;
+  const circumference = 62.832;
+  const arc = known && left > 0 ? Math.max(1.5, (circumference * left) / 100) : 0;
+  const tip = providerTip(row);
+  const ringStyle = known ? `--ring:${low ? "#ff3b3b" : "#b6ff3b"};--track:${low ? "#7c2431" : "#2c3240"};--arc:${arc.toFixed(2)};--circ:${circumference};` : "";
+  const style = `${ringStyle}--tip-right:-${tipShift}px`;
+  const ring = known
+    ? `<svg class="u-ring" viewBox="0 0 22 22" aria-hidden="true"><circle class="u-track" cx="11" cy="11" r="10"/><circle class="u-arc" cx="11" cy="11" r="10"/></svg>`
+    : `<svg class="u-ring" viewBox="0 0 22 22" aria-hidden="true"><circle class="u-dot" cx="11" cy="11" r="10"/></svg>`;
+  return `<button type="button" class="u-chip${low ? " low" : ""}${known ? "" : " no-limit"}" style="${style}" aria-label="${esc(tip)}" data-tauri-drag-region="false">${ring}<span class="u-icon">${meta.icon}</span><span class="u-tip">${esc(tip)}</span></button>`;
+}
+
+function usageRings(snap: FeedSnapshot): string {
+  if (!snap.summary) return "";
+  const rows = providerUsage(snap.summary);
+  if (!rows.length) return "";
+  return `<span class="u-cluster">${rows.map((row, index) => providerChip(row, (rows.length - index - 1) * 26)).join("")}</span>`;
 }
 
 function dots(page: (typeof PAGE_ORDER)[number] | "bot"): string {
@@ -294,7 +322,7 @@ function footer(hint: string, page: (typeof PAGE_ORDER)[number] | "bot"): string
 
 function header(title: string, snap: FeedSnapshot, mid = ""): string {
   const tag = snap.reconnecting ? `<span class="re" data-k="re">reconnecting…</span>` : "";
-  return `<div class="v-hd"><span class="v-t">${esc(title)}</span>${tag}${mid}${energy(snap)}</div>`;
+  return `<div class="v-hd"><span class="v-t">${esc(title)}</span>${tag}${mid}${usageRings(snap)}</div>`;
 }
 
 function pips(steps: { status: string }[]): string {
@@ -348,7 +376,7 @@ function tileOne(bot: BotView, input: ScreenInput, snap: FeedSnapshot): string {
   const subs = bot.subs.filter((agent) => input.now - agent.last_activity_ms < 24 * 3600_000);
   const faces = subs.slice(0, 3).map((agent) => character(sprite, 16, visualOf(agent, input.now), "", false)).join("");
   const summary = subAgentSummary({ ...bot, subs }, input.now);
-  const row = snap.summary ? limits(snap.summary)[0] : undefined;
+  const row = snap.summary ? providerUsage(snap.summary).find((item) => item.provider === lead.provider && item.resetsAtMs) : undefined;
   const reset = row?.resetsAtMs ? `Weekly limit resets ${ctWhen(row.resetsAtMs)}` : "";
   return (
     `<button type="button" class="${tileClass(lead, true)}" data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" data-tauri-drag-region="false" style="--c:${sprite.color}">` +

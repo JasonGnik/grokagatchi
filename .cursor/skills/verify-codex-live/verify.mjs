@@ -941,11 +941,12 @@ async function checkLimit(ctx) {
   const { body } = await summaryOf(ctx.instance);
   const used = Math.round(body.weekly_limit_percent);
   const leftLabel = `${100 - used}% left`;
-  const text = await ctx.page.locator(".v-en").innerText();
-  if (!text.includes(leftLabel)) throw new Error(text);
-  const lit = Math.round(((100 - used) / 100) * 6);
-  const segs = await ctx.page.locator(".v-pel i.on").count();
-  if (segs !== lit) throw new Error(`${segs} lit pellets, expected ${lit}`);
+  const chip = ctx.page.locator(".u-chip[aria-label*='Codex']");
+  await chip.waitFor({ timeout: 15000 });
+  const label = (await chip.getAttribute("aria-label")) ?? "";
+  if (!label.includes(leftLabel)) throw new Error(label);
+  const arc = await chip.evaluate((el) => getComputedStyle(el).getPropertyValue("--arc").trim());
+  if (!arc || Number(arc) <= 0) throw new Error(`missing ring arc ${arc}`);
   const host = new URL(ctx.instance.serverUrl).host;
   if ((await ctx.page.locator(".lcd").innerText()).includes(host)) throw new Error("hostname on the LCD");
   return leftLabel;
@@ -1323,14 +1324,26 @@ async function checkProviders(ctx) {
   }
   const music = got.body.agents.find((agent) => agent.provider === "gemini" && agent.bot === "Music Makers");
   if (!music || music.color !== "#11aa77") throw new Error(`music color ${music?.color}`);
-  await ctx.page.locator(".v-en").waitFor({ timeout: 15000 });
+  await ctx.page.locator(".u-chip").first().waitFor({ timeout: 15000 });
+  const chipLabels = await ctx.page.locator(".u-chip").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label") ?? ""));
+  for (const word of ["Codex", "Grok Build", "Claude", "Gemini"]) {
+    if (!chipLabels.some((label) => label.includes(word))) throw new Error(`missing chip ${word}: ${chipLabels.join("|")}`);
+  }
+  if (!chipLabels.some((label) => label.includes("Codex") && label.includes("% left this week"))) throw new Error(chipLabels.join("|"));
+  for (const word of ["Grok Build", "Claude", "Gemini"]) {
+    if (!chipLabels.some((label) => label.includes(word) && label.includes("No limit reported"))) throw new Error(chipLabels.join("|"));
+  }
+  await ctx.page.locator(".u-chip[aria-label*='Codex']").focus();
+  if (!(await ctx.page.locator(".u-tip", { hasText: "% left this week" }).isVisible())) throw new Error("Codex tooltip did not show on focus");
+  const grokChip = ctx.page.locator(".u-chip[aria-label*='Grok Build']");
+  await grokChip.hover();
+  if (!(await grokChip.locator(".u-tip", { hasText: "No limit reported" }).isVisible())) throw new Error("no-limit tooltip did not show on hover");
   const main = await ctx.page.locator(".lcd").innerText();
   const host = new URL(ctx.instance.serverUrl).host;
   if (main.includes(host)) throw new Error("hostname on the LCD");
   for (const word of ["MUSIC MAKERS", "CLAUDE", "GEMINI"]) {
     if (main.toUpperCase().includes(word)) throw new Error(`main shows ${word}`);
   }
-  if (!main.includes("% left")) throw new Error("weekly limit is not on the popup");
   if (!main.includes("CAREER AGENT") && !main.includes("Career Agent")) throw new Error(main);
   await ctx.page.locator(".hit[data-act=page]").click();
   const nap = await ctx.page.locator(".lcd").innerText();
@@ -1495,7 +1508,7 @@ async function checkActiveOnly(ctx) {
   await ctx.page.locator("[data-bot='Career Agent']").waitFor({ timeout: 15000 });
   const text = await ctx.page.locator(".lcd").innerText();
   if (text.includes("REDWOOD")) throw new Error("popup shows Redwood RAG");
-  if (!text.includes("% left")) throw new Error("weekly limit is not on the popup");
+  if (!(await ctx.page.locator(".u-chip[aria-label*='Codex'][aria-label*='% left this week']").count())) throw new Error("weekly limit chip is not on the popup");
   await capture(ctx.page, ctx.evidence, "active");
   return `${active.agents.length} active of ${full.body.agents.length}; career awake`;
 }
@@ -1508,7 +1521,7 @@ async function checkActiveEmpty(ctx) {
   if (typeof active.weekly_limit_percent !== "number") throw new Error("weekly limit dropped");
   await ctx.page.locator(".vemp", { hasText: "No bots working right now" }).waitFor({ timeout: 15000 });
   const text = await ctx.page.locator(".lcd").innerText();
-  if (!text.includes("% left")) throw new Error("weekly limit is not on the empty screen");
+  if (!(await ctx.page.locator(".u-chip[aria-label*='Codex'][aria-label*='% left this week']").count())) throw new Error("weekly limit chip is not on the empty screen");
   if (!text.includes("WORKING 0")) throw new Error(text);
   if (await ctx.page.locator(".vtl").count()) throw new Error("a bot tile is on the empty screen");
   await capture(ctx.page, ctx.evidence, "empty");

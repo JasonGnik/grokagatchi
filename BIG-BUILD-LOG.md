@@ -5,3 +5,5 @@
 - Unit 1 started. Center the cap labels, fix proportional resizing, and verify the Settings layout and Apple Silicon build.
 - Unit 1 resumed. Apply Jason's device app feedback: cap labels inside buttons, 70%-200% resizing, no Size/GitHub settings rows, fitted Settings LCD, screenshots, and CI checks.
 - Unit 1 complete. Fixed cap label centering, Settings layout, 70%-200% resize checks, removed stale Size/GitHub expectations, saved visual evidence under artifacts/big-build, and passed Rust/app/verify checks; macOS aarch64 DMG remains CI-only from this Linux host.
+- Unit 3 started. Replace the header lightning/bar with provider usage rings from the approved design, add assets, tooltips, screenshots, and verification.
+- Unit 3 complete. Added fixed-order provider usage rings with real Codex limits only, dotted no-limit chips and tooltips, copied design icon assets with license notes, saved screenshots, and passed cargo/app/verify checks.
