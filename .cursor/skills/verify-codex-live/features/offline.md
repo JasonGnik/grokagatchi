@@ -1,0 +1,32 @@
+# Offline
+
+When the server does not answer, the popup says so in plain words. It does not show the address it tried or the raw error. A short drop keeps the last screen and a reconnecting tag. After that, the offline page stays up and the app keeps trying.
+
+## Sub-features
+
+- `offline-screen` shows OFFLINE, "Can't reach your server", "Is Tailscale on? Your bot's computer may be asleep. Retrying…", Retry, Settings, and Advanced. The LCD has no URL and no raw error. Test in Advanced shows the raw error.
+- `offline-retry` keeps that page while the server is down, then replaces it with the working grid after Retry and the server answers.
+
+## How to get to it (user POV)
+
+- Open the popup while the configured server is refusing the feed.
+- Read the plain offline sentence. The address and the raw error stay off the device.
+- Choose ADVANCED, then TEST, to see the raw error.
+- Choose RETRY once the server is back.
+
+## Driving it with verify-codex-live
+
+Preconditions:
+
+- `node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample down`
+- `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports HTTP 503 and bridge status `offline`.
+
+- **Screen.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive offline`. The LCD reads "Can't reach your server" and the Tailscale hint. It does not contain the server host or HTTP 503. Advanced lists the URL. Test shows HTTP 503, and the LCD still does not. Evidence gains `offline.png` and `offline.txt`.
+- **Retry.** Choose RETRY while the server is still down. The plain page remains. The drive then starts the demo server on the same URL and chooses RETRY again. The heading reads WORKING. Evidence gains `offline-recovered.png`.
+
+## Gotchas
+
+- The down server returns 503 on every route, including `/health` and `/events`. That text is the Test result, not the LCD.
+- A connection that dies after a summary stays on the last screen for about 30 seconds with a reconnecting… tag. The waits are 1s, 2s, 5s, 10s, then 15s. A wall-clock jump (a laptop waking) reconnects immediately.
+- CONNECTING is the screen before the first byte. After about 10 seconds with no summary it adds "Can't reach your server. Is Tailscale on?"
+- Retry recovery replaces the down process with `mock-server.mjs --demo` on the same port. Cleanup still stops that process, because launch's pid record is updated.

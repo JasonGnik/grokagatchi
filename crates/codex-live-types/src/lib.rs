@@ -7,13 +7,73 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 5;
 
-/// Where an agent's session came from. Only `codex` is implemented today.
+/// Where an agent's session came from. One parser per variant. A missing install is omitted
+/// from the feed, not reported as an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     Codex,
+    Claude,
+    Gemini,
+    Grok,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Where the session was observed. Local files are `cli`. A cloud API or
+/// `codex cloud` task is `cloud`. Absent on the wire means `cli`.
+///
+/// Liveness for `cloud` comes from that source. The 120s local window does not apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionOrigin {
+    #[default]
+    Cli,
+    Cloud,
+    #[serde(other)]
+    Unknown,
+}
+
+impl SessionOrigin {
+    pub fn is_cli(origin: &Self) -> bool {
+        *origin == Self::Cli
+    }
+}
+
+/// What the pet should call out for this agent. `none` is quiet.
+///
+/// `finished`, `error`, and `needs_you` are the only values that raise an alert.
+/// The client acknowledges an alert locally; the server keeps reporting the fact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Attention {
+    #[default]
+    None,
+    Finished,
+    Error,
+    NeedsYou,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Where a plan or checklist item sits. Providers that do not record a plan send no steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    Done,
+    Current,
+    Todo,
+    #[serde(other)]
+    Unknown,
+}
+
+/// One checklist line. `label` is a short redacted step, never a prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Step {
+    pub label: String,
+    pub status: StepStatus,
 }
 
 /// What the agent is doing right now, derived from rollout events plus process liveness.
@@ -30,6 +90,22 @@ pub enum AgentState {
     Done,
     /// Ended with an error event or an aborted turn.
     Error,
+    #[serde(other)]
+    Unknown,
+}
+
+impl AgentState {
+    /// The status word a row shows, including a sub-agent's own row.
+    pub fn as_status(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Thinking => "thinking",
+            Self::Idle => "idle",
+            Self::Done => "done",
+            Self::Error => "error",
+            Self::Unknown => "idle",
+        }
+    }
 }
 
 /// Coarse recency bucket from the spec's live/active rule; independent of [`AgentState`].
@@ -41,6 +117,8 @@ pub enum Liveness {
     /// Not live, but touched within the recent threshold (default 10 min).
     Recent,
     Inactive,
+    #[serde(other)]
+    Unknown,
 }
 
 /// A point in time as both epoch seconds and ISO-8601 UTC.
@@ -63,6 +141,25 @@ pub enum LogKind {
     Complete,
     Aborted,
     Error,
+    /// The run began. The client prints "Starting up…".
+    Start,
+    Read,
+    Edit,
+    Write,
+    Run,
+    Lint,
+    Fix,
+    Retry,
+    Spawn,
+    OpenPr,
+    Search,
+    Deploy,
+    Plan,
+    Finish,
+    /// Waiting on a person. The client prints "Needs you: {text}".
+    Ask,
+    #[serde(other)]
+    Unknown,
 }
 
 /// One redacted, truncated line of agent activity. Never contains prompt or instruction text.
@@ -71,18 +168,22 @@ pub struct LogEntry {
     /// ISO-8601 UTC event timestamp from the rollout.
     pub ts: String,
     pub kind: LogKind,
-    /// At most ~80 characters, secrets redacted.
+    /// Secrets redacted. Most lines are about 80 characters. A cloud activity row can be longer so a few commit subjects fit.
     pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TokenSource {
-    /// Breakdown from the newest rollout `token_count` event.
+    /// Breakdown from the newest rollout `token_count` event, or from a cloud
+    /// usage payload mapped onto the same split (cached, output, total).
+    /// `uncached_input` stays 0 when the API has not separated fresh input from cache.
     Rollout,
     /// Only the DB `tokens_used` total was available; breakdown fields are 0.
     DbTotal,
     None,
+    #[serde(other)]
+    Unknown,
 }
 
 /// Cumulative token counts for one session. Counts only, never prices.
@@ -102,6 +203,21 @@ pub struct Tokens {
     /// Input tokens of the most recent model call (context fill).
     pub last_turn_input: Option<u64>,
     pub source: TokenSource,
+    /// This run's new tokens: uncached input plus output. Cached input is not included.
+    /// Zero when `source` is not `rollout`, because a database total does not split cache.
+    pub new_tokens: u64,
+}
+
+impl Tokens {
+    /// Fill `new_tokens` from the split. A non-rollout source stays at zero.
+    pub fn finish(mut self) -> Self {
+        self.new_tokens = if self.source == TokenSource::Rollout {
+            self.uncached_input.saturating_add(self.output)
+        } else {
+            0
+        };
+        self
+    }
 }
 
 /// One normalized agent (top-level session or sub-agent).
@@ -111,13 +227,36 @@ pub struct Agent {
     /// Parent agent id; null for top-level sessions.
     pub parent_id: Option<String>,
     pub provider: Provider,
+    /// `cli` for a local session, `cloud` for Grok Build cloud or Codex cloud.
+    /// Omitted on the wire when `cli`, so older snapshots still parse.
+    #[serde(default, skip_serializing_if = "SessionOrigin::is_cli")]
+    pub source: SessionOrigin,
+    /// Hex color from the user's folder map, when they set one. Defaults have no color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Host of the codex-live server this agent was read from. Set when a client merges
+    /// more than one server. A single server leaves it unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// Display name derived from the first folder under WORKSPACE.
     pub bot: String,
     /// Sub-agent nickname (e.g. "Epicurus"); null for top-level sessions.
     pub nickname: Option<String>,
     pub state: AgentState,
-    /// One short line describing what the agent is doing.
+    /// `working`, `thinking`, `idle`, `done`, or `error`. Present on sub-agents too.
+    pub status: String,
+    /// One short line describing what the agent is doing. May include a redacted command.
     pub current_activity: String,
+    /// One plain-English line from the latest event (`Running tests`, `Editing feed.rs`).
+    /// Never a prompt, a secret, or the raw command. Falls back to a state word.
+    #[serde(default)]
+    pub plain_activity: String,
+    /// Plan or checklist items, newest plan wins. Empty when this provider recorded none.
+    #[serde(default)]
+    pub steps: Vec<Step>,
+    /// Finished, failed, or waiting on a person. `none` otherwise.
+    #[serde(default)]
+    pub attention: Attention,
     /// Up to 20 redacted entries, newest last.
     pub recent_log: Vec<LogEntry>,
     pub tokens: Tokens,
@@ -134,6 +273,12 @@ pub struct Agent {
     pub worktree: Option<String>,
     pub reasoning_effort: Option<String>,
     pub git_branch: Option<String>,
+    /// Pull request URL from a cloud run. Local sessions leave this unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_url: Option<String>,
+    /// Pull request title. The bot page shows it as this agent's goal. Local sessions leave it unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
     pub agent_path: Option<String>,
     pub depth: u32,
     pub children: Vec<String>,
@@ -208,6 +353,10 @@ pub struct ProcessInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SourceStatus {
     pub provider: Provider,
+    /// `cloud` when this row is the cloud API or CLI, not the local session files.
+    /// Omitted on the wire for local sources.
+    #[serde(default, skip_serializing_if = "SessionOrigin::is_cli")]
+    pub source: SessionOrigin,
     pub ok: bool,
     /// False off Linux or when /proc is unreadable; liveness then falls back to recent activity.
     pub process_scan: bool,
@@ -224,7 +373,9 @@ pub struct Summary {
     /// Weekly window used percent from the newest token_count event.
     pub weekly_limit_percent: Option<f64>,
     pub weekly_reset_at: Option<Timestamp>,
-    pub rate_limits: Option<RateLimits>,
+    /// One entry per provider account that actually records a limit window. Empty when none do.
+    /// Counts only — never a price. Cached tokens are not folded into a spend figure.
+    pub rate_limits: Vec<RateLimits>,
     pub counts: Counts,
     pub bots: Vec<BotSummary>,
     pub processes: Vec<ProcessInfo>,
@@ -244,7 +395,8 @@ pub struct SummaryDelta {
     pub updated_at_ms: i64,
     pub weekly_limit_percent: Option<f64>,
     pub weekly_reset_at: Option<Timestamp>,
-    pub rate_limits: Option<RateLimits>,
+    /// Replaces the previous list. Same shape as [`Summary::rate_limits`].
+    pub rate_limits: Vec<RateLimits>,
     pub counts: Counts,
     pub bots: Vec<BotSummary>,
     pub processes: Vec<ProcessInfo>,
@@ -264,7 +416,15 @@ pub struct Health {
     pub process_scan: bool,
     pub now_ms: i64,
     pub version: String,
+    /// Non-secret cloud-source problems (CLI missing, not logged in, key rejected).
+    /// Empty when every configured cloud source is quiet. Omitted on the wire then,
+    /// so a feed with no cloud key keeps the previous health shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
+
+pub mod active;
+pub mod merge;
 
 /// JSON Schema for every wire type, as committed in `schema.json`.
 pub fn schema_json() -> String {
@@ -308,6 +468,15 @@ mod tests {
             "\"codex\""
         );
         assert_eq!(
+            serde_json::to_string(&Provider::Claude).unwrap(),
+            "\"claude\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Provider::Gemini).unwrap(),
+            "\"gemini\""
+        );
+        assert_eq!(serde_json::to_string(&Provider::Grok).unwrap(), "\"grok\"");
+        assert_eq!(
             serde_json::to_string(&AgentState::Thinking).unwrap(),
             "\"thinking\""
         );
@@ -315,5 +484,75 @@ mod tests {
             serde_json::to_string(&LogKind::ToolResult).unwrap(),
             "\"tool_result\""
         );
+        assert_eq!(
+            serde_json::to_string(&Attention::NeedsYou).unwrap(),
+            "\"needs_you\""
+        );
+        assert_eq!(
+            serde_json::to_string(&StepStatus::Current).unwrap(),
+            "\"current\""
+        );
+    }
+
+    #[test]
+    fn summary_tolerates_unknown_wire_enums() {
+        let json = r#"{
+          "schema_version": 5,
+          "updated_at": "2026-12-05T18:00:00.000Z",
+          "updated_at_ms": 1,
+          "counts": {
+            "agents": 1,
+            "threads_total": 0,
+            "live": 0,
+            "recent": 0,
+            "by_state": { "working": 0, "thinking": 0, "idle": 1, "done": 0, "error": 0 }
+          },
+          "bots": [],
+          "processes": [],
+          "sources": [],
+          "rate_limits": [],
+          "agents": [{
+            "id": "grok:bc-x",
+            "provider": "future_provider",
+            "source": "future_source",
+            "bot": "Grok Build",
+            "state": "future_state",
+            "status": "idle",
+            "current_activity": "idle",
+            "plain_activity": "idle",
+            "steps": [],
+            "attention": "future_attention",
+            "recent_log": [{
+              "ts": "2026-12-05T18:00:00.000Z",
+              "kind": "future_log_kind",
+              "text": "safe"
+            }],
+            "tokens": {
+              "cached_input": 0,
+              "uncached_input": 0,
+              "output": 0,
+              "reasoning": 0,
+              "total": 0,
+              "source": "future_token_source",
+              "new_tokens": 0
+            },
+            "started_at": "2026-12-05T18:00:00.000Z",
+            "liveness": "future_liveness",
+            "cwd": "",
+            "depth": 0,
+            "children": [],
+            "last_activity_at": "2026-12-05T18:00:00.000Z",
+            "last_activity_ms": 1
+          }]
+        }"#;
+        let summary: Summary = serde_json::from_str(json).unwrap();
+        let agent = &summary.agents[0];
+        assert_eq!(agent.provider, Provider::Unknown);
+        assert_eq!(agent.source, SessionOrigin::Unknown);
+        assert_eq!(agent.state, AgentState::Unknown);
+        assert_eq!(agent.attention, Attention::Unknown);
+        assert_eq!(agent.liveness, Liveness::Unknown);
+        assert_eq!(agent.tokens.source, TokenSource::Unknown);
+        assert_eq!(agent.recent_log[0].kind, LogKind::Unknown);
     }
 }

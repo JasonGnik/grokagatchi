@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "id": "run-working",
+      "status": "RUNNING",
+      "createdAt": "2026-12-04T21:35:00.000Z",
+      "updatedAt": "2026-12-04T21:35:00.000Z",
+      "result": "This result text must never be copied"
+    },
+    {
+      "id": "run-working-old",
+      "status": "FINISHED",
+      "createdAt": "2026-12-04T09:50:00.000Z",
+      "updatedAt": "2026-12-04T10:04:00.000Z",
+      "durationMs": 840000,
+      "result": "This result text must never be copied"
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 //! types into typed data. User/developer/system messages, instructions and tool output text
 //! are never extracted; every emitted string passes through [`redact::clean`].
 
+use crate::phrase::Observation;
 use crate::redact::clean;
 use crate::state::LastEvent;
 use crate::time::{iso_from_ms, parse_iso_ms, timestamp_from_epoch};
@@ -50,6 +51,8 @@ pub struct RolloutSummary {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mtime_ms: Option<i64>,
+    /// Latest event, reduced to a tool name, a command, and file basenames.
+    pub observation: Observation,
 }
 
 /// True for `rollout-*.jsonl` file names; anything else is refused before opening.
@@ -132,6 +135,7 @@ struct Accumulator {
     rate: Option<RateObservation>,
     model: Option<String>,
     effort: Option<String>,
+    observation: Observation,
 }
 
 enum Step {
@@ -219,10 +223,12 @@ impl Accumulator {
                 Step::Log(LogKind::Turn, "task started".into())
             }
             "task_complete" => {
+                self.observation.note_settled();
                 self.mark(e, LastEvent::TurnComplete, None);
                 Step::Log(LogKind::Complete, "task complete".into())
             }
             "turn_aborted" => {
+                self.observation.note_settled();
                 let reason = str_at(p, &["reason"]).map(clean);
                 let text = match reason {
                     Some(r) => format!("turn aborted: {r}"),
@@ -232,6 +238,7 @@ impl Accumulator {
                 Step::Log(LogKind::Aborted, text)
             }
             "error" => {
+                self.observation.note_settled();
                 let text = str_at(p, &["message"])
                     .map(clean)
                     .unwrap_or_else(|| "error".into());
@@ -245,17 +252,32 @@ impl Accumulator {
             "agent_message" => match str_at(p, &["message"]) {
                 Some(m) => {
                     let text = clean(m);
+                    self.observation.note_thinking();
                     self.mark(e, LastEvent::AssistantMessage, Some(text.clone()));
                     Step::Log(LogKind::Message, text)
                 }
                 None => Step::Ignore,
             },
             "agent_reasoning" | "agent_reasoning_raw_content" => {
+                self.observation.note_thinking();
                 self.mark(e, LastEvent::Reasoning, None);
                 Step::Log(LogKind::Reasoning, "reasoning".into())
             }
+            "exec_approval_request" | "apply_patch_approval_request" | "request_user_input" => {
+                self.observation
+                    .note_tool(Provider::Codex, ptype, &Value::Null);
+                self.mark(
+                    e,
+                    LastEvent::AwaitingModel,
+                    Some("waiting for approval".into()),
+                );
+                Step::Log(LogKind::Turn, "waiting for approval".into())
+            }
             "exec_command_begin" => {
-                let text = clean(&format!("shell: {}", command_text(p.get("command"))));
+                let cmd = command_text(p.get("command"));
+                self.observation
+                    .note_command(Provider::Codex, "exec_command", &cmd);
+                let text = shell_line(&cmd);
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
             }
@@ -286,16 +308,20 @@ impl Accumulator {
                 if text.is_empty() {
                     return Step::Ignore;
                 }
+                self.observation.note_thinking();
                 self.mark(e, LastEvent::AssistantMessage, Some(text.clone()));
                 Step::Log(LogKind::Message, text)
             }
             "reasoning" => {
+                self.observation.note_thinking();
                 self.mark(e, LastEvent::Reasoning, None);
                 Step::Log(LogKind::Reasoning, "reasoning".into())
             }
             "function_call" => {
                 let name = str_at(p, &["name"]).unwrap_or("tool");
                 let args = str_at(p, &["arguments"]).unwrap_or_default();
+                let parsed = serde_json::from_str::<Value>(args).unwrap_or(Value::Null);
+                self.observation.note_tool(Provider::Codex, name, &parsed);
                 let text = tool_text(name, &function_args_summary(args));
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
@@ -303,12 +329,15 @@ impl Accumulator {
             "custom_tool_call" => {
                 let name = str_at(p, &["name"]).unwrap_or("tool");
                 let input = str_at(p, &["input"]).unwrap_or_default();
+                self.observation.note_patch(Provider::Codex, name, input);
                 let text = tool_text(name, &patch_files(input));
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
             }
             "local_shell_call" => {
                 let cmd = command_text(p.get("action").and_then(|a| a.get("command")));
+                self.observation
+                    .note_command(Provider::Codex, "shell", &cmd);
                 let text = tool_text("shell", &cmd);
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
@@ -396,6 +425,7 @@ impl Accumulator {
             model: self.model,
             effort: self.effort,
             mtime_ms: None,
+            observation: self.observation,
         }
     }
 }
@@ -443,7 +473,14 @@ fn parse_rate_limits(rl: &Value, observed_at: &str) -> RateLimits {
     }
 }
 
+fn shell_line(command: &str) -> String {
+    clean(&format!("shell: {}", crate::runline::feed_text(command)))
+}
+
 fn tool_text(name: &str, detail: &str) -> String {
+    if crate::runline::is_shell_tool(name) {
+        return shell_line(detail);
+    }
     if detail.is_empty() {
         clean(name)
     } else {
@@ -647,14 +684,9 @@ mod tests {
         )]);
         let entry = s.log.last().unwrap();
         assert_eq!(entry.kind, LogKind::Tool);
-        assert!(
-            entry
-                .text
-                .starts_with("shell: OPENAI_API_KEY=[REDACTED] curl"),
-            "{}",
-            entry.text
-        );
+        assert_eq!(entry.text, "shell: Ran curl");
         assert!(!entry.text.contains("sk-live"));
+        assert!(!entry.text.contains("OPENAI"));
         assert!(entry.text.chars().count() <= 80);
         assert_eq!(s.last_event, LastEvent::ToolRunning);
     }
@@ -694,7 +726,7 @@ mod tests {
         );
         let running = parse(&[call.clone(), tc.clone()]);
         assert_eq!(running.last_event, LastEvent::ToolRunning);
-        assert_eq!(running.last_text.as_deref(), Some("shell: cargo test"));
+        assert_eq!(running.last_text.as_deref(), Some("shell: Ran cargo test"));
         let finished = parse(&[call, tc, out]);
         assert_eq!(finished.last_event, LastEvent::ToolFinished);
         assert_eq!(finished.log.last().unwrap().text, "exit 101");

@@ -61,7 +61,7 @@ pub fn current_activity(
     let text = last_text.filter(|t| !t.is_empty());
     match state {
         AgentState::Working => match text {
-            Some(t) => format!("running {t}"),
+            Some(t) => working_line(t),
             None => "running a tool".into(),
         },
         AgentState::Thinking => match last_event {
@@ -74,10 +74,24 @@ pub fn current_activity(
         AgentState::Done => "finished".into(),
         AgentState::Error => match (last_event, text) {
             (LastEvent::Aborted, _) => "turn aborted".into(),
-            (_, Some(t)) => format!("error: {t}"),
+            (_, Some(t)) => format!("error: {}", crate::redact::clean(t)),
             _ => "error".into(),
         },
+        AgentState::Unknown => "idle for a while".into(),
     }
+}
+
+/// Shell lines are a [`crate::runline::RunLine`] display. Other tool labels stay
+/// `running {label}` and still pass through [`crate::redact::clean`].
+fn working_line(text: &str) -> String {
+    let body = text.trim();
+    if let Some(rest) = body.strip_prefix("shell:") {
+        return crate::redact::clean(&crate::runline::feed_text(rest.trim()));
+    }
+    if body.starts_with("Ran ") {
+        return crate::redact::clean(&crate::runline::feed_text(body));
+    }
+    format!("running {}", crate::redact::clean(body))
 }
 
 fn human_secs(s: i64) -> String {
@@ -141,7 +155,7 @@ mod tests {
     fn activity_lines() {
         assert_eq!(
             current_activity(S::Working, E::ToolRunning, Some("shell: cargo test"), 3),
-            "running shell: cargo test"
+            "Ran cargo test"
         );
         assert_eq!(
             current_activity(S::Thinking, E::Reasoning, None, 3),

@@ -211,15 +211,19 @@ fn query(conn: &Connection) -> Result<DbSnapshot, DbError> {
     {
         Vec::new()
     } else {
-        let mut stmt = conn
-            .prepare("SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges")
-            .map_err(err)?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map_err(err)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(err)?;
-        rows
+        // MappedRows borrows `stmt`, so the Vec has to be bound before `stmt` drops.
+        #[allow(clippy::let_and_return)]
+        {
+            let mut stmt = conn
+                .prepare("SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges")
+                .map_err(err)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(err)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(err)?;
+            rows
+        }
     };
     Ok(DbSnapshot { threads, edges })
 }

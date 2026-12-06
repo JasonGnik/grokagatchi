@@ -1,4 +1,8 @@
 /target/
+app/src-tauri/target/
+app/src-tauri/gen/
+app/node_modules/
+app/dist/
 **/*.rs.bk
 *.swp
 .DS_Store
@@ -6,6 +10,11 @@
 .vscode/
 .env
 .env.*
+
+# Verification skill evidence and local installs. The skill keeps artifacts after cleanup.
+artifacts/
+.cursor/skills/verify-codex-live/node_modules/
+.cursor/skills/verify-codex-live/run/
 
 # Never commit real Codex state or credentials; only the sanitized fixtures/ are tracked.
 auth.json

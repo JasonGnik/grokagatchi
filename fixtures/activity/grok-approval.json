@@ -1,0 +1,8 @@
+{
+  "provider": "grok",
+  "state": "working",
+  "tool": "request_user_input",
+  "input": {
+    "prompt": "do-not-read"
+  }
+}

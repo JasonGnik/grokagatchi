@@ -1,0 +1,2 @@
+{"method":"session/update","timestamp":1796420700,"params":{"update":{"sessionUpdate":"tool_call","kind":"read","status":"completed","toolCallId":"t1"}}}
+{"method":"session/update","timestamp":1796420880,"params":{"update":{"sessionUpdate":"tool_call","kind":"shell","status":"in_progress","toolCallId":"t2"}}}

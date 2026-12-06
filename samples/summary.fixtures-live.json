@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 5,
   "updated_at": "2026-12-04T21:50:00.000Z",
   "updated_at_ms": 1796421000000,
   "weekly_limit_percent": 94.0,
@@ -7,25 +7,27 @@
     "epoch": 1796895398,
     "iso": "2026-12-10T09:36:38Z"
   },
-  "rate_limits": {
-    "provider": "codex",
-    "plan_type": "prolite",
-    "observed_at": "2026-12-04T21:49:53.755Z",
-    "weekly": {
-      "used_percent": 94.0,
-      "window_minutes": 10080,
-      "resets_at": {
-        "epoch": 1796895398,
-        "iso": "2026-12-10T09:36:38Z"
+  "rate_limits": [
+    {
+      "provider": "codex",
+      "plan_type": "prolite",
+      "observed_at": "2026-12-04T21:49:53.755Z",
+      "weekly": {
+        "used_percent": 94.0,
+        "window_minutes": 10080,
+        "resets_at": {
+          "epoch": 1796895398,
+          "iso": "2026-12-10T09:36:38Z"
+        }
+      },
+      "five_hour": null,
+      "credits": {
+        "has_credits": false,
+        "unlimited": false,
+        "balance": "0"
       }
-    },
-    "five_hour": null,
-    "credits": {
-      "has_credits": false,
-      "unlimited": false,
-      "balance": "0"
     }
-  },
+  ],
   "counts": {
     "agents": 12,
     "threads_total": 12,
@@ -67,22 +69,16 @@
       "bot": "Career Agent",
       "nickname": null,
       "state": "thinking",
+      "status": "thinking",
       "current_activity": "waiting on model",
+      "plain_activity": "Thinking",
+      "steps": [],
+      "attention": "none",
       "recent_log": [
         {
           "ts": "2026-12-04T21:41:43.320Z",
-          "kind": "session_start",
-          "text": "session started"
-        },
-        {
-          "ts": "2026-12-04T21:41:44.085Z",
-          "kind": "turn",
-          "text": "turn · gpt-6.2-sol (high)"
-        },
-        {
-          "ts": "2026-12-04T21:49:53.755Z",
-          "kind": "tokens",
-          "text": "tokens 4,863,321 total (4,751,872 cached input)"
+          "kind": "start",
+          "text": ""
         }
       ],
       "tokens": {
@@ -93,7 +89,8 @@
         "total": 4863321,
         "context_window": 475000,
         "last_turn_input": 109112,
-        "source": "rollout"
+        "source": "rollout",
+        "new_tokens": 111449
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-04T21:41:43.201Z",
@@ -120,7 +117,11 @@
       "bot": "Career Agent",
       "nickname": "Epicurus",
       "state": "idle",
+      "status": "idle",
       "current_activity": "idle for 3m",
+      "plain_activity": "Idle",
+      "steps": [],
+      "attention": "none",
       "recent_log": [],
       "tokens": {
         "cached_input": 0,
@@ -130,7 +131,8 @@
         "total": 857555,
         "context_window": null,
         "last_turn_input": null,
-        "source": "db_total"
+        "source": "db_total",
+        "new_tokens": 0
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-04T21:45:37.124Z",
@@ -154,7 +156,11 @@
       "bot": "Career Agent",
       "nickname": "Helmholtz",
       "state": "done",
+      "status": "done",
       "current_activity": "finished",
+      "plain_activity": "Finished",
+      "steps": [],
+      "attention": "finished",
       "recent_log": [],
       "tokens": {
         "cached_input": 0,
@@ -164,7 +170,8 @@
         "total": 1393883,
         "context_window": null,
         "last_turn_input": null,
-        "source": "db_total"
+        "source": "db_total",
+        "new_tokens": 0
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-04T21:43:39.568Z",
@@ -188,7 +195,11 @@
       "bot": "Career Agent",
       "nickname": null,
       "state": "done",
+      "status": "done",
       "current_activity": "finished",
+      "plain_activity": "Finished",
+      "steps": [],
+      "attention": "finished",
       "recent_log": [],
       "tokens": {
         "cached_input": 0,
@@ -198,7 +209,8 @@
         "total": 7379401,
         "context_window": null,
         "last_turn_input": null,
-        "source": "db_total"
+        "source": "db_total",
+        "new_tokens": 0
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-04T21:00:55.238Z",
@@ -224,7 +236,11 @@
       "bot": "Career Agent",
       "nickname": "James",
       "state": "done",
+      "status": "done",
       "current_activity": "finished",
+      "plain_activity": "Finished",
+      "steps": [],
+      "attention": "finished",
       "recent_log": [],
       "tokens": {
         "cached_input": 0,
@@ -234,7 +250,8 @@
         "total": 2924738,
         "context_window": null,
         "last_turn_input": null,
-        "source": "db_total"
+        "source": "db_total",
+        "new_tokens": 0
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-04T21:23:40.663Z",
@@ -258,22 +275,16 @@
       "bot": "Career Agent",
       "nickname": null,
       "state": "done",
+      "status": "done",
       "current_activity": "finished",
+      "plain_activity": "Finished",
+      "steps": [],
+      "attention": "finished",
       "recent_log": [
         {
           "ts": "2026-12-04T20:02:01.844Z",
-          "kind": "session_start",
-          "text": "session started"
-        },
-        {
-          "ts": "2026-12-04T20:02:02.846Z",
-          "kind": "turn",
-          "text": "turn · gpt-6.2-sol (high)"
-        },
-        {
-          "ts": "2026-12-04T20:20:59.875Z",
-          "kind": "tokens",
-          "text": "tokens 8,300,925 total (8,113,664 cached input)"
+          "kind": "start",
+          "text": ""
         }
       ],
       "tokens": {
@@ -284,7 +295,8 @@
         "total": 8300925,
         "context_window": 475000,
         "last_turn_input": 180200,
-        "source": "rollout"
+        "source": "rollout",
+        "new_tokens": 187261
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-04T20:02:01.616Z",
@@ -308,7 +320,11 @@
       "bot": "Career Agent",
       "nickname": null,
       "state": "done",
+      "status": "done",
       "current_activity": "finished",
+      "plain_activity": "Finished",
+      "steps": [],
+      "attention": "finished",
       "recent_log": [],
       "tokens": {
         "cached_input": 0,
@@ -318,7 +334,8 @@
         "total": 7534560,
         "context_window": null,
         "last_turn_input": null,
-        "source": "db_total"
+        "source": "db_total",
+        "new_tokens": 0
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-04T18:25:31.959Z",
@@ -344,37 +361,16 @@
       "bot": "Career Agent",
       "nickname": "Mencius",
       "state": "done",
+      "status": "done",
       "current_activity": "finished",
+      "plain_activity": "Finished",
+      "steps": [],
+      "attention": "finished",
       "recent_log": [
         {
           "ts": "2026-12-04T18:31:23.787Z",
-          "kind": "session_start",
-          "text": "session started"
-        },
-        {
-          "ts": "2026-12-04T18:31:24.507Z",
-          "kind": "turn",
-          "text": "turn · gpt-6.2-sol (high)"
-        },
-        {
-          "ts": "2026-12-04T18:31:42.997Z",
-          "kind": "tokens",
-          "text": "tokens 109,961 total (74,880 cached input)"
-        },
-        {
-          "ts": "2026-12-04T18:36:13.033Z",
-          "kind": "turn",
-          "text": "turn · gpt-6.2-sol (high)"
-        },
-        {
-          "ts": "2026-12-04T18:38:59.682Z",
-          "kind": "turn",
-          "text": "turn · gpt-6.2-sol (high)"
-        },
-        {
-          "ts": "2026-12-04T18:39:27.297Z",
-          "kind": "tokens",
-          "text": "tokens 1,282,863 total (1,199,360 cached input)"
+          "kind": "start",
+          "text": ""
         }
       ],
       "tokens": {
@@ -385,7 +381,8 @@
         "total": 1282863,
         "context_window": 475000,
         "last_turn_input": 78043,
-        "source": "rollout"
+        "source": "rollout",
+        "new_tokens": 83503
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-04T18:31:23.729Z",
@@ -409,7 +406,11 @@
       "bot": "Redwood RAG",
       "nickname": null,
       "state": "done",
+      "status": "done",
       "current_activity": "finished",
+      "plain_activity": "Finished",
+      "steps": [],
+      "attention": "finished",
       "recent_log": [],
       "tokens": {
         "cached_input": 0,
@@ -419,7 +420,8 @@
         "total": 12382885,
         "context_window": null,
         "last_turn_input": null,
-        "source": "db_total"
+        "source": "db_total",
+        "new_tokens": 0
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-04T18:02:41.418Z",
@@ -443,7 +445,11 @@
       "bot": "Career Agent",
       "nickname": null,
       "state": "done",
+      "status": "done",
       "current_activity": "finished",
+      "plain_activity": "Finished",
+      "steps": [],
+      "attention": "finished",
       "recent_log": [],
       "tokens": {
         "cached_input": 0,
@@ -453,7 +459,8 @@
         "total": 1319121,
         "context_window": null,
         "last_turn_input": null,
-        "source": "db_total"
+        "source": "db_total",
+        "new_tokens": 0
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-04T14:26:59.673Z",
@@ -477,7 +484,11 @@
       "bot": "Redwood RAG",
       "nickname": null,
       "state": "done",
+      "status": "done",
       "current_activity": "finished",
+      "plain_activity": "Finished",
+      "steps": [],
+      "attention": "finished",
       "recent_log": [],
       "tokens": {
         "cached_input": 0,
@@ -487,7 +498,8 @@
         "total": 1044017,
         "context_window": null,
         "last_turn_input": null,
-        "source": "db_total"
+        "source": "db_total",
+        "new_tokens": 0
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-04T00:05:45.203Z",
@@ -511,7 +523,11 @@
       "bot": "Redwood RAG",
       "nickname": null,
       "state": "done",
+      "status": "done",
       "current_activity": "finished",
+      "plain_activity": "Finished",
+      "steps": [],
+      "attention": "finished",
       "recent_log": [],
       "tokens": {
         "cached_input": 0,
@@ -521,7 +537,8 @@
         "total": 0,
         "context_window": null,
         "last_turn_input": null,
-        "source": "none"
+        "source": "none",
+        "new_tokens": 0
       },
       "model": "gpt-6.2-sol",
       "started_at": "2026-12-03T23:52:07.186Z",

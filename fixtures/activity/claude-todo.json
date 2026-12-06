@@ -1,0 +1,18 @@
+{
+  "provider": "claude",
+  "state": "thinking",
+  "tool": "TodoWrite",
+  "input": {
+    "todos": [
+      {
+        "content": "Run tests",
+        "status": "completed"
+      },
+      {
+        "content": "Open the PR",
+        "status": "in_progress"
+      }
+    ],
+    "prompt": "do-not-read"
+  }
+}

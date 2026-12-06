@@ -1,0 +1,8 @@
+{
+  "provider": "claude",
+  "state": "working",
+  "tool": "Bash",
+  "input": {
+    "command": "npm test"
+  }
+}

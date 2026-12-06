@@ -1,0 +1,8 @@
+{
+  "provider": "codex",
+  "state": "working",
+  "tool": "exec_approval_request",
+  "input": {
+    "prompt": "do-not-read"
+  }
+}

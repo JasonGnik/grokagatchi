@@ -6,10 +6,11 @@ use codex_live_server::config::Config;
 use codex_live_server::source::codex::CodexSource;
 use codex_live_server::source::{SessionSource, SnapshotRequest};
 use codex_live_server::summary::build_summary;
-use codex_live_types::{AgentState, Liveness, Summary, TokenSource};
+#[cfg(unix)]
+use codex_live_types::AgentState;
+use codex_live_types::{Liveness, Summary, TokenSource};
 use http_body_util::BodyExt;
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use tower::ServiceExt;
 
@@ -30,6 +31,7 @@ fn source(proc_root: Option<PathBuf>, sessions: Option<PathBuf>) -> CodexSource 
         workspace: PathBuf::from("/workspace"),
         runs_dir: PathBuf::from("/nonexistent/runs"),
         proc_root,
+        bots: codex_live_server::naming::BotMap::defaults(),
     }
 }
 
@@ -45,7 +47,11 @@ fn request() -> SnapshotRequest {
 
 fn summarize(src: CodexSource) -> Summary {
     let sources: Vec<Box<dyn SessionSource>> = vec![Box::new(src)];
-    build_summary(&sources, &request())
+    build_summary(
+        &sources,
+        &request(),
+        &codex_live_server::naming::BotMap::defaults(),
+    )
 }
 
 /// Empty proc dir: process scan "works" but finds nothing (a box with no codex running).
@@ -54,7 +60,9 @@ fn empty_proc() -> tempfile::TempDir {
 }
 
 /// Fake /proc with one `codex exec` holding the parent's rollout and Epicurus' writer lock.
+#[cfg(unix)]
 fn fake_proc() -> tempfile::TempDir {
+    use std::os::unix::fs::symlink;
     let root = tempfile::tempdir().unwrap();
     let p = root.path().join("4242");
     fs::create_dir_all(p.join("fd")).unwrap();
@@ -102,7 +110,11 @@ fn fixtures_summary_counts_and_rate_limits() {
     let reset = s.weekly_reset_at.as_ref().unwrap();
     assert_eq!(reset.epoch, 1_796_895_398);
     assert_eq!(reset.iso, "2026-12-10T09:36:38Z");
-    let rl = s.rate_limits.as_ref().unwrap();
+    let rl = s
+        .rate_limits
+        .iter()
+        .find(|r| r.provider == codex_live_types::Provider::Codex)
+        .unwrap();
     assert_eq!(rl.observed_at, "2026-12-04T21:49:53.755Z");
     assert_eq!(rl.plan_type.as_deref(), Some("prolite"));
     assert!(rl.five_hour.is_none());
@@ -124,6 +136,9 @@ fn fixtures_subagent_tree() {
     assert_eq!(epicurus.nickname.as_deref(), Some("Epicurus"));
     assert_eq!(epicurus.agent_path.as_deref(), Some("/root/verify"));
     assert_eq!(epicurus.depth, 1);
+    assert_eq!(epicurus.status, epicurus.state.as_status());
+    assert!(!epicurus.plain_activity.is_empty());
+    assert!(!epicurus.started_at.is_empty());
     let tops = s.agents.iter().filter(|a| a.parent_id.is_none()).count();
     assert_eq!(tops, 8);
 }
@@ -146,17 +161,23 @@ fn fixtures_tokens_and_names() {
     assert_eq!(t.total, 4_863_321);
     assert_eq!(t.context_window, Some(475_000));
     assert_eq!(t.last_turn_input, Some(109_112));
+    assert_eq!(t.new_tokens, t.uncached_input + t.output);
+    assert_ne!(t.new_tokens, t.total);
+    assert_eq!(t.new_tokens + t.cached_input, t.total);
     assert!(!p.recent_log.is_empty() && p.recent_log.len() <= 20);
     assert_eq!(p.ended_at.as_deref(), Some("2026-12-04T21:49:53.755Z"));
 
     let db_only = agent(&s, "01a2424d-e934-7e50-bdf2-4af2ee348e53");
     assert_eq!(db_only.tokens.source, TokenSource::DbTotal);
     assert_eq!(db_only.tokens.total, 7_534_560);
+    assert_eq!(db_only.tokens.new_tokens, 0);
     let none = agent(&s, "01a23e52-8d0c-72d2-9f99-6ddc463d4b3d");
     assert_eq!(none.bot, "Redwood RAG");
     assert_eq!(none.tokens.source, TokenSource::None);
+    assert_eq!(none.tokens.new_tokens, 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn fd_liveness_from_fake_proc() {
     let proc = fake_proc();
@@ -187,6 +208,7 @@ fn no_proc_falls_back_to_recent_activity() {
     assert_eq!(agent(&s, EPICURUS).liveness, Liveness::Recent);
 }
 
+#[cfg(unix)]
 #[test]
 fn pending_tool_call_makes_agent_working_end_to_end() {
     let sessions = tempfile::tempdir().unwrap();
@@ -205,15 +227,19 @@ fn pending_tool_call_makes_agent_working_end_to_end() {
     ));
     let p = agent(&s, PARENT);
     assert_eq!(p.state, AgentState::Working);
-    assert_eq!(
-        p.current_activity,
-        "running shell: GITHUB_TOKEN=[REDACTED] cargo test --workspace"
-    );
+    assert_eq!(p.current_activity, "Ran cargo test");
+    assert_eq!(p.plain_activity, "Running tests");
+    assert!(p.steps.is_empty());
+    assert_eq!(p.attention, codex_live_types::Attention::None);
     let last = p.recent_log.last().unwrap();
-    assert_eq!(last.kind, codex_live_types::LogKind::Tool);
+    assert_eq!(last.kind, codex_live_types::LogKind::Run);
+    assert_eq!(last.text, "Ran cargo test");
+    assert!(!last.text.contains("shell:"));
+    assert!(!last.text.contains("GITHUB"));
     assert!(!serde_json::to_string(&s).unwrap().contains("abc123"));
 }
 
+#[cfg(unix)]
 #[test]
 fn output_never_contains_forbidden_fields() {
     let proc = fake_proc();
@@ -239,11 +265,15 @@ fn http_state(proc_root: &Path) -> AppState {
     AppState::new(cfg, vec![Box::new(src)])
 }
 
+fn loopback(uri: &str) -> Request<Body> {
+    Request::get(uri)
+        .header("host", "127.0.0.1")
+        .body(Body::empty())
+        .unwrap()
+}
+
 async fn get(state: AppState, uri: &str) -> (u16, String, String) {
-    let resp = router(state)
-        .oneshot(Request::get(uri).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
+    let resp = router(state).oneshot(loopback(uri)).await.unwrap();
     let status = resp.status().as_u16();
     let ctype = resp
         .headers()
@@ -284,11 +314,41 @@ async fn http_health_summary_and_events() {
     let _: Summary = serde_json::from_str(data).unwrap();
 }
 
+#[tokio::test]
+async fn active_query_keeps_the_live_tree_and_the_weekly_limit() {
+    let proc = empty_proc();
+    let state = http_state(proc.path());
+    let (_, _, full_body) = get(state.clone(), "/summary").await;
+    let full: Summary = serde_json::from_str(&full_body).unwrap();
+    let (_, _, body) = get(state.clone(), "/summary?active=true").await;
+    let active: Summary = serde_json::from_str(&body).unwrap();
+    let mut ids: Vec<_> = active.agents.iter().map(|a| a.id.as_str()).collect();
+    ids.sort_unstable();
+    let mut want = vec![PARENT, HELMHOLTZ, EPICURUS];
+    want.sort_unstable();
+    assert_eq!(ids, want, "fresh parent, its children, and nobody stale");
+    assert!(full.agents.len() > active.agents.len());
+    assert!(full.agents.iter().any(|a| a.bot == "Redwood RAG"));
+    assert!(active.agents.iter().all(|a| a.bot != "Redwood RAG"));
+    assert_eq!(active.weekly_limit_percent, full.weekly_limit_percent);
+    assert!(active.weekly_limit_percent.is_some());
+    assert_eq!(active.counts.threads_total, full.counts.threads_total);
+    assert_eq!(active.counts.agents as usize, active.agents.len());
+    assert_eq!(active.rate_limits, full.rate_limits);
+
+    let (_, _, chunk) = get(state, "/events?active=true").await;
+    let data = chunk.trim_start_matches("event: summary\ndata: ").trim();
+    let streamed: Summary = serde_json::from_str(data).unwrap();
+    assert_eq!(streamed.agents.len(), active.agents.len());
+}
+
+#[cfg(unix)]
 async fn next_frame(body: &mut Body, wait: std::time::Duration) -> Option<String> {
     let frame = tokio::time::timeout(wait, body.frame()).await.ok()??.ok()?;
     Some(String::from_utf8(frame.into_data().ok()?.to_vec()).unwrap())
 }
 
+#[cfg(unix)]
 async fn sse_only_sends_on_change(query: &str, change_event: &str) -> String {
     use std::time::{Duration, Instant};
     let sessions = tempfile::tempdir().unwrap();
@@ -304,11 +364,7 @@ async fn sse_only_sends_on_change(query: &str, change_event: &str) -> String {
     let src = source(Some(proc.path().into()), Some(sessions.path().into()));
     let state = AppState::new(cfg, vec![Box::new(src)]);
     let resp = router(state)
-        .oneshot(
-            Request::get(format!("/events{query}"))
-                .body(Body::empty())
-                .unwrap(),
-        )
+        .oneshot(loopback(&format!("/events{query}")))
         .await
         .unwrap();
     let mut body = resp.into_body();
@@ -340,7 +396,11 @@ async fn sse_only_sends_on_change(query: &str, change_event: &str) -> String {
     text.push_str(&serde_json::json!({"timestamp": "2026-12-04T21:49:58.000Z", "type": "response_item",
         "payload": {"type": "function_call", "name": "shell", "arguments": "{\"command\":[\"cargo\",\"test\"]}", "call_id": "c9"}}).to_string());
     text.push('\n');
-    fs::write(&rollout, text).unwrap();
+    // Replace the rollout in one step. A truncate-then-write can be observed mid-update
+    // and emit a second summary before the new line is complete.
+    let tmp = sessions.path().join(format!(".{PARENT}.rollout.tmp"));
+    fs::write(&tmp, text).unwrap();
+    fs::rename(&tmp, &rollout).unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -363,6 +423,7 @@ async fn sse_only_sends_on_change(query: &str, change_event: &str) -> String {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn events_full_mode_sends_only_on_change() {
     let data = sse_only_sends_on_change("", "summary").await;
@@ -371,6 +432,7 @@ async fn events_full_mode_sends_only_on_change() {
     assert_eq!(s.agents.len(), 12);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn events_delta_mode_sends_only_changed_agents() {
     let data = sse_only_sends_on_change("?delta=true", "delta").await;
@@ -385,17 +447,23 @@ async fn events_delta_mode_sends_only_changed_agents() {
 #[test]
 fn committed_samples_are_current() {
     let proc = empty_proc();
-    let live = fake_proc();
-    let samples = [
-        (
-            "samples/summary.fixtures.json",
-            summarize(source(Some(proc.path().into()), None)),
-        ),
-        (
-            "samples/summary.fixtures-live.json",
-            summarize(source(Some(live.path().into()), None)),
-        ),
-    ];
+    let empty = (
+        "samples/summary.fixtures.json",
+        summarize(source(Some(proc.path().into()), None)),
+    );
+    #[cfg(unix)]
+    let samples = {
+        let live = fake_proc();
+        vec![
+            empty,
+            (
+                "samples/summary.fixtures-live.json",
+                summarize(source(Some(live.path().into()), None)),
+            ),
+        ]
+    };
+    #[cfg(not(unix))]
+    let samples = vec![empty];
     for (rel, summary) in samples {
         let path = repo().join(rel);
         let generated = serde_json::to_string_pretty(&summary).unwrap() + "\n";
@@ -403,7 +471,10 @@ fn committed_samples_are_current() {
             fs::write(&path, &generated).unwrap();
             continue;
         }
-        let committed = fs::read_to_string(&path).unwrap_or_default();
+        // Git may check the sample out with CRLF on Windows. The bytes on disk in git are LF.
+        let committed = fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
         assert_eq!(
             committed, generated,
             "{rel} is stale; run `UPDATE_SAMPLES=1 cargo test`"

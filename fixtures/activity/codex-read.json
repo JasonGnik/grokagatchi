@@ -1,0 +1,22 @@
+{
+  "provider": "codex",
+  "state": "working",
+  "tool": "read",
+  "input": {
+    "paths": [
+      "src/f01.rs",
+      "src/f02.rs",
+      "src/f03.rs",
+      "src/f04.rs",
+      "src/f05.rs",
+      "src/f06.rs",
+      "src/f07.rs",
+      "src/f08.rs",
+      "src/f09.rs",
+      "src/f10.rs",
+      "src/f11.rs",
+      "src/f12.rs"
+    ],
+    "prompt": "do-not-read"
+  }
+}

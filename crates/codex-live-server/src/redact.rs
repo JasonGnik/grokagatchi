@@ -1,4 +1,6 @@
-//! Redaction boundary: every free-text string that leaves the server goes through [`clean`].
+//! Second layer for free text. Shell commands are reduced to a [`crate::runline::RunLine`]
+//! before they get here. Every other free-text string that leaves the server goes through
+//! [`clean`], and a run line is passed through `clean` again on the way out.
 
 use regex::Regex;
 use std::sync::LazyLock;
@@ -8,16 +10,50 @@ pub const MAX_TEXT_CHARS: usize = 80;
 static RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     [
         (r"(?i)\bBearer\s+[A-Za-z0-9._~+/=\-]+", "Bearer [REDACTED]"),
+        (
+            r#"(?i)\bauthorization\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+(?:\s+\S+)?)"#,
+            "Authorization: [REDACTED]",
+        ),
         (r"\bsk-[A-Za-z0-9_\-]{6,}", "sk-[REDACTED]"),
+        (r"\bsk_(?:live|test)_[A-Za-z0-9]{6,}", "sk_[REDACTED]"),
+        (r"(?i)\bxai-[A-Za-z0-9_\-]{8,}", "xai-[REDACTED]"),
+        (r"\bAIza[0-9A-Za-z_\-]{16,}", "AIza[REDACTED]"),
+        (r"\bhf_[A-Za-z0-9]{8,}", "hf_[REDACTED]"),
+        (r"\bglpat-[A-Za-z0-9_\-]{8,}", "glpat-[REDACTED]"),
+        (
+            r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+            "[JWT]",
+        ),
         (r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{6,}", "gh_[REDACTED]"),
         (r"\bgithub_pat_[A-Za-z0-9_]{6,}", "github_pat_[REDACTED]"),
         (r"\bxox[abprs]-[A-Za-z0-9\-]{6,}", "xox-[REDACTED]"),
         (r"\bAKIA[0-9A-Z]{16}\b", "AKIA[REDACTED]"),
         (
-            r#"(?i)\b([A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD))("?)\s*([=:])\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
+            r"(?i)\b(X-Amz-(?:Signature|Credential|Security-Token))=[^&\s]+",
+            "${1}=[REDACTED]",
+        ),
+        (
+            r#"(?i)\b([A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT|AUTH|SIGNATURE|CREDENTIAL))("?)\s*([=:])\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
             "${1}${2}${3}[REDACTED]",
         ),
         (r"(?i)\b(--?(?:password|token|api-key|key|secret))[ =]\S+", "${1} [REDACTED]"),
+        (r"(?i)(-u\s*)(\S*:\S+)", "${1}[REDACTED]"),
+        (
+            r"(?i)\bmysql(?:dump)?\b[^\n]*?-p(?:\S+|\s+\S+)?",
+            "mysql -p [REDACTED]",
+        ),
+        (
+            r"(?i)\bdocker\s+login\b[^\n]*",
+            "docker login [REDACTED]",
+        ),
+        (
+            r"(?i)\bsshpass\s+-p(?:\S+|\s+\S+)",
+            "sshpass -p [REDACTED]",
+        ),
+        (
+            r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@",
+            "${1}",
+        ),
         (r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", "[EMAIL]"),
     ]
     .into_iter()
@@ -71,8 +107,36 @@ mod tests {
     fn redacts_bearer_headers() {
         let out = redact("curl -H 'Authorization: Bearer eyJhbGciOi.payload.sig' https://x");
         assert!(!out.contains("eyJhbGciOi"), "{out}");
-        assert!(out.contains("Bearer [REDACTED]"));
+        assert!(out.contains("[REDACTED]"), "{out}");
         assert!(!redact("authorization: bearer abc.def").contains("abc.def"));
+    }
+
+    #[test]
+    fn redacts_the_shapes_pattern_matching_used_to_miss() {
+        let marker = "H0ST1LE";
+        let cases = [
+            "curl -u user:H0ST1LEPASS https://example.com",
+            "curl -H 'Authorization: Basic H0ST1LEBASIC' https://x",
+            "psql postgres://u:H0ST1LEPG@localhost/db",
+            "mysql -u root -pH0ST1LEMYSQL app",
+            "mysql --password=H0ST1LEMYSQL2",
+            "docker login -u user -p H0ST1LEDOCKER ghcr.io",
+            "sshpass -p H0ST1LESSH ssh user@host",
+            "GH_PAT=H0ST1LEPAT gh api user",
+            "export AUTH=H0ST1LEAUTH",
+            "export aws_secret_access_key=H0ST1LEAWS",
+            "curl 'https://s3.amazonaws.com/b?X-Amz-Signature=H0ST1LESIG&X-Amz-Algorithm=AWS4'",
+            "echo xai-H0ST1LEXAIKEY12",
+            "echo sk_live_H0ST1LESKLIVE",
+            "echo AIzaH0ST1LEGOOGLE1234567890",
+            "echo hf_H0ST1LEHFTOKEN",
+            "echo glpat-H0ST1LEGLPAT",
+            "echo eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJIMFNLMUxFIn0.H0ST1LESIGJWT",
+        ];
+        for input in cases {
+            let out = redact(input);
+            assert!(!out.contains(marker), "{input} -> {out}");
+        }
     }
 
     #[test]

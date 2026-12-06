@@ -36,7 +36,144 @@ static THREAD_FD_RE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid regex")
 });
 
+pub fn proc_readable(proc_root: &Path) -> bool {
+    proc_root.join("self").exists()
+        || proc_root.join("1").exists()
+        || fs::read_dir(proc_root).is_ok()
+}
+
+/// Running processes whose argv basename is one of `binaries`. `(available, pid+cwd)`.
+/// A missing proc root is unavailable, except the default `/proc` on Windows, which uses
+/// the native process list. Command lines are not returned.
+pub fn tool_processes(proc_root: Option<&Path>, binaries: &[&str]) -> (bool, Vec<(u32, String)>) {
+    let Some(root) = proc_root else {
+        return (false, Vec::new());
+    };
+    if fs::read_dir(root).is_err() {
+        return native_or_unavailable(root, binaries);
+    }
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(root) else {
+        return (false, Vec::new());
+    };
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let dir = entry.path();
+        let Ok(cmdline) = fs::read(dir.join("cmdline")) else {
+            continue;
+        };
+        if !argv_has_binary(&cmdline, binaries) {
+            continue;
+        }
+        if let Some(cwd) = read_link(&dir.join("cwd")) {
+            out.push((pid, cwd));
+        }
+    }
+    out.sort_by_key(|(pid, _)| *pid);
+    (true, out)
+}
+
+fn argv_has_binary(cmdline: &[u8], binaries: &[&str]) -> bool {
+    cmdline
+        .split(|b| *b == 0)
+        .filter(|arg| !arg.is_empty())
+        .any(|arg| {
+            let base = arg
+                .rsplit(|b| *b == b'/' || *b == b'\\')
+                .next()
+                .unwrap_or(arg);
+            let base = base
+                .strip_suffix(b".exe")
+                .or_else(|| base.strip_suffix(b".EXE"))
+                .unwrap_or(base);
+            binaries
+                .iter()
+                .any(|name| base.eq_ignore_ascii_case(name.as_bytes()))
+        })
+}
+
+fn native_or_unavailable(proc_root: &Path, binaries: &[&str]) -> (bool, Vec<(u32, String)>) {
+    #[cfg(windows)]
+    if proc_root == Path::new("/proc") {
+        return windows_tool_processes(binaries);
+    }
+    let _ = (proc_root, binaries);
+    (false, Vec::new())
+}
+
+#[cfg(windows)]
+fn windows_codex_scan() -> ProcScan {
+    use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+    let system = System::new_with_specifics(
+        RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
+    );
+    let mut processes = Vec::new();
+    for process in system.processes().values() {
+        let joined = process
+            .cmd()
+            .iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("\0");
+        if !is_codex_exec(joined.as_bytes()) {
+            continue;
+        }
+        processes.push(CodexProcess {
+            pid: process.pid().as_u32(),
+            cwd: process.cwd().map(|p| p.to_string_lossy().into_owned()),
+            elapsed_secs: None,
+            thread_ids: Vec::new(),
+        });
+    }
+    processes.sort_by_key(|p| p.pid);
+    ProcScan {
+        available: true,
+        processes,
+        live_threads: HashMap::new(),
+        pid_file_cwds: Vec::new(),
+    }
+}
+
+#[cfg(windows)]
+fn windows_tool_processes(binaries: &[&str]) -> (bool, Vec<(u32, String)>) {
+    use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+    let system = System::new_with_specifics(
+        RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
+    );
+    let mut out = Vec::new();
+    for process in system.processes().values() {
+        let cmd = process.cmd();
+        let joined = cmd
+            .iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("\0");
+        if !argv_has_binary(joined.as_bytes(), binaries) {
+            continue;
+        }
+        let Some(cwd) = process.cwd() else {
+            continue;
+        };
+        out.push((process.pid().as_u32(), cwd.to_string_lossy().into_owned()));
+    }
+    out.sort_by_key(|(pid, _)| *pid);
+    (true, out)
+}
+
 pub fn scan(proc_root: &Path, runs_dir: &Path) -> ProcScan {
+    if fs::read_dir(proc_root).is_err() {
+        #[cfg(windows)]
+        if proc_root == Path::new("/proc") {
+            return windows_codex_scan();
+        }
+        return ProcScan::default();
+    }
     let Ok(entries) = fs::read_dir(proc_root) else {
         return ProcScan::default();
     };
@@ -199,6 +336,8 @@ fn read_stat(path: &Path) -> (Option<u32>, Option<u64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
     #[test]
@@ -230,6 +369,7 @@ mod tests {
         assert!(!is_codex_exec(&argv(&["vim", "exec"])));
     }
 
+    #[cfg(unix)]
     #[test]
     fn scans_fake_proc_tree() {
         let root = tempfile::tempdir().unwrap();

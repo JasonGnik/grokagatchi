@@ -1,0 +1,22 @@
+{
+  "provider": "codex",
+  "state": "thinking",
+  "tool": "update_plan",
+  "input": {
+    "explanation": "do-not-read",
+    "plan": [
+      {
+        "step": "Read the feed",
+        "status": "completed"
+      },
+      {
+        "step": "Edit the parser",
+        "status": "in_progress"
+      },
+      {
+        "step": "Open the PR",
+        "status": "pending"
+      }
+    ]
+  }
+}

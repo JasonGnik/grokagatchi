@@ -1,12 +1,10 @@
 use clap::Parser;
 use codex_live_server::api::{router, AppState};
 use codex_live_server::config::{Config, Overrides};
-use codex_live_server::source::SessionSource;
-
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let config = Config::parse();
-    let sources: Vec<Box<dyn SessionSource>> = vec![Box::new(config.codex_source())];
+    let sources = config.sources();
     let state = AppState::new(config.clone(), sources);
 
     if config.once {

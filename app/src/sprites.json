@@ -1,0 +1,494 @@
+{
+ "grid": 12,
+ "palette": {
+  "W": "#f4f1e8",
+  "K": "#05040a",
+  "F": "#ffe14a",
+  "P": "#2a3a7a",
+  "p": "#6c8cff",
+  "R": "#ff3b3b"
+ },
+ "bots": {
+  "career": {
+   "name": "Career Agent",
+   "color": "#00f0ff",
+   "dark": "#1f8fc7",
+   "eyes": [
+    [
+     3,
+     3
+    ],
+    [
+     7,
+     3
+    ]
+   ],
+   "eye_style": "light",
+   "body": [
+    "....DDDD....",
+    "....D..D....",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBWWBBBB.",
+    ".DDDDWWDDDD.",
+    ".BBBBWWBBBB.",
+    ".DDDDDDDDDD."
+   ],
+   "legs_a": [
+    "..DD....DD..",
+    "..DD....DD.."
+   ],
+   "legs_b": [
+    "..DD....DD..",
+    ".DD......DD."
+   ],
+   "theme": "briefcase with a tie"
+  },
+  "redwood": {
+   "name": "Redwood RAG",
+   "color": "#ff6b2c",
+   "dark": "#d63a10",
+   "eyes": [
+    [
+     3,
+     3
+    ],
+    [
+     7,
+     3
+    ]
+   ],
+   "eye_style": "light",
+   "body": [
+    "......WW....",
+    ".BBBBBBBBBB.",
+    ".BBWWBBBBBB.",
+    ".BWBBWBBBBB.",
+    ".BWBBWBBBBB.",
+    ".BBWWBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".DWWWWWWWWD.",
+    ".DWWWWWWWWD.",
+    ".DDDDDDDDDD."
+   ],
+   "legs_a": [
+    "...DD..DD...",
+    "...DD..DD..."
+   ],
+   "legs_b": [
+    "...DD..DD...",
+    "..DD....DD.."
+   ],
+   "theme": "book with a monocle"
+  },
+  "dyson": {
+   "name": "Dyson Swarm",
+   "color": "#b6ff3b",
+   "dark": "#6fc20c",
+   "eyes": [
+    [
+     3,
+     4
+    ],
+    [
+     7,
+     4
+    ]
+   ],
+   "eye_style": "light",
+   "body": [
+    ".....WW.....",
+    ".....DD.....",
+    "...BBBBBB...",
+    "PPBBBBBBBBPP",
+    "pPBBBBBBBBPp",
+    "PPBBBBBBBBPP",
+    "pPBBBBBBBBPp",
+    "..BBBBBBBB..",
+    "...DDDDDD...",
+    "............"
+   ],
+   "legs_a": [
+    "....FFFF....",
+    ".....FF....."
+   ],
+   "legs_b": [
+    "....F..F....",
+    "....F..F...."
+   ],
+   "theme": "star-collector drone with solar panels"
+  },
+  "music": {
+   "name": "Music Makers",
+   "color": "#ff2bd6",
+   "dark": "#b3149a",
+   "eyes": [
+    [
+     3,
+     2
+    ],
+    [
+     7,
+     2
+    ]
+   ],
+   "eye_style": "light",
+   "body": [
+    "............",
+    ".BBBBBBBBBB.",
+    "DBBBBBBBBBBD",
+    "DBBBBBBBBBBD",
+    "DBBBBBBBBBBD",
+    ".BBBBBBBBBB.",
+    ".WKWWKWWKWW.",
+    ".WKWWKWWKWW.",
+    ".WWWWWWWWWW.",
+    ".WDWDWDWDWD."
+   ],
+   "legs_a": [
+    "..WW....WW..",
+    "..WW....WW.."
+   ],
+   "legs_b": [
+    "...WW..WW...",
+    "..WW....WW.."
+   ],
+   "theme": "keyboard creature with headphones"
+  },
+  "smb": {
+   "name": "SMB Outreach",
+   "color": "#6c8cff",
+   "dark": "#3d56d9",
+   "eyes": [
+    [
+     3,
+     7
+    ],
+    [
+     7,
+     7
+    ]
+   ],
+   "eye_style": "light",
+   "body": [
+    "........WW..",
+    "........W...",
+    ".BBBBBBBBBB.",
+    ".BDBBBBBBDB.",
+    ".BBDBBBBDBB.",
+    ".BBBDBBDBBB.",
+    ".BBBBDDBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".DDDDDDDDDD."
+   ],
+   "legs_a": [
+    "...DD..DD...",
+    "...DD..DD..."
+   ],
+   "legs_b": [
+    "...DD..DD...",
+    "..DD....DD.."
+   ],
+   "theme": "envelope with a flag"
+  },
+  "kc": {
+   "name": "Kardashev Clock",
+   "color": "#ffe14a",
+   "dark": "#d9a400",
+   "eyes": [
+    [
+     3,
+     3
+    ],
+    [
+     7,
+     3
+    ]
+   ],
+   "eye_style": "dark",
+   "body": [
+    ".BB......BB.",
+    "...BBBBBB...",
+    "..BWWWWWWB..",
+    ".BWWWWWWWWB.",
+    ".BWWWWWWWWB.",
+    ".BWWWWWWWWB.",
+    ".BWWWWWWWWB.",
+    "..BWWWWWWB..",
+    "...BBBBBB...",
+    "....DDDD...."
+   ],
+   "legs_a": [
+    "...DD..DD...",
+    "...DD..DD..."
+   ],
+   "legs_b": [
+    "...DD..DD...",
+    "..DD....DD.."
+   ],
+   "theme": "clock-faced robot"
+  },
+  "scout": {
+   "name": "Scout",
+   "color": "#4da3ff",
+   "dark": "#2468c9",
+   "eyes": [
+    [
+     3,
+     3
+    ],
+    [
+     7,
+     3
+    ]
+   ],
+   "eye_style": "light",
+   "body": [
+    "...DDDDDD...",
+    "..DBBBBBBD..",
+    ".DBBBBBBWWD.",
+    ".DBBBBBBBBD.",
+    ".DBBBBBBBBD.",
+    ".DBBBBBBBBD.",
+    ".DBBBBBBBBD.",
+    "..DBBBBBBDD.",
+    "...DDDDDD.DD",
+    "..........WW"
+   ],
+   "legs_a": [
+    "...DD..DD...",
+    "...DD..DD..."
+   ],
+   "legs_b": [
+    "...DD..DD...",
+    "..DD....DD.."
+   ],
+   "theme": "magnifier researcher"
+  },
+  "planner": {
+   "name": "Planner",
+   "color": "#f4f1e8",
+   "dark": "#a9adbc",
+   "eyes": [
+    [
+     3,
+     4
+    ],
+    [
+     7,
+     4
+    ]
+   ],
+   "eye_style": "dark",
+   "body": [
+    "..K......K..",
+    ".RRRRRRRRRR.",
+    ".RRRRRRRRRR.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BDBBDBBRBB.",
+    ".BBDBBDBBDB.",
+    ".DDDDDDDDDD."
+   ],
+   "legs_a": [
+    "...DD..DD...",
+    "...DD..DD..."
+   ],
+   "legs_b": [
+    "...DD..DD...",
+    "..DD....DD.."
+   ],
+   "theme": "calendar scheduler"
+  },
+  "painter": {
+   "name": "Painter",
+   "color": "#ff2e88",
+   "dark": "#b3105c",
+   "eyes": [
+    [
+     3,
+     4
+    ],
+    [
+     7,
+     4
+    ]
+   ],
+   "eye_style": "light",
+   "body": [
+    "......pp....",
+    "......WW....",
+    "......FF....",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BpBBBBFBBB.",
+    ".BBBBWBBBpB.",
+    ".DDDDDDDDDD."
+   ],
+   "legs_a": [
+    "...DD..DD...",
+    "...DD..DD..."
+   ],
+   "legs_b": [
+    "...DD..DD...",
+    "..DD....DD.."
+   ],
+   "theme": "paintbrush designer"
+  },
+  "cog": {
+   "name": "Cog",
+   "color": "#aeb8cc",
+   "dark": "#6f7c99",
+   "eyes": [
+    [
+     3,
+     3
+    ],
+    [
+     7,
+     3
+    ]
+   ],
+   "eye_style": "light",
+   "body": [
+    "..BB.BB.BB..",
+    ".BBBBBBBBBB.",
+    "BBBBBBBBBBBB",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    "BBBBBBBBBBBB",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBDDBBBB.",
+    "..DD.DD.DD.."
+   ],
+   "legs_a": [
+    "...DD..DD...",
+    "...DD..DD..."
+   ],
+   "legs_b": [
+    "...DD..DD...",
+    "..DD....DD.."
+   ],
+   "theme": "cog and wrench devops"
+  },
+  "chat": {
+   "name": "Chat",
+   "color": "#ff9ccf",
+   "dark": "#d65fa0",
+   "eyes": [
+    [
+     3,
+     2
+    ],
+    [
+     7,
+     2
+    ]
+   ],
+   "eye_style": "light",
+   "body": [
+    "..BBBBBBBB..",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBKBKBKBB.",
+    ".BBBBBBBBBB.",
+    "..BBBBBBBB..",
+    "....BBB.....",
+    ".....B......"
+   ],
+   "legs_a": [
+    "...DD..DD...",
+    "...DD..DD..."
+   ],
+   "legs_b": [
+    "...DD..DD...",
+    "..DD....DD.."
+   ],
+   "theme": "speech bubble"
+  },
+  "coin": {
+   "name": "Coin",
+   "color": "#ffc21a",
+   "dark": "#c28f00",
+   "eyes": [
+    [
+     3,
+     2
+    ],
+    [
+     7,
+     2
+    ]
+   ],
+   "eye_style": "light",
+   "body": [
+    "...DDDDDD...",
+    "..DBBBBBBD..",
+    ".DBBBBBBBBD.",
+    ".DBBBBBBBBD.",
+    ".DBBBWWWBBD.",
+    ".DBBBWBBBBD.",
+    ".DBBBWWWBBD.",
+    ".DBBBBBWBBD.",
+    "..DBBWWWBD..",
+    "...DDDDDD..."
+   ],
+   "legs_a": [
+    "...DD..DD...",
+    "...DD..DD..."
+   ],
+   "legs_b": [
+    "...DD..DD...",
+    "..DD....DD.."
+   ],
+   "theme": "coin finance bot"
+  },
+  "radio": {
+   "name": "Radio",
+   "color": "#4a5cff",
+   "dark": "#2a37c4",
+   "eyes": [
+    [
+     3,
+     3
+    ],
+    [
+     7,
+     3
+    ]
+   ],
+   "eye_style": "light",
+   "body": [
+    ".........D..",
+    "........D...",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBBB.",
+    ".BBBBBBBBFB.",
+    ".BKBKBKBKBB.",
+    ".BKBKBKBKBB.",
+    ".BBBBBBBBBB.",
+    ".DDDDDDDDDD."
+   ],
+   "legs_a": [
+    "...DD..DD...",
+    "...DD..DD..."
+   ],
+   "legs_b": [
+    "...DD..DD...",
+    "..DD....DD.."
+   ],
+   "theme": "news radio"
+  }
+ }
+}

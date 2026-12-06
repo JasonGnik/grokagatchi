@@ -1,0 +1,16 @@
+{
+  "id": "run-working",
+  "agentId": "bc-working",
+  "status": "RUNNING",
+  "createdAt": "2026-12-04T21:35:00.000Z",
+  "updatedAt": "2026-12-04T21:35:00.000Z",
+  "result": "This result text must never be copied",
+  "git": {
+    "branches": [
+      {
+        "repoUrl": "github.com/example/grokagatchi",
+        "branch": "cursor/cloud-feed"
+      }
+    ]
+  }
+}

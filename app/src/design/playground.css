@@ -1,0 +1,113 @@
+
+/* Codex Live playground: reusable pixel-character + state CSS. Respects prefers-reduced-motion. */
+:root{--bg:#0c0c0c;--line:#2b3040;--soft:#a9b1c2;--dim:#5a6075;--txt:#f4f1e8;--red:#ff3b3b}
+*{box-sizing:border-box}
+body{margin:0;background:#1d1d1d;color:var(--txt);font-family:'IBM Plex Mono',monospace}
+.stage-wrap{display:flex;flex-wrap:wrap;gap:40px;padding:40px;align-items:flex-start}
+.frame div{margin:0}
+.spr .pB{fill:var(--c)}.spr .pD{fill:var(--d)}.spr .pW{fill:#f4f1e8}.spr .pK{fill:#05040a}.spr .pF{fill:#ffe14a}.spr .pP{fill:#2a3a7a}.spr .pp{fill:#6c8cff}.spr .pR{fill:#ff3b3b}
+.spr .et,.spr .ec,.spr .ex,.spr .lb,.spr .ew,.spr .sw{display:none}
+.spr .la,.spr .lb{opacity:1}
+/* states: eyes */
+.spr.st-thinking .eo{display:none}.spr.st-thinking .et{display:inline}
+.spr.st-done .eo{display:none}.spr.st-done .ec{display:inline}
+.spr.st-error .eo{display:none}.spr.st-error .ex{display:inline}
+.spr.st-done{filter:saturate(.05) brightness(.9)}
+.spr.hover.st-done .la,.spr.hover.st-done .lb{display:none}
+/* idle: bob 1px every 0.7s + blink */
+.spr .sb{animation:bob 1.4s steps(1,end) infinite}
+@keyframes bob{0%{transform:translateY(0)}50%{transform:translateY(-1px)}}
+.spr .eo{transform-box:fill-box;transform-origin:50% 100%;animation:blink 4.2s steps(1,end) infinite}
+@keyframes blink{0%,92%{transform:scaleY(1)}94%{transform:scaleY(.35)}97%,100%{transform:scaleY(1)}}
+/* working: fast bob, legs alternate (walk/type loop) */
+.spr.st-working .sb{animation:bobw .36s steps(1,end) infinite}
+@keyframes bobw{0%{transform:translateY(0)}50%{transform:translateY(-1px)}}
+.spr.st-working .la{animation:legA .36s steps(1,end) infinite}
+.spr.st-working .lb{display:inline;animation:legB .36s steps(1,end) infinite}
+@keyframes legA{0%{opacity:1}50%{opacity:0}}
+@keyframes legB{0%{opacity:0}50%{opacity:1}}
+.spr.hover.st-idle .la,.spr.hover.st-thinking .la{animation:legA .5s steps(1,end) infinite}
+.spr.hover.st-idle .lb,.spr.hover.st-thinking .lb{display:inline;animation:legB .5s steps(1,end) infinite}
+/* thinking: slow sway */
+.spr.st-thinking .sb{animation:sway 1.8s steps(1,end) infinite}
+@keyframes sway{0%{transform:translateX(0)}33%{transform:translateX(.5px)}66%{transform:translateX(-.5px)}}
+/* done: asleep, slow breathe */
+.spr.st-done .sb{animation:breathe 2.6s steps(1,end) infinite}
+@keyframes breathe{0%{transform:translateY(.5px)}50%{transform:translateY(0)}}
+.spr.st-done .eo{animation:none}
+/* error: shake + red flicker */
+.spr.st-error .sb{animation:shake .14s steps(1,end) infinite}
+@keyframes shake{0%{transform:translateX(-.5px)}50%{transform:translateX(.5px)}}
+.spr.st-error .ex{animation:flick .5s steps(1,end) infinite}
+.spr.st-worried .eo{display:none}.spr.st-worried .ew{display:inline}
+.spr.st-worried .sw{display:inline;animation:drip 1.2s steps(4,end) infinite}
+.spr.st-worried .sb{animation:trem .2s steps(1,end) infinite}
+@keyframes trem{0%{transform:translateX(-.25px)}50%{transform:translateX(.25px)}}
+@keyframes drip{0%{transform:translateY(0);opacity:1}100%{transform:translateY(2.4px);opacity:.1}}
+@keyframes flick{0%{opacity:1}50%{opacity:.25}}
+/* clock hands */
+.spr.clk .hand{transform-box:view-box;transform-origin:6px 5.5px}
+.spr.clk .hm{animation:tick 12s steps(12) infinite}
+.spr.clk .hh{animation:tick 144s steps(12) infinite}
+.spr.clk.st-working .hm{animation-duration:2.4s}.spr.clk.st-working .hh{animation-duration:28.8s}
+.spr.clk.st-done .hand{animation-play-state:paused}
+@keyframes tick{to{transform:rotate(360deg)}}
+/* fx overlays */
+.ov-key{animation:key 1s steps(1,end) infinite;animation-delay:calc(var(--i)*.16s)}
+@keyframes key{0%{background:var(--c)}30%{background:#2b3040}}
+.ov-spark{animation:rise 1.2s steps(6,end) infinite;animation-delay:calc(var(--i)*.4s)}
+@keyframes rise{0%{transform:translateY(6px);opacity:0}15%{opacity:1}100%{transform:translateY(-9px);opacity:0}}
+.ov-dot{animation:dotb 1.2s steps(1,end) infinite;animation-delay:calc(var(--i)*.3s)}
+@keyframes dotb{0%{opacity:.2}25%{opacity:1}75%,100%{opacity:.2}}
+.ov-z{animation:zz 3s steps(8,end) infinite}.ov-z.z2{animation-delay:1.4s}
+@keyframes zz{0%{transform:translate(0,4px);opacity:0}20%{opacity:1}100%{transform:translate(5px,-8px);opacity:0}}
+.ov-bang{animation:bang .6s steps(1,end) infinite}
+@keyframes bang{0%{opacity:1}50%{opacity:.2}}
+.ov-err{animation:esp .5s steps(3,end) infinite;animation-delay:calc(var(--i)*.2s)}
+@keyframes esp{0%{transform:translate(0,0);opacity:1}100%{transform:translate(-3px,-6px);opacity:0}}
+/* tags & LEDs */
+.led-blink{animation:ledb 1.2s steps(1,end) infinite}.led-blink.fast{animation-duration:.5s}.led-blink.slow{animation-duration:2s}
+@keyframes ledb{0%{opacity:1}50%{opacity:.2}}
+.led-dot{animation:dotb 1.2s steps(1,end) infinite;animation-delay:calc(var(--i)*.25s)}
+.seg{animation:segp 3s steps(1,end) infinite}
+@keyframes segp{0%{opacity:1}97%{opacity:.7}}
+.cell-err{animation:cellerr 1s steps(1,end) infinite}
+@keyframes cellerr{0%{border-color:#ff3b3b}50%{border-color:#4a1a1a}}
+/* tethers */
+.tl-march{animation:march .9s linear infinite}
+@keyframes march{to{stroke-dashoffset:-6}}
+.pulse{animation:pulse 1.6s steps(12,end) infinite}
+@keyframes pulse{0%{transform:translate(0,0);opacity:1}100%{transform:translate(var(--dx),var(--dy));opacity:0}}
+/* spawn loop (9s): tether draws, then mini pops */
+.tl-draw{animation:draw 9s linear infinite}
+@keyframes draw{0%,4%{stroke-dashoffset:1}12%{stroke-dashoffset:0}92%{stroke-dashoffset:0;opacity:1}98%,100%{stroke-dashoffset:0;opacity:0}}
+.ch.spawn{transform-origin:50% 50%;animation:pop 9s steps(1,end) infinite}
+@keyframes pop{0%,10%{transform:scale(0);opacity:0}12%{transform:scale(1.35);opacity:1}15%{transform:scale(.9)}18%,92%{transform:scale(1);opacity:1}96%,100%{transform:scale(0);opacity:0}}
+.sublab.spawn{animation:poplab 9s steps(1,end) infinite}
+@keyframes poplab{0%,16%{opacity:0}18%,92%{opacity:1}96%,100%{opacity:0}}
+.spawnbadge{animation:badge 9s steps(1,end) infinite}
+@keyframes badge{0%,16%{opacity:0}18%,45%{opacity:1}50%,100%{opacity:0}}
+/* log typing */
+.logtype{animation:type 3.2s steps(34,end) infinite;overflow:hidden;white-space:nowrap}
+@keyframes type{0%{width:0}60%,100%{width:260px}}
+.cursor{animation:ledb .8s steps(1,end) infinite}
+.lastrow{animation:rowglow 3.2s steps(1,end) infinite}
+@keyframes rowglow{0%{opacity:.6}20%,100%{opacity:1}}
+.barfill{transform-origin:0 50%;animation:grow 6s steps(10,end) infinite}
+@keyframes grow{0%{transform:scaleX(.97)}50%{transform:scaleX(1)}}
+/* desk pet walk: move along ground, flip at turn-around, sprite legs already toggling */
+.walk{animation:walk var(--dur,16s) linear infinite}
+@keyframes walk{0%{transform:translateX(0)}50%{transform:translateX(var(--dist))}100%{transform:translateX(0)}}
+.walk .flip{animation:flip var(--dur,16s) steps(1,end) infinite;animation-delay:inherit}
+@keyframes flip{0%{transform:scaleX(1)}50%{transform:scaleX(-1)}100%{transform:scaleX(1)}}
+.bubble{animation:none}
+.bl{opacity:0;animation:bl 9s steps(1,end) infinite}.bl0{animation-name:bl0}.bl1{animation-name:bl1}.bl2{animation-name:bl2}
+@keyframes bl0{0%,32%{opacity:1}33%,100%{opacity:0}}@keyframes bl1{0%,32%{opacity:0}33%,65%{opacity:1}66%,100%{opacity:0}}@keyframes bl2{0%,65%{opacity:0}66%,100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .logtype{width:260px}
+  .spr .et,.spr .ec,.spr .ex,.spr .lb,.spr .ew,.spr .sw{display:none}
+  .spr.st-thinking .et,.spr.st-done .ec,.spr.st-error .ex,.spr.st-worried .ew,.spr.st-worried .sw{display:inline}
+  .spr.st-worried .eo{display:none}
+  .bl0{opacity:1}
+}

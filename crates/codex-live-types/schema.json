@@ -36,6 +36,7 @@
         "recent_log",
         "started_at",
         "state",
+        "status",
         "tokens"
       ],
       "properties": {
@@ -43,6 +44,15 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "attention": {
+          "description": "Finished, failed, or waiting on a person. `none` otherwise.",
+          "default": "none",
+          "allOf": [
+            {
+              "$ref": "#/definitions/Attention"
+            }
           ]
         },
         "bot": {
@@ -55,8 +65,15 @@
             "type": "string"
           }
         },
+        "color": {
+          "description": "Hex color from the user's folder map, when they set one. Defaults have no color.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "current_activity": {
-          "description": "One short line describing what the agent is doing.",
+          "description": "One short line describing what the agent is doing. May include a redacted command.",
           "type": "string"
         },
         "cwd": {
@@ -75,6 +92,13 @@
           ]
         },
         "git_branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "goal": {
+          "description": "Pull request title. The bot page shows it as this agent's goal. Local sessions leave it unset.",
           "type": [
             "string",
             "null"
@@ -122,6 +146,18 @@
           "format": "uint32",
           "minimum": 0.0
         },
+        "plain_activity": {
+          "description": "One plain-English line from the latest event (`Running tests`, `Editing feed.rs`). Never a prompt, a secret, or the raw command. Falls back to a state word.",
+          "default": "",
+          "type": "string"
+        },
+        "pr_url": {
+          "description": "Pull request URL from a cloud run. Local sessions leave this unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "provider": {
           "$ref": "#/definitions/Provider"
         },
@@ -138,12 +174,39 @@
             "$ref": "#/definitions/LogEntry"
           }
         },
+        "server": {
+          "description": "Host of the codex-live server this agent was read from. Set when a client merges more than one server. A single server leaves it unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "`cli` for a local session, `cloud` for Grok Build cloud or Codex cloud. Omitted on the wire when `cli`, so older snapshots still parse.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SessionOrigin"
+            }
+          ]
+        },
         "started_at": {
           "description": "ISO-8601 UTC.",
           "type": "string"
         },
         "state": {
           "$ref": "#/definitions/AgentState"
+        },
+        "status": {
+          "description": "`working`, `thinking`, `idle`, `done`, or `error`. Present on sub-agents too.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Plan or checklist items, newest plan wins. Empty when this provider recorded none.",
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Step"
+          }
         },
         "tokens": {
           "$ref": "#/definitions/Tokens"
@@ -160,6 +223,12 @@
     "AgentState": {
       "description": "What the agent is doing right now, derived from rollout events plus process liveness.",
       "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "unknown"
+          ]
+        },
         {
           "description": "Live, and the last event is a tool call / command still in progress.",
           "type": "string",
@@ -195,6 +264,17 @@
             "error"
           ]
         }
+      ]
+    },
+    "Attention": {
+      "description": "What the pet should call out for this agent. `none` is quiet.\n\n`finished`, `error`, and `needs_you` are the only values that raise an alert. The client acknowledges an alert locally; the server keeps reporting the fact.",
+      "type": "string",
+      "enum": [
+        "none",
+        "finished",
+        "error",
+        "needs_you",
+        "unknown"
       ]
     },
     "BotSummary": {
@@ -310,6 +390,13 @@
         },
         "version": {
           "type": "string"
+        },
+        "warnings": {
+          "description": "Non-secret cloud-source problems (CLI missing, not logged in, key rejected). Empty when every configured cloud source is quiet. Omitted on the wire then, so a feed with no cloud key keeps the previous health shape.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -319,7 +406,8 @@
         {
           "type": "string",
           "enum": [
-            "inactive"
+            "inactive",
+            "unknown"
           ]
         },
         {
@@ -351,7 +439,7 @@
           "$ref": "#/definitions/LogKind"
         },
         "text": {
-          "description": "At most ~80 characters, secrets redacted.",
+          "description": "Secrets redacted. Most lines are about 80 characters. A cloud activity row can be longer so a few commit subjects fit.",
           "type": "string"
         },
         "ts": {
@@ -361,18 +449,50 @@
       }
     },
     "LogKind": {
-      "type": "string",
-      "enum": [
-        "session_start",
-        "turn",
-        "tool",
-        "tool_result",
-        "reasoning",
-        "message",
-        "tokens",
-        "complete",
-        "aborted",
-        "error"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "session_start",
+            "turn",
+            "tool",
+            "tool_result",
+            "reasoning",
+            "message",
+            "tokens",
+            "complete",
+            "aborted",
+            "error",
+            "read",
+            "edit",
+            "write",
+            "run",
+            "lint",
+            "fix",
+            "retry",
+            "spawn",
+            "open_pr",
+            "search",
+            "deploy",
+            "plan",
+            "finish",
+            "unknown"
+          ]
+        },
+        {
+          "description": "The run began. The client prints \"Starting up…\".",
+          "type": "string",
+          "enum": [
+            "start"
+          ]
+        },
+        {
+          "description": "Waiting on a person. The client prints \"Needs you: {text}\".",
+          "type": "string",
+          "enum": [
+            "ask"
+          ]
+        }
       ]
     },
     "ProcessInfo": {
@@ -408,10 +528,14 @@
       }
     },
     "Provider": {
-      "description": "Where an agent's session came from. Only `codex` is implemented today.",
+      "description": "Where an agent's session came from. One parser per variant. A missing install is omitted from the feed, not reported as an error.",
       "type": "string",
       "enum": [
-        "codex"
+        "codex",
+        "claude",
+        "gemini",
+        "grok",
+        "unknown"
       ]
     },
     "RateLimits": {
@@ -496,6 +620,15 @@
         }
       }
     },
+    "SessionOrigin": {
+      "description": "Where the session was observed. Local files are `cli`. A cloud API or `codex cloud` task is `cloud`. Absent on the wire means `cli`.\n\nLiveness for `cloud` comes from that source. The 120s local window does not apply.",
+      "type": "string",
+      "enum": [
+        "cli",
+        "cloud",
+        "unknown"
+      ]
+    },
     "SourceStatus": {
       "type": "object",
       "required": [
@@ -519,6 +652,14 @@
         },
         "provider": {
           "$ref": "#/definitions/Provider"
+        },
+        "source": {
+          "description": "`cloud` when this row is the cloud API or CLI, not the local session files. Omitted on the wire for local sources.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/SessionOrigin"
+            }
+          ]
         }
       }
     },
@@ -559,6 +700,32 @@
         }
       }
     },
+    "Step": {
+      "description": "One checklist line. `label` is a short redacted step, never a prompt.",
+      "type": "object",
+      "required": [
+        "label",
+        "status"
+      ],
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/StepStatus"
+        }
+      }
+    },
+    "StepStatus": {
+      "description": "Where a plan or checklist item sits. Providers that do not record a plan send no steps.",
+      "type": "string",
+      "enum": [
+        "done",
+        "current",
+        "todo",
+        "unknown"
+      ]
+    },
     "Summary": {
       "description": "Body of `GET /summary` and of each `summary` event on `GET /events`.",
       "type": "object",
@@ -567,6 +734,7 @@
         "bots",
         "counts",
         "processes",
+        "rate_limits",
         "schema_version",
         "sources",
         "updated_at",
@@ -596,14 +764,11 @@
           }
         },
         "rate_limits": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/RateLimits"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "description": "One entry per provider account that actually records a limit window. Empty when none do. Counts only — never a price. Cached tokens are not folded into a spend figure.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RateLimits"
+          }
         },
         "schema_version": {
           "type": "integer",
@@ -651,6 +816,7 @@
         "bots",
         "counts",
         "processes",
+        "rate_limits",
         "removed",
         "schema_version",
         "sources",
@@ -675,14 +841,11 @@
           }
         },
         "rate_limits": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/RateLimits"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "description": "Replaces the previous list. Same shape as [`Summary::rate_limits`].",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RateLimits"
+          }
         },
         "removed": {
           "description": "Ids of agents no longer present.",
@@ -757,11 +920,12 @@
         {
           "type": "string",
           "enum": [
-            "none"
+            "none",
+            "unknown"
           ]
         },
         {
-          "description": "Breakdown from the newest rollout `token_count` event.",
+          "description": "Breakdown from the newest rollout `token_count` event, or from a cloud usage payload mapped onto the same split (cached, output, total). `uncached_input` stays 0 when the API has not separated fresh input from cache.",
           "type": "string",
           "enum": [
             "rollout"
@@ -781,6 +945,7 @@
       "type": "object",
       "required": [
         "cached_input",
+        "new_tokens",
         "output",
         "reasoning",
         "source",
@@ -808,6 +973,12 @@
             "integer",
             "null"
           ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "new_tokens": {
+          "description": "This run's new tokens: uncached input plus output. Cached input is not included. Zero when `source` is not `rollout`, because a database total does not split cache.",
+          "type": "integer",
           "format": "uint64",
           "minimum": 0.0
         },

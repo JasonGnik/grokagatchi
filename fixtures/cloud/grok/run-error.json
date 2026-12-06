@@ -1,0 +1,8 @@
+{
+  "id": "run-error",
+  "agentId": "bc-error",
+  "status": "ERROR",
+  "createdAt": "2026-12-04T18:00:00.000Z",
+  "updatedAt": "2026-12-04T21:49:40.000Z",
+  "result": "This result text must never be copied"
+}

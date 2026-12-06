@@ -1,0 +1,770 @@
+import "@fontsource/press-start-2p/400.css";
+import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/600.css";
+import "./design/playground.css";
+import "./app.css";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { applyChrome, type WindowState } from "./chrome";
+import { applyControl, canGoBack, controlFor, device as fresh, jumpPage, openBot, selectRow, stepScale, turnLog, turnSheet, type Control, type Device } from "./machine";
+import { duration, splitBots, type Config, type FeedSnapshot } from "./model";
+import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
+import { advancedHtml, alertKey, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
+
+const deviceEl = document.getElementById("device")!;
+if (new URLSearchParams(location.search).get("panel") === "advanced") {
+  document.body.dataset.panel = "advanced";
+}
+let appearance: LocalSettings = { shell: DEFAULT_SHELL_ID, characters: {}, notifications: true };
+installShell(deviceEl, appearance.shell);
+const root = document.getElementById("app")!;
+let snap: FeedSnapshot | undefined;
+let config: Config = { servers: [] };
+let configReady = false;
+let chrome: WindowState = {
+  placement: "expanded",
+  x: null,
+  y: null,
+  launch_at_login: true,
+  width: 400,
+  height: 500,
+  scale: 1,
+  screen: false,
+  screen_scale: 1.75,
+};
+let ui: Device = fresh();
+let settingsError = "";
+let testResult = "";
+let plainResult = "";
+let resultTimer = 0;
+let visible = !document.hidden;
+let charmDragged = false;
+const acked = new Set<string>();
+const notified = new Set<string>();
+
+const ALERT_WORD = { finished: "Finished", error: "Error", needs_you: "Needs you" } as const;
+
+function ticking() {
+  return visible && chrome.placement === "expanded" && !document.hidden;
+}
+
+function syncPause() {
+  document.body.classList.toggle("paused", !ticking());
+}
+
+let shown = { mode: "", keys: "" };
+let cache = new Map<string, string>();
+
+function patch(mode: string, sections: Record<string, string>) {
+  const keys = Object.keys(sections).join("|");
+  if (mode !== shown.mode || keys !== shown.keys) {
+    root.className = `screen ${mode}`;
+    root.innerHTML = Object.entries(sections)
+      .map(([key, html]) => `<div data-sec="${key}" style="display:contents">${html}</div>`)
+      .join("");
+    if (mode !== shown.mode) window.scrollTo(0, 0);
+    shown = { mode, keys };
+    cache = new Map(Object.entries(sections));
+    return;
+  }
+  for (const [key, html] of Object.entries(sections)) {
+    if (cache.get(key) === html) continue;
+    const node = root.querySelector(`[data-sec="${CSS.escape(key)}"]`);
+    if (!node) continue;
+    node.innerHTML = html;
+    cache.set(key, html);
+  }
+}
+
+function screen(): ScreenInput {
+  return {
+    device: ui,
+    appearance,
+    launchAtLogin: chrome.launch_at_login,
+    servers: config.servers,
+    settingsError,
+    acked,
+    now: Date.now(),
+    wide: chrome.placement === "expanded" && chrome.screen,
+    scale: chrome.placement === "expanded" && chrome.screen ? chrome.screen_scale : chrome.scale,
+  };
+}
+
+function render() {
+  syncPause();
+  if (snap?.status === "live") testResult = "";
+  paintCharm(snap, appearance.characters);
+  paintAdvanced();
+  if (!ticking() || !snap) return;
+  if (configReady && config.servers.length === 0) {
+    patch("v empty", setupView());
+    syncButtons();
+    if (document.body.dataset.surface === "screen") void fit();
+    return;
+  }
+  noteConnection(snap);
+  const offline = snap.status === "offline" || !snap.summary;
+  if (offline && ui.page !== "settings" && ui.page !== "friends") patch("v empty", offlineView(snap, stalled && snap.status !== "offline"));
+  else {
+    const view = deviceView(snap, screen());
+    patch(view.mode, view.sections);
+  }
+  syncButtons();
+  fitHelperRows();
+  tick();
+  void announce();
+  if (document.body.dataset.surface === "screen") void fit();
+}
+
+/** A tight helper row gives the activity the width and keeps status as a colored dot. */
+function fitHelperRows() {
+  for (const row of root.querySelectorAll<HTMLElement>(".hr")) {
+    if (row.dataset.fit === "1") continue;
+    const activity = row.querySelector<HTMLElement>(".hl2");
+    if (!activity || activity.clientWidth < 8) continue;
+    if (activity.scrollWidth > activity.clientWidth + 1) row.classList.add("tight");
+    row.dataset.fit = "1";
+  }
+}
+
+function tick() {
+  const now = Date.now();
+  for (const el of root.querySelectorAll<HTMLElement>("[data-until]")) {
+    const left = Number(el.dataset.until) - now;
+    el.textContent = left > 0 ? duration(left) : "now";
+  }
+}
+
+function ack() {
+  if (!snap?.summary) return;
+  for (const agent of snap.summary.agents) {
+    const key = alertKey(agent);
+    if (key) acked.add(key);
+  }
+}
+
+async function announce() {
+  if (!snap?.summary || appearance.notifications === false) return;
+  for (const agent of snap.summary.agents) {
+    const key = alertKey(agent);
+    if (!key || notified.has(key)) continue;
+    notified.add(key);
+    const word = ALERT_WORD[agent.attention as keyof typeof ALERT_WORD];
+    if (!word) continue;
+    try {
+      await invoke("notify", { title: "Grokagatchi", body: `${agent.bot}: ${word}` });
+    } catch {
+      // A desktop without the plugin still shows the on-screen alert.
+    }
+  }
+}
+
+let appearanceWrite: Promise<void> = Promise.resolve();
+
+function saveAppearance() {
+  const snapshot = appearance;
+  appearanceWrite = appearanceWrite
+    .catch(() => undefined)
+    .then(async () => {
+      if (appearance !== snapshot) return;
+      try {
+        const saved = await invoke<LocalSettings>("set_appearance", { settings: snapshot });
+        if (appearance === snapshot) appearance = { ...appearance, ...saved };
+      } catch (err) {
+        if (appearance === snapshot) {
+          settingsError = String(err);
+          render();
+        }
+      }
+    });
+  return appearanceWrite;
+}
+
+function runControl(control: Control) {
+  const step = applyControl(ui, control, controlContext(snap, screen()));
+  ui = step.device;
+  if (step.edit && ui.page === "settings" && !ui.notice) {
+    appearance = applyEdit(appearance, snap, ui, step.edit);
+    installShell(deviceEl, appearance.shell);
+    void saveAppearance();
+  }
+  if (step.size != null) void resizeBy(step.size);
+  if (step.advanced) void openAdvanced();
+  if (control === "open") ack();
+  settingsError = "";
+  render();
+}
+
+function syncButtons() {
+  const on = canGoBack(ui);
+  document.body.dataset.back = on ? "on" : "off";
+  const back = document.querySelector<HTMLButtonElement>(".hit[data-act=back]");
+  if (back) back.disabled = !on;
+}
+
+let connectingSince: number | null = null;
+let stalled = false;
+let stallTimer = 0;
+
+function noteConnection(next: FeedSnapshot) {
+  const connecting = next.status !== "offline" && !next.summary;
+  if (!connecting) {
+    connectingSince = null;
+    if (stalled) stalled = false;
+    window.clearTimeout(stallTimer);
+    return;
+  }
+  if (connectingSince != null) return;
+  connectingSince = Date.now();
+  window.clearTimeout(stallTimer);
+  stallTimer = window.setTimeout(() => {
+    stalled = true;
+    render();
+  }, 10_000);
+}
+
+async function resizeTo(scale: number) {
+  const screenMode = chrome.placement === "expanded" && chrome.screen;
+  const next = clampScale(scale, screenMode);
+  try {
+    chrome = await invoke<WindowState>("set_scale", { scale: next });
+  } catch {
+    chrome = screenMode ? { ...chrome, screen_scale: next } : { ...chrome, scale: next };
+  }
+  applyChrome(chrome);
+  render();
+  await fit();
+}
+
+async function resizeBy(dir: 1 | -1 | 0) {
+  const screenMode = chrome.placement === "expanded" && chrome.screen;
+  const current = screenMode ? chrome.screen_scale : chrome.scale;
+  await resizeTo(dir === 0 ? 1 : stepScale(current, dir));
+}
+
+function advancedStatus(): string {
+  if (snap?.status === "live") {
+    plainResult = "";
+    const ms = snap.summary?.updated_at_ms;
+    if (!ms) return "✓ Connected";
+    const mins = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    const ago = mins < 1 ? "just now" : mins === 1 ? "1 min ago" : `${mins} min ago`;
+    return `✓ Connected · last update ${ago}`;
+  }
+  if (plainResult) return plainResult;
+  if (snap?.status === "offline") return "Can't reach your server";
+  return "Connecting";
+}
+
+function applySaved(saved: Config) {
+  config = { servers: Array.isArray(saved?.servers) ? saved.servers : [] };
+  configReady = true;
+  settingsError = "";
+}
+
+function armResult() {
+  window.clearTimeout(resultTimer);
+  resultTimer = window.setTimeout(() => {
+    if (snap?.status === "live" || snap?.status === "offline") return;
+    plainResult = "Can't reach your server";
+    paintAdvanced(true);
+  }, 5000);
+}
+
+async function watchDesk() {
+  await listen<FeedSnapshot>("feed", (event) => {
+    snap = event.payload;
+    if (snap.status === "live") plainResult = "";
+    render();
+  });
+  await listen<Config>("config", (event) => {
+    applySaved(event.payload);
+    render();
+  });
+}
+
+function paintAdvanced(force = false) {
+  const host = document.getElementById("advanced");
+  if (!host || host.hidden) return;
+  const field = host.querySelector("textarea");
+  if (!force && field && document.activeElement === field) return;
+  const saved = config.servers.join("\n");
+  // A feed tick must not throw away an address that has not been saved yet.
+  const typed = field && field.value !== saved ? field.value : saved;
+  host.innerHTML = advancedHtml(typed, advancedStatus(), settingsError, chrome.launch_at_login, testResult);
+}
+
+async function openAdvanced() {
+  if (document.body.dataset.panel === "advanced") return;
+  try {
+    const result = await invoke<{ inline?: boolean }>("open_advanced");
+    if (!result?.inline) return;
+  } catch {
+    // The bridge and a build without the command show the panel beside the device.
+  }
+  showInlineAdvanced();
+}
+
+function showInlineAdvanced() {
+  let host = document.getElementById("advanced");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "advanced";
+    document.body.appendChild(host);
+  }
+  host.hidden = false;
+  host.innerHTML = advancedHtml(config.servers.join("\n"), advancedStatus(), settingsError, chrome.launch_at_login, testResult);
+}
+
+function goSettings() {
+  ui = jumpPage("settings");
+  settingsError = "";
+  render();
+}
+
+function goMain() {
+  ui = jumpPage("main");
+  settingsError = "";
+  render();
+}
+
+document.addEventListener("click", async (event) => {
+  const target = event.target as HTMLElement;
+  if (target.closest("#charm")) return;
+  const nav = target.closest<HTMLElement>("[data-nav]")?.dataset.nav;
+  if (nav === "settings") return goSettings();
+  if (nav === "main") return goMain();
+  const act = target.closest<HTMLElement>("[data-act]")?.dataset.act;
+  if (act === "collapse" || act === "expand") return;
+  if (act === "retry") return invoke("retry_now");
+  if (act === "quit") return invoke("quit");
+  if (act === "back" || act === "home" || act === "page" || act === "open") return runControl(act);
+  const sized = target.closest<HTMLElement>("[data-size]")?.dataset.size;
+  if (sized) {
+    void resizeTo(Number(sized));
+    return;
+  }
+  const dot = target.closest<HTMLElement>("[data-dot]")?.dataset.dot;
+  if (dot === "main" || dot === "sleeping" || dot === "friends" || dot === "settings") {
+    ui = jumpPage(dot);
+    settingsError = "";
+    render();
+    return;
+  }
+  if (act === "advanced") return openAdvanced();
+  if (act === "login") {
+    const enabled = target.closest<HTMLElement>("[data-act=login]")?.getAttribute("aria-pressed") !== "true";
+    try {
+      chrome = await invoke<WindowState>("set_launch_at_login", { enabled });
+      applyChrome(chrome);
+      settingsError = "";
+    } catch (err) {
+      settingsError = String(err);
+    }
+    render();
+    return;
+  }
+  if (act === "notify") {
+    appearance = { ...appearance, notifications: appearance.notifications === false };
+    installShell(deviceEl, appearance.shell);
+    settingsError = "";
+    void saveAppearance();
+    render();
+    return;
+  }
+  if (act === "save") {
+    const text = (document.getElementById("servers") as HTMLTextAreaElement | null)?.value ?? "";
+    try {
+      applySaved(await invoke<Config>("set_servers", { servers: text.split("\n") }));
+      plainResult = "";
+      armResult();
+      const field = document.getElementById("servers") as HTMLTextAreaElement | null;
+      if (field) field.value = config.servers.join("\n");
+      goMain();
+      paintAdvanced(true);
+    } catch (err) {
+      settingsError = String(err);
+      paintAdvanced(true);
+      render();
+    }
+    return;
+  }
+  const shellPick = target.closest<HTMLElement>("[data-shell-pick]")?.dataset.shellPick;
+  if (shellPick) {
+    appearance = { ...appearance, shell: shellPick };
+    installShell(deviceEl, appearance.shell);
+    ui = { ...ui, page: "settings", index: 0, drill: null, row: 0, log: null, logPage: 0, notice: null };
+    settingsError = "";
+    void saveAppearance();
+    render();
+    return;
+  }
+  const picked = target.closest<HTMLElement>("[data-pick]")?.dataset.pick;
+  if (picked && ui.page === "settings") {
+    const ids = idsFor(snap, ui, appearance);
+    const index = ids.indexOf(picked);
+    if (index < 0) return;
+    if (ui.index === index) runControl("open");
+    else {
+      ui = { ...ui, index };
+      render();
+    }
+    return;
+  }
+  const go = target.closest<HTMLElement>("[data-go]")?.dataset.go;
+  if (go) {
+    const ids = idsFor(snap, { page: "settings", index: 0, drill: null, row: 0, log: null, logPage: 0, notice: null }, appearance);
+    ui = { page: "settings", index: Math.max(0, ids.indexOf(go)), drill: null, row: 0, log: null, logPage: 0, notice: null };
+    runControl("open");
+    return;
+  }
+  const logTurn = target.closest<HTMLElement>("[data-log]")?.dataset.log;
+  if (logTurn && ui.log) {
+    ui = turnLog(ui, Number(logTurn) < 0 ? -1 : 1, controlContext(snap, screen()).logPages);
+    render();
+    return;
+  }
+  const rowPick = target.closest<HTMLElement>("[data-row]")?.dataset.row;
+  if (rowPick != null && ui.drill && !ui.log) {
+    const row = Number(rowPick);
+    if (ui.row === row) runControl("open");
+    else {
+      ui = selectRow(ui, row);
+      render();
+    }
+    return;
+  }
+  const sheet = target.closest<HTMLElement>("[data-sheet]")?.dataset.sheet;
+  if (sheet && snap?.summary) {
+    ui = turnSheet(ui, Number(sheet) < 0 ? -1 : 1, splitBots(snap.summary, Date.now()).awake.length);
+    render();
+    return;
+  }
+  const adv = target.closest<HTMLElement>("[data-adv]")?.dataset.adv;
+  if (adv === "reset") {
+    const field = document.getElementById("servers") as HTMLTextAreaElement | null;
+    if (field) field.value = config.servers.join("\n");
+    return;
+  }
+  if (adv === "test") {
+    const text = (document.getElementById("servers") as HTMLTextAreaElement | null)?.value ?? "";
+    const url = text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+    try {
+      testResult = await invoke<string>("test_server", { url });
+    } catch (err) {
+      testResult = String(err);
+    }
+    plainResult = testResult === "Connected" ? "✓ Connected" : "Can't reach your server";
+    paintAdvanced(true);
+    return;
+  }
+  if (act) return;
+  const id = target.closest<HTMLElement>("[data-id]")?.dataset.id;
+  if (id && ui.page !== "settings" && snap?.summary) {
+    const ids = idsFor(snap, ui.drill ? { ...ui, drill: null } : ui, appearance);
+    const index = Math.max(0, ids.indexOf(id));
+    ui = openBot(ui, id, index);
+    render();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  const typing = (event.target as HTMLElement).closest("textarea, input");
+  if (typing) return;
+  const control = controlFor(event);
+  if (!control) return;
+  event.preventDefault();
+  runControl(control);
+});
+
+document.addEventListener("pointerover", (event) => {
+  const target = event.target as HTMLElement;
+  if (!target.closest) return;
+  const row = target.closest<HTMLElement>("[data-row]");
+  if (row && ui.drill && !ui.log) {
+    const next = Number(row.dataset.row);
+    if (Number.isFinite(next) && ui.row !== next) {
+      ui = selectRow(ui, next);
+      render();
+    }
+    return;
+  }
+  const pick = target.closest<HTMLElement>("[data-pick]")?.dataset.pick;
+  if (pick && ui.page === "settings" && !ui.notice) {
+    const index = idsFor(snap, ui, appearance).indexOf(pick);
+    if (index >= 0 && ui.index !== index) {
+      ui = { ...ui, index };
+      render();
+    }
+    return;
+  }
+  if (ui.drill || ui.page === "settings" || ui.notice || ui.log) return;
+  const id = target.closest<HTMLElement>("[data-id]")?.dataset.id;
+  if (!id || !snap?.summary) return;
+  const index = idsFor(snap, ui, appearance).indexOf(id);
+  if (index >= 0 && ui.index !== index) {
+    ui = { ...ui, index };
+    render();
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  visible = !document.hidden;
+  render();
+});
+
+const BLOCK_DRAG = "button, a, input, textarea, select, [data-tauri-drag-region='false'], [data-id]";
+
+document.addEventListener(
+  "mousedown",
+  (event) => {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("#charm") || target.closest(".grip")) return;
+    if (document.body.dataset.surface === "screen" && target.closest(".tb") && !target.closest("button, a, [data-id]")) {
+      event.preventDefault();
+      event.stopPropagation();
+      void invoke("drag_window");
+      return;
+    }
+    if (target.closest(BLOCK_DRAG)) return;
+    if (!target.closest("[data-tauri-drag-region]")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void invoke("drag_window");
+  },
+  true,
+);
+
+const SCALE_MIN = 0.7;
+const SCALE_MAX = 2;
+const SCALE_DEFAULT = 1;
+
+function clampScale(scale: number, screenMode: boolean) {
+  const fallback = screenMode ? 1.75 : SCALE_DEFAULT;
+  if (!Number.isFinite(scale)) return fallback;
+  return Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round(scale * 100) / 100));
+}
+
+let grip: { x: number; y: number; start: number; baseW: number; baseH: number; corner: string; screen: boolean; next: number } | null = null;
+let fitTimer = 0;
+
+function tipText(scale: number): string {
+  return `${Math.round(scale * 100)}% · drag corner`;
+}
+
+function showTip(text: string) {
+  const tip = document.querySelector<HTMLElement>(".sztip");
+  if (!tip) return;
+  tip.hidden = false;
+  tip.textContent = text;
+}
+
+function hideTip() {
+  const tip = document.querySelector<HTMLElement>(".sztip");
+  if (tip) tip.hidden = true;
+}
+
+document.addEventListener("pointerover", (event) => {
+  const handle = (event.target as HTMLElement).closest?.(".grip");
+  if (!handle || grip || document.body.dataset.placement === "collapsed") return;
+  const screen = document.body.dataset.surface === "screen";
+  showTip(tipText(screen ? chrome.screen_scale : chrome.scale));
+});
+
+document.addEventListener("pointerout", (event) => {
+  if (grip) return;
+  const handle = (event.target as HTMLElement).closest?.(".grip");
+  if (!handle) return;
+  const next = event.relatedTarget;
+  if (next instanceof Node && handle.contains(next)) return;
+  hideTip();
+});
+
+document.addEventListener("pointerdown", (event) => {
+  const handle = (event.target as HTMLElement).closest<HTMLElement>(".grip");
+  if (!handle || event.button !== 0 || document.body.dataset.placement === "collapsed") return;
+  event.preventDefault();
+  event.stopPropagation();
+  const screen = document.body.dataset.surface === "screen";
+  const start = screen ? chrome.screen_scale : chrome.scale;
+  grip = {
+    x: event.clientX,
+    y: event.clientY,
+    start,
+    baseW: screen ? 316 : 400,
+    baseH: screen ? 300 : 500,
+    corner: "se",
+    screen,
+    next: start,
+  };
+  showTip(tipText(start));
+  handle.setPointerCapture(event.pointerId);
+  void invoke("prepare_resize").catch(() => undefined);
+});
+
+document.addEventListener("pointermove", (event) => {
+  if (!grip) return;
+  const dx = event.clientX - grip.x;
+  const dy = event.clientY - grip.y;
+  const growX = grip.corner.includes("e") ? dx : -dx;
+  const growY = grip.corner.includes("s") ? dy : -dy;
+  const sx = (grip.baseW * grip.start + growX) / grip.baseW;
+  const sy = (grip.baseH * grip.start + growY) / grip.baseH;
+  grip.next = clampScale(Math.abs(growX) >= Math.abs(growY) ? sx : sy, grip.screen);
+  document.documentElement.style.setProperty("--ui-scale", String(grip.next));
+  showTip(tipText(grip.next));
+});
+
+function endGrip() {
+  if (!grip) return;
+  const next = grip.next;
+  grip = null;
+  if (!document.querySelector(".grip.se:hover")) hideTip();
+  void invoke<WindowState>("set_scale", { scale: next }).then(async (state) => {
+    chrome = state;
+    applyChrome(chrome);
+    await fit();
+  });
+}
+
+document.addEventListener("pointerup", endGrip);
+document.addEventListener("pointercancel", endGrip);
+
+document.addEventListener("dblclick", (event) => {
+  const target = event.target as HTMLElement;
+  const onScreen = target.closest(".lcd") || (document.body.dataset.surface === "screen" && target.closest("#shell"));
+  if (!onScreen) return;
+  if (target.closest("button, a, input, textarea, select, .grip, .vtl, .vcot, .vcr, .vtile")) return;
+  event.preventDefault();
+  const enabled = document.body.dataset.surface !== "screen";
+  void invoke<WindowState>("set_screen", { enabled }).then(async (state) => {
+    chrome = state;
+    applyChrome(chrome);
+    render();
+    await fit();
+  });
+});
+
+let charmPress: { x: number; y: number; moved: boolean } | null = null;
+document.addEventListener("mousedown", (event) => {
+  if (event.button !== 0) return;
+  if (!(event.target as HTMLElement).closest("#charm")) return;
+  charmPress = { x: event.clientX, y: event.clientY, moved: false };
+});
+document.addEventListener("mousemove", (event) => {
+  if (!charmPress || charmPress.moved) return;
+  if (Math.hypot(event.clientX - charmPress.x, event.clientY - charmPress.y) < 5) return;
+  charmPress.moved = true;
+  charmDragged = true;
+  void invoke("drag_window");
+});
+document.addEventListener("mouseup", (event) => {
+  const pressAt = charmPress;
+  charmPress = null;
+  if (!pressAt || pressAt.moved) return;
+  if ((event.target as HTMLElement).closest("#charm")) void place("expanded");
+});
+document.addEventListener(
+  "click",
+  (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("#charm") && charmDragged) {
+      event.preventDefault();
+      event.stopPropagation();
+      charmDragged = false;
+      return;
+    }
+    if (target.closest<HTMLElement>("[data-act]")?.dataset.act === "collapse") void place("collapsed");
+  },
+  true,
+);
+
+async function place(placement: WindowState["placement"]) {
+  chrome = await invoke<WindowState>("set_placement", { placement });
+  applyChrome(chrome);
+  render();
+  await fit();
+}
+
+async function fit() {
+  const el = document.getElementById(chrome.placement === "collapsed" ? "charm" : "shell");
+  if (!el) return;
+  const box = el.getBoundingClientRect();
+  await invoke("fit_window", { width: box.width, height: box.height });
+}
+
+async function startAdvanced() {
+  document.title = "Grokagatchi Advanced";
+  document.body.dataset.panel = "advanced";
+  try {
+    chrome = await invoke<WindowState>("window_state");
+  } catch {
+    // Defaults stay. The form still opens.
+  }
+  try {
+    config = await invoke<Config>("get_config");
+  } catch {
+    config = { servers: [] };
+  }
+  configReady = true;
+  try {
+    snap = await invoke<FeedSnapshot>("feed_snapshot");
+  } catch {
+    snap = undefined;
+  }
+  await watchDesk();
+  showInlineAdvanced();
+}
+
+async function start() {
+  if (new URLSearchParams(location.search).get("panel") === "advanced") {
+    await startAdvanced();
+    return;
+  }
+  document.title = "Grokagatchi";
+  applyChrome(chrome);
+  await watchDesk();
+  await listen<boolean>("popup-visible", (event) => {
+    visible = event.payload;
+    render();
+  });
+  await listen<WindowState>("chrome", (event) => {
+    chrome = event.payload;
+    applyChrome(chrome);
+    if (chrome.screen && chrome.placement === "expanded") {
+      window.clearTimeout(fitTimer);
+      fitTimer = window.setTimeout(() => void fit(), 180);
+    }
+  });
+  try {
+    chrome = await invoke<WindowState>("window_state");
+    applyChrome(chrome);
+  } catch {
+    // The shell still shows. A missing command must not leave the widget blank.
+  }
+  try {
+    const saved = await invoke<LocalSettings>("get_settings");
+    appearance = { ...saved, notifications: saved.notifications ?? true, characters: saved.characters ?? {} };
+    installShell(deviceEl, appearance.shell);
+  } catch {
+    // Lemon Pop stays. A missing settings file must not blank the LCD.
+  }
+  config = await invoke<Config>("get_config");
+  configReady = true;
+  if (!snap) snap = await invoke<FeedSnapshot>("feed_snapshot");
+  render();
+  void document.fonts?.ready.then(() => {
+    for (const row of root.querySelectorAll<HTMLElement>(".hr")) {
+      delete row.dataset.fit;
+      row.classList.remove("tight");
+    }
+    fitHelperRows();
+  });
+  await fit();
+  window.setInterval(() => {
+    if (ticking()) tick();
+  }, 1000);
+}
+
+start();

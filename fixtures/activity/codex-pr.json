@@ -1,0 +1,8 @@
+{
+  "provider": "codex",
+  "state": "working",
+  "tool": "shell",
+  "input": {
+    "command": "gh pr create --title skip"
+  }
+}
