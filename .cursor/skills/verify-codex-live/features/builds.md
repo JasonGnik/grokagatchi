@@ -9,7 +9,7 @@ The server and the popup are built for Linux, macOS, and Windows without Docker.
 ## How to get to it (user POV)
 
 - Install the popup for your desktop from the tag release: a `.dmg` on macOS, an `.msi` or `.exe` on Windows, an `.AppImage` or `.deb` on Linux.
-- Run the server binary on the Grok Bot computer. It binds `127.0.0.1:8787`.
+- Run the server binary on the Grok Bot computer. It binds `127.0.0.1:8787`. Tag releases include Linux x86_64 and Linux aarch64, plus the macOS and Windows server binaries.
 
 ## Driving it with verify-codex-live
 

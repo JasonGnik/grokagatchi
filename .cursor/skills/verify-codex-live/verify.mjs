@@ -170,7 +170,8 @@ class SseReader {
   }
 
   async start() {
-    this.res = await fetch(this.url, { headers: { accept: "text/event-stream" } });
+    this.controller = new AbortController();
+    this.res = await fetch(this.url, { headers: { accept: "text/event-stream" }, signal: this.controller.signal });
     if (!this.res.ok || !this.res.body) throw new Error(`HTTP ${this.res.status} from ${this.url}`);
     this.pumping = this.pump();
   }
@@ -202,11 +203,8 @@ class SseReader {
 
   async close() {
     this.closed = true;
-    try {
-      await this.res?.body?.cancel();
-    } catch {
-      /* already closed */
-    }
+    this.controller?.abort();
+    await this.pumping;
   }
 }
 
@@ -620,7 +618,7 @@ async function runAll() {
   const passed = new Set();
   const failed = [];
   const scenarios = [
-    ["binary", "fixtures", ["feed", "builds"]],
+    ["binary", "fixtures", ["feed", "builds", "setup"]],
     ["binary", "fixtures-live", ["feed", "active"]],
     ["binary", "stale", ["active"]],
     ["binary", "mixed", ["providers"]],
@@ -766,7 +764,7 @@ async function checkDelta(ctx) {
       payload: {
         type: "function_call",
         name: "shell",
-        arguments: JSON.stringify({ command: ["cargo", "test"] }),
+        arguments: JSON.stringify({ command: ["cargo", "test", "--", "private-fixture-argument"] }),
         call_id: "c9",
       },
     });
@@ -790,7 +788,8 @@ async function checkDelta(ctx) {
     }, null, { timeout: 10000 });
     await cell.click();
     const now = (await page.locator(".bp").innerText()).replace(/\s+/g, " ");
-    if (/cargo test|exec_/.test(now)) throw new Error(`raw command on the LCD: ${now}`);
+    if (/private-fixture-argument|exec_/.test(frame.data + now)) throw new Error("raw command arguments escaped redaction");
+    if (!now.includes("Ran cargo test") || now.includes("Ran Ran")) throw new Error(now);
     await capture(page, ctx.evidence, "delta-working");
     return `upserted ${target.id} working; popup now ${now}`;
   } finally {
@@ -1367,6 +1366,111 @@ async function checkBuilds(ctx) {
   if (!release.includes("macos-15-intel")) throw new Error("release.yml has no Intel mac runner");
   if (!release.includes("aarch64-apple-darwin")) throw new Error("release.yml has no Apple Silicon target");
   return "ubuntu, macos, windows tests; tag bundles for server and popup";
+}
+
+function checkInstallerSetup(ctx) {
+  const repo = ctx.instance.repo;
+  const scripts = path.join(repo, "scripts");
+  const platform = fs.readFileSync(path.join(scripts, "platform.sh"), "utf8");
+  if (!platform.includes("uname -s") || !platform.includes("uname -m")) {
+    throw new Error("platform.sh is not the OS/arch detector");
+  }
+  for (const name of fs.readdirSync(scripts)) {
+    if (!name.endsWith(".sh") || name === "platform.sh") continue;
+    const text = fs.readFileSync(path.join(scripts, name), "utf8");
+    if (/\buname\b/.test(text)) throw new Error(`${name} detects the machine itself`);
+    if (text.includes("funnel")) throw new Error(`${name} mentions a public tunnel`);
+    if (text.includes("codex login")) throw new Error(`${name} logs in to Codex`);
+    if (/\bsudo\b/.test(text)) throw new Error(`${name} uses sudo`);
+  }
+  const install = fs.readFileSync(path.join(scripts, "install-server.sh"), "utf8");
+  const runtime = fs.readFileSync(path.join(scripts, "runtime.sh"), "utf8");
+  const body = `${install}\n${runtime}`;
+  if (!install.includes("--no-tunnel")) throw new Error("install-server.sh has no --no-tunnel");
+  if (!install.includes("cargo build --release --locked -p codex-live-server")) {
+    throw new Error("install-server.sh has no cargo fallback");
+  }
+  if (!body.includes("userspace-networking")) throw new Error("setup scripts do not start userspace tailscaled");
+  if (!body.includes("serve --bg")) throw new Error("setup scripts do not configure tailnet serve");
+  if (!install.includes("--force-reauth")) throw new Error("install-server.sh cannot force a new tailscale login");
+  if (!install.includes("--tunnel) TUNNEL=1; TUNNEL_SET=1")) {
+    throw new Error("install-server.sh cannot turn a saved --no-tunnel back on");
+  }
+  const pyAt = install.indexOf("require_python");
+  const tarAt = install.indexOf("tar is required");
+  const serverAt = install.lastIndexOf("ensure_server");
+  if (pyAt < 0 || tarAt < 0 || pyAt > serverAt || tarAt > serverAt) {
+    throw new Error("python3 and tar are checked after the server starts");
+  }
+  if (/curl -fL(\s|$)/.test(install)) throw new Error("curl progress meter can land on stderr");
+  if (!install.includes("curl -fsSL")) throw new Error("downloads are not silent");
+  if (!install.includes("SHA256SUMS")) throw new Error("install-server.sh does not verify SHA256SUMS");
+  if (!install.includes("checksum mismatch")) throw new Error("install-server.sh does not refuse a bad checksum");
+  if (!install.includes("refusing http release base")) throw new Error("http release base is accepted");
+  if (!install.includes("TAILSCALE_VERSION=")) throw new Error("tailscale version is not pinned");
+  if (!install.includes(".tgz.sha256")) throw new Error("tailscale tarball checksum is not checked");
+  if (!install.includes("umask 077")) throw new Error("installer does not set a private umask");
+  if (!install.includes('chmod 700 "$GROKAGATCHI_STATE"')) throw new Error("state directory is not mode 700");
+  if (!runtime.includes("LoginName") || !runtime.includes("account=")) {
+    throw new Error("status does not print the Tailscale login name");
+  }
+  if (runtime.includes("PublicKey") || runtime.includes("NodeKey")) {
+    throw new Error("status script names a tailscale key");
+  }
+  const stopFn = runtime.slice(runtime.indexOf("stop_ours()"), runtime.indexOf("health_body("));
+  if (!stopFn.includes("pid_under_state") || stopFn.includes("pid_cmdline_has") || !runtime.includes('"$state/"*')) {
+    throw new Error("stop_ours matches the state directory as a substring");
+  }
+  if (!runtime.includes("tailscale-serve.log") || !runtime.includes('serve --bg "$want" >>"$log" 2>&1')) {
+    throw new Error("tailscale serve notices can land on the status channel");
+  }
+  if (!runtime.includes("chmod 600")) throw new Error("tailscale socket is left world-writable");
+  const uninstall = fs.readFileSync(path.join(scripts, "uninstall.sh"), "utf8");
+  if (!uninstall.includes("state_is_ours") || !uninstall.includes("refusing to remove")) {
+    throw new Error("uninstall can remove a directory that is not this install");
+  }
+  if (uninstall.indexOf("state_is_ours") > uninstall.indexOf('rm -rf "$GROKAGATCHI_STATE"')) {
+    throw new Error("uninstall deletes before it checks the marker");
+  }
+  const setupDoc = fs.readFileSync(path.join(repo, "docs", "SETUP-FOR-AGENTS.md"), "utf8");
+  if (!setupDoc.includes("## Relay to the user")) throw new Error("setup doc has no Relay to the user section");
+  if (!setupDoc.includes("### Connecting forever")) throw new Error("setup doc has no Connecting forever troubleshooting");
+  const smoke = fs.readFileSync(path.join(scripts, "smoke-install.sh"), "utf8");
+  if (!smoke.includes("install-server.sh") || !smoke.includes("--no-tunnel")) {
+    throw new Error("smoke-install.sh does not run install-server.sh --no-tunnel");
+  }
+  for (const phrase of ["python3 is required", "pass --tunnel", "refusing to remove", "pid_under_state", "tighten_tailscale_socket", "checksum mismatch", "refusing http release base"]) {
+    if (!smoke.includes(phrase)) throw new Error(`smoke-install.sh does not check ${phrase}`);
+  }
+  const ci = fs.readFileSync(path.join(repo, ".github", "workflows", "ci.yml"), "utf8");
+  if (!ci.includes("scripts/smoke-install.sh") || !ci.includes("ubuntu:24.04")) {
+    throw new Error("ci.yml does not run the container smoke test");
+  }
+  const release = fs.readFileSync(path.join(repo, ".github", "workflows", "release.yml"), "utf8");
+  for (const target of ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]) {
+    if (!release.includes(target)) throw new Error(`release.yml missing ${target}`);
+  }
+  if (!release.includes("codex-live-server-${{ matrix.target }}")) {
+    throw new Error("release.yml does not give each server binary its own asset name");
+  }
+  if (!release.includes("permissions:\n  contents: read\n")) {
+    throw new Error("release.yml does not default to contents: read");
+  }
+  if ([...release.matchAll(/contents: write/g)].length !== 1) {
+    throw new Error("release.yml grants contents: write more than once");
+  }
+  const releaseJob = release.search(/\n {2}release:\n/);
+  const writeAt = release.indexOf("contents: write");
+  if (releaseJob < 0 || writeAt < releaseJob) {
+    throw new Error("contents: write is not limited to the release job");
+  }
+  if (!release.includes("SHA256SUMS")) throw new Error("release.yml does not publish SHA256SUMS");
+  const uses = [...release.matchAll(/^\s*- uses:\s*(\S+)/gm)].map((match) => match[1]);
+  if (uses.length < 5) throw new Error("release.yml is missing actions");
+  for (const use of uses) {
+    if (!/@[0-9a-f]{40}$/.test(use)) throw new Error(`release.yml action is not pinned by commit: ${use}`);
+  }
+  return "agent install scripts; container smoke; per-target server assets";
 }
 
 async function activeSummaryOf(instance) {
@@ -3146,6 +3250,7 @@ const CHECKS = [
   { feature: "providers", id: "providers-mixed", when: "--server binary --sample mixed", applies: mixed, browser: "page", run: checkProviders },
   { feature: "servers", id: "servers-merged", when: "--server mock --sample merged", applies: merged, browser: "page", run: checkMerged },
   { feature: "builds", id: "builds-workflows", when: "--server binary --sample fixtures", applies: fixtures, browser: null, run: checkBuilds },
+  { feature: "setup", id: "setup-install", when: "--server binary --sample fixtures", applies: fixtures, browser: null, run: checkInstallerSetup },
   { feature: "active", id: "active-only", when: "--server binary --sample fixtures-live", applies: live, browser: "page", run: checkActiveOnly },
   { feature: "active", id: "active-empty", when: "--server binary --sample stale", applies: staleSample, browser: "page", run: checkActiveEmpty },
   { feature: "active", id: "active-recent", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkActiveRecent },
@@ -3199,7 +3304,7 @@ const USAGE = `usage:
   node .cursor/skills/verify-codex-live/verify.mjs map
   node .cursor/skills/verify-codex-live/verify.mjs launch --server mock|binary --sample demo|down|merged|fixtures|fixtures-live|stale|mixed|cloud
   node .cursor/skills/verify-codex-live/verify.mjs doctor
-  node .cursor/skills/verify-codex-live/verify.mjs drive feed|playground|drill-in|offline|settings|motion|providers|servers|builds|active|widget|device|cloud
+  node .cursor/skills/verify-codex-live/verify.mjs drive feed|playground|drill-in|offline|settings|motion|providers|servers|builds|setup|active|widget|device|cloud
   node .cursor/skills/verify-codex-live/verify.mjs cleanup
   node .cursor/skills/verify-codex-live/verify.mjs run`;
 

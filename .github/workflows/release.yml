@@ -5,7 +5,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,6 +19,10 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             binary: codex-live-server
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            binary: codex-live-server
+            apt: gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           - os: macos-latest
             target: aarch64-apple-darwin
             binary: codex-live-server
@@ -29,18 +33,41 @@ jobs:
             target: x86_64-pc-windows-msvc
             binary: codex-live-server.exe
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Linux aarch64 cross tools
+        if: matrix.apt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ${{ matrix.apt }}
       - name: Build the server
-        run: cargo build --release --target ${{ matrix.target }} -p codex-live-server
-      - uses: actions/upload-artifact@v4
+        run: |
+          if [[ "${{ matrix.target }}" == "aarch64-unknown-linux-gnu" ]]; then
+            export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+            export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+            export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
+          fi
+          cargo build --release --target "${{ matrix.target }}" -p codex-live-server
+      - name: Stage a uniquely named release asset
+        run: |
+          src="target/${{ matrix.target }}/release/${{ matrix.binary }}"
+          case "${{ matrix.binary }}" in
+            *.exe) dest="codex-live-server-${{ matrix.target }}.exe" ;;
+            *) dest="codex-live-server-${{ matrix.target }}" ;;
+          esac
+          cp "$src" "$dest"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codex-live-server-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/${{ matrix.binary }}
+          path: codex-live-server-${{ matrix.target }}*
 
   popup:
     strategy:
@@ -69,16 +96,17 @@ jobs:
               app/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri -> target
       - name: Linux bundle libraries
@@ -92,7 +120,7 @@ jobs:
       - name: Build unsigned popup bundles
         working-directory: app
         run: npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codex-live-popup-${{ matrix.target }}
           if-no-files-found: error
@@ -101,12 +129,42 @@ jobs:
   release:
     needs: [server, popup]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           merge-multiple: false
-      - uses: softprops/action-gh-release@v2
+      - name: Write SHA256SUMS
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import sys
+
+          root = "dist"
+          entries = []
+          seen = {}
+          for dirpath, _, filenames in os.walk(root):
+              for name in filenames:
+                  if name == "SHA256SUMS":
+                      continue
+                  path = os.path.join(dirpath, name)
+                  if name in seen:
+                      sys.exit(f"duplicate release asset name: {name}")
+                  digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+                  seen[name] = digest
+                  entries.append((name, digest))
+          if not entries:
+              sys.exit("no release assets to checksum")
+          entries.sort()
+          with open(os.path.join(root, "SHA256SUMS"), "w", encoding="utf-8") as handle:
+              for name, digest in entries:
+                  handle.write(f"{digest}  {name}\n")
+          print(f"SHA256SUMS {len(entries)} files")
+          PY
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: dist/**/*
           draft: false

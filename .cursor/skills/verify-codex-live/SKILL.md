@@ -65,6 +65,7 @@ node .cursor/skills/verify-codex-live/verify.mjs drive motion
 node .cursor/skills/verify-codex-live/verify.mjs drive providers
 node .cursor/skills/verify-codex-live/verify.mjs drive servers
 node .cursor/skills/verify-codex-live/verify.mjs drive builds
+node .cursor/skills/verify-codex-live/verify.mjs drive setup
 node .cursor/skills/verify-codex-live/verify.mjs drive active
 node .cursor/skills/verify-codex-live/verify.mjs drive widget
 node .cursor/skills/verify-codex-live/verify.mjs drive device
@@ -111,6 +112,7 @@ These steps are part of this Linux drive and are not what a Mac build of the Tau
 - `fixtures-live` uses a fake `/proc` instead of a real `codex exec`.
 - Chrome is headless, via `/usr/bin/google-chrome`.
 - Keepalive and the SSE poll are shortened with the server's env vars, as listed under Launch.
+- The setup drive reads `scripts/` and the workflows. It does not start Tailscale and it does not run the container smoke test. That job is in `.github/workflows/ci.yml`.
 
 ## Maintenance
 

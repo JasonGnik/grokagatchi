@@ -27,19 +27,31 @@ pub struct CodexSource {
 }
 
 impl CodexSource {
-    /// Maps a DB `rollout_path` to a readable file: the path itself, else the same
-    /// `YYYY/MM/DD/<file>` under `sessions_dir`, else `<sessions_dir>/<file>`.
+    /// Maps a DB path to a rollout beneath the configured sessions directory.
     pub fn resolve_rollout(&self, rollout_path: &str) -> Option<PathBuf> {
         let original = Path::new(rollout_path);
         if !rollout::is_rollout_file(original) {
             return None;
         }
-        let mut candidates = vec![original.to_path_buf()];
-        if let Some((_, rel)) = rollout_path.rsplit_once("/sessions/") {
-            candidates.push(self.sessions_dir.join(rel));
+        let mut candidates = Vec::new();
+        if let Ok(relative) = original.strip_prefix(&self.sessions_dir) {
+            candidates.push(self.sessions_dir.join(relative));
+        }
+        if let Some((_, relative)) = rollout_path.rsplit_once("/sessions/") {
+            let relative = Path::new(relative);
+            if relative
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            {
+                candidates.push(self.sessions_dir.join(relative));
+            }
         }
         candidates.push(self.sessions_dir.join(original.file_name()?));
-        candidates.into_iter().find(|p| p.is_file())
+        let root = self.sessions_dir.canonicalize().ok()?;
+        candidates.into_iter().find_map(|candidate| {
+            let path = candidate.canonicalize().ok()?;
+            (path.starts_with(&root) && path.is_file()).then_some(path)
+        })
     }
 
     fn scan_processes(&self) -> ProcScan {

@@ -6,6 +6,16 @@ Grok Bot users are the audience. Those agents run on Grok Bot's computer, a remo
 
 The server is read-only. It binds `127.0.0.1:8787` and never writes a session. A missing provider directory means that provider is absent. It is not an error.
 
+## Set up with your Grok Bot
+
+On the computer where your agents run, send this to your Grok Bot, or to any coding agent:
+
+```
+Set up Grokagatchi for me: follow https://github.com/JasonGnik/grokagatchi/blob/main/docs/SETUP-FOR-AGENTS.md and send me the links it tells you to.
+```
+
+The agent installs the server and starts a private Tailscale address. It then walks you through Tailscale on your laptop: install it, sign in, open the one-time login for the server with that same account, and paste the tailnet URL into the app (Settings, then Advanced, then Test). Open that login link yourself and do not forward it. It is a one-time bearer link. Until a `v*` release exists, the bot builds the server from source and needs Rust 1.85 or newer (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`). The port stays off the public internet. The manual steps are below if you want to do it yourself.
+
 ## Five minutes on a Grok Bot computer
 
 On the box where the agents run:
@@ -31,7 +41,7 @@ The same feed also lists cloud agents. Each one has `source` `cloud` and an id p
 
 **Grok Build cloud.** Set `GROK_DASHBOARD_API_KEY` to a user API key from [Grok Dashboard → API Keys](https://cursor.com/dashboard?tab=integrations). That key talks to `https://api.cursor.com`. It is not an xAI model key. A missing key skips this source quietly. It does not crash the feed and it does not write a log line. An optional one-line file is `GROK_DASHBOARD_API_KEY_FILE`. The environment variable wins when both are set. The key is not a command-line flag, and `--help` does not print it. An `http://` API base is refused, so the key is not sent in the clear. The list is polled every 15 seconds. Usage is read on a slower timer, not on every poll. `429` backs off using `Retry-After`. Do not commit a key, and do not put one in a shell history you share.
 
-**Codex cloud.** The server runs `codex cloud list --json` about every 20 seconds. Log in with the Codex CLI on the box (`codex login`). If the CLI is missing or not logged in, the feed stays up and `/health` adds a short warning. No agent is invented for that failure. Set `CODEX_CLOUD` to `off` to skip the probe. This does not call the OpenAI Agents API.
+**Codex cloud.** The server runs `codex cloud list --json` about every 20 seconds. Cloud tasks require an existing Codex CLI session on the box. If the CLI is missing or not logged in, the feed stays up and `/health` adds a short warning. No agent is invented for that failure. Set `CODEX_CLOUD` to `off` to skip the probe. This does not call the OpenAI Agents API.
 
 A working cloud run is its own tile on Main. The label is `Grok Build · <agent name>` when the name is short, otherwise the repository name, otherwise `Grok Build`. Codex cloud uses `Codex Cloud · <title>` the same way. A failed run stays on Main. A finished run sleeps. Time on task is the current run: `started_at` is that run's start, and a finished run shows its own duration. The per-agent log is one row per run. The row is the commit subjects that run pushed, or `No changes pushed`, then how it ended (`Finished in 14 min`, `Failed`, `Still running`). While a run is working, the header names the current step (`Editing src/app.ts`) when the stream reports one. The bot page title is the pull request title. The run result, the prompt, and command arguments are never copied. Those rows are fetched for active agents and agents updated in the last 24 hours, and cached until the agent changes. Cloud agents are not helpers. The 120 second local activity window does not decide that. Liveness comes from the cloud run or task. This run's token count is uncached input plus output. Cached tokens stay a separate count and are not spend.
 
@@ -39,7 +49,7 @@ The installed desktop app already draws this snapshot. A new disk image is not r
 
 Leave the server on loopback. It answers a loopback `Host` (any port), a `*.ts.net` host, or a name listed in `ALLOWED_HOSTS`. Any other `Host`, including `attacker.example`, is a 403. Set `ALLOWED_LOGINS` to limit the `Tailscale-User-Login` header; leave it empty to allow every login that already passed the host check. `/events` shares one snapshot and stops accepting streams after 16 are open.
 
-Reach it from your desktop by one of these. All three are free. Do not use Tailscale Funnel, and do not put the port on the public internet.
+Reach it from your desktop through Tailscale Serve.
 
 **Tailscale Serve** (private to your tailnet):
 
@@ -48,32 +58,35 @@ sudo tailscale serve --bg 8787
 # then the desktop popup uses https://<machine>.<tailnet>.ts.net
 ```
 
-**SSH tunnel:**
+Anyone on that same tailnet can read the feed. Serve answers on the tailnet over HTTPS (port 443) and forwards to the loopback port. A new tailnet lets every device connect. To tighten that later, edit the policy at https://login.tailscale.com/admin/acls so this machine is not covered by an allow-everyone grant, then grant port 443 only to the people who should see it. A narrower grant does not cancel a broader one that is still in the file. The tailnet port is 443, not 8787.
 
-```bash
-ssh -L 8787:127.0.0.1:8787 box
-# popup server: http://127.0.0.1:8787
+```json
+{
+  "grants": [
+    {
+      "src": ["group:you"],
+      "dst": ["tag:grokagatchi"],
+      "ip": ["tcp:443"]
+    }
+  ]
+}
 ```
 
-**Cloudflare Tunnel with Access** (an email or identity check in front; not an open hostname):
-
-```bash
-cloudflared tunnel --url http://127.0.0.1:8787
-```
-
-Put Access on the hostname before you rely on it. The popup then uses that `https://` URL.
+Tag the server `tag:grokagatchi` and put the laptop's user in `group:you`. Grant syntax is https://tailscale.com/docs/reference/syntax/grants .
 
 ## Desktop widget
 
 The desktop app is a frameless transparent window shaped like the shell. Lemon Pop is the default. Smoke and Pearl are the other two, and each one is the same LCD with a different shell drawing and color tokens. It opens on launch, stays above other windows, and on macOS it is an NSPanel on every Space, including over a full-screen app (`canJoinAllSpaces | stationary | fullScreenAuxiliary`, status window level). There is no Dock icon. Drag the shell. The nub or the keychain ring collapses it to a 72×92 charm; click the charm to open the shell. The tray icon still shows, hides, and quits, and it does not move the window. Launch at login is on until you turn it off in settings.
 
-Button A moves to the next bot or item. Button B opens a bot, goes back, or changes the selected settings value. Button C cycles Main, Nap zone, Log, and Settings. Hold C to return to Main. Friends is a reserved page and is not shown. The main screen lists up to three awake bots plus a nap strip. The nap zone lists every bot that is not awake. An empty phrase, step list, attention value, or start time is left off the LCD.
+Button A moves to the next bot or item. Button B opens a bot, goes back, or changes the selected settings value. Button C cycles Main, Sleeping, Friends, and Settings. Hold C to return to Main. Friends is shown and stays locked until GitHub is connected. The activity log sits under a bot and is not a stop on that cycle. The main screen lists the awake bots. Sleeping lists every bot that is not awake. An empty phrase, step list, attention value, or start time is left off the LCD.
 
 The window remembers its logical position and whether it was the shell or the charm in `window.json`, next to the server list. `settings.json` stores the shell id, the bot-to-character map, and the notification toggle. The shell record in `app/src/shell.ts` is an id, an SVG body, and color tokens. The window is sized to whichever of the shell (400×500) or the charm (72×92) is showing, so the corners outside the drawing stay transparent.
 
 It does not talk to the agents. It subscribes to one or more codex-live servers and merges them. Each row shows the provider. When two servers are connected, the footer shows the host each feed came from (a Grok Bot box plus a laptop, for example).
 
 The widget asks for the full 24-hour window (`/events?delta=true`) so the nap zone can list sleepers. The main LCD stays awake-only. `GET /summary?active=true` still returns the active set: a process that is alive, a session updated within 120 seconds (`ACTIVE_SECS`), or a sub-agent of an active parent. A cloud agent is in that set while its run is working, even when the last timestamp is older than 120 seconds. The weekly limit stays in the header either way. When nothing is awake the LCD says "No bots working right now".
+
+## Releases
 
 Tag releases (`.github/workflows/release.yml`) publish unsigned builds:
 
@@ -83,6 +96,9 @@ Tag releases (`.github/workflows/release.yml`) publish unsigned builds:
 | macOS Intel | `.dmg` | `x86_64-apple-darwin` |
 | Windows | `.msi` and `.exe` | `x86_64-pc-windows-msvc` |
 | Linux | `.AppImage` and `.deb` | `x86_64-unknown-linux-gnu` |
+| Linux ARM64 | (server only) | `aarch64-unknown-linux-gnu` |
+
+Each server asset is named `codex-live-server-<target>`, for example `codex-live-server-x86_64-unknown-linux-gnu`. The release also includes `SHA256SUMS`. The installer checks the server asset against that file before it runs the binary.
 
 macOS will refuse an unsigned app from the internet until you right-click it, choose Open, then Open again, or run:
 
@@ -133,6 +149,6 @@ cd app && npm run tauri dev
 node app/scripts/mock-server.mjs --demo
 ```
 
-`GET /health`, `GET /summary`, and `GET /events` are the whole API. `?delta=true` sends a full summary, then small deltas. Schema version is 4 (`crates/codex-live-types/schema.json`). Each agent carries `plain_activity`, `steps`, `attention`, and `status`, including sub-agents. `tokens.new_tokens` is this run's uncached input plus output; cached input is not included. Those lines are filled by a rule table in the server, never by a model call. An empty field is omitted on the LCD.
+`GET /health`, `GET /summary`, and `GET /events` are the whole API. `?delta=true` sends a full summary, then small deltas. Schema version is 5 (`crates/codex-live-types/schema.json`). Each agent carries `plain_activity`, `steps`, `attention`, and `status`, including sub-agents. `tokens.new_tokens` is this run's uncached input plus output; cached input is not included. Those lines are filled by a rule table in the server, never by a model call. An empty field is omitted on the LCD.
 
 Provider fixtures live in `fixtures/claude`, `fixtures/gemini`, and `fixtures/grok`. Cloud fixtures live in `fixtures/cloud`. They are redacted. `scripts/secret_scan.py` rejects prompts and secrets in the tree.

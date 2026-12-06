@@ -76,3 +76,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: build and test on rust-version (1.85)
         run: cargo test --workspace
+
+  install-smoke:
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    steps:
+      - name: Install container tools
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl ca-certificates openssl python3 build-essential pkg-config >/dev/null
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the server binary the container will download
+        run: cargo build --release -p codex-live-server
+      - name: Run install-server.sh in this clean container
+        run: |
+          useradd --create-home --shell /bin/bash smoke
+          chmod -R a+rX "$PWD"
+          su smoke -s /bin/bash -c "export GROKAGATCHI_PREBUILT=$PWD/target/release/codex-live-server; bash scripts/smoke-install.sh"

@@ -468,7 +468,7 @@ function mapLine(kind: string, text: string): Omit<LogLine, "ts"> | null {
     case "write":
       return { cls: "", mark: "", text: body ? `Wrote ${body}` : "Wrote" };
     case "run":
-      return { cls: "", mark: "", text: body ? `Ran ${body}` : "Ran" };
+      return { cls: "", mark: "", text: body.startsWith("Ran ") ? body : body ? `Ran ${body}` : "Ran" };
     case "lint":
       return { cls: "", mark: "", text: body ? `Checked ${body}` : "Checked lint" };
     case "fix":

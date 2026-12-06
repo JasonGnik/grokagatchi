@@ -47,6 +47,7 @@ Each feature file starts with an H1 and one paragraph of user-visible behavior, 
 - [Providers](./providers.md) covers Claude Code, Gemini CLI, and Grok Build beside Codex, and a weekly limit only where one was recorded.
 - [Servers](./servers.md) covers two server URLs merged into one playground, with each agent tagged by its host.
 - [Builds](./builds.md) covers the three-OS test matrix and the tag bundles for the server and the popup.
+- [Agent setup](./setup.md) covers the install, status, and uninstall scripts, the loopback-only tunnel, the login name printed by status, and the container smoke test.
 - [Active agents](./active.md) covers the active-only playground, the empty state, and the show-recent toggle.
 - [Floating widget](./widget.md) covers auto-open, drag, the charm, the saved position, the full-screen panel policy, the transparent shell, and launch at login.
 - [Grokagatchi device](./device.md) covers the buttons, the nap zone, the phrase and step fields, the shells and character pickers, the reserved Friends page, reduced motion, and the paused charm.
