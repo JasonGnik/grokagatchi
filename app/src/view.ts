@@ -284,6 +284,8 @@ const PROVIDER_META: Record<Provider, { label: string; icon: string }> = {
   grok: { label: "Grok Build", icon: grokIcon },
   claude: { label: "Claude", icon: claudeIcon },
   gemini: { label: "Gemini", icon: geminiIcon },
+  opencode: { label: "OpenCode", icon: codexIcon },
+  unknown: { label: "Unknown", icon: codexIcon },
 };
 
 function providerTip(row: ProviderUsage): string {

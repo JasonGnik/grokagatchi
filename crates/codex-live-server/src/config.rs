@@ -6,6 +6,7 @@ use crate::source::codex_cloud::CodexCloudSource;
 use crate::source::gemini::GeminiSource;
 use crate::source::grok::GrokSource;
 use crate::source::grok_cloud::GrokCloudSource;
+use crate::source::opencode::OpenCodeSource;
 use crate::source::{SessionSource, SnapshotRequest};
 use clap::Parser;
 use std::fmt;
@@ -66,6 +67,14 @@ fn default_grok_home() -> PathBuf {
     home_dir().join(".grok")
 }
 
+fn default_opencode_db_path() -> PathBuf {
+    home_dir()
+        .join(".local")
+        .join("share")
+        .join("opencode")
+        .join("opencode.db")
+}
+
 fn default_bots_path() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| home_dir().join(".config"))
@@ -113,6 +122,14 @@ pub struct Config {
         default_value_os_t = default_grok_home()
     )]
     pub grok_home: PathBuf,
+    /// OpenCode SQLite store. Opened read-only with `mode=ro`.
+    #[arg(
+        long,
+        env = "OPENCODE_DB_PATH",
+        hide_env_values = true,
+        default_value_os_t = default_opencode_db_path()
+    )]
+    pub opencode_db_path: PathBuf,
     /// Folder → `{name, color}` overlay. Missing file keeps the built-in names.
     #[arg(
         long,
@@ -317,6 +334,11 @@ impl Config {
                 root: self.grok_home.clone(),
                 workspace: self.workspace.clone(),
                 proc_root: proc,
+                bots: bots.clone(),
+            }),
+            Box::new(OpenCodeSource {
+                db_path: self.opencode_db_path.clone(),
+                workspace: self.workspace.clone(),
                 bots,
             }),
             Box::new(

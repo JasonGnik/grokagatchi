@@ -18,6 +18,8 @@ pub enum Provider {
     Claude,
     Gemini,
     Grok,
+    #[serde(rename = "opencode")]
+    OpenCode,
     #[serde(other)]
     Unknown,
 }
@@ -476,6 +478,10 @@ mod tests {
             "\"gemini\""
         );
         assert_eq!(serde_json::to_string(&Provider::Grok).unwrap(), "\"grok\"");
+        assert_eq!(
+            serde_json::to_string(&Provider::OpenCode).unwrap(),
+            "\"opencode\""
+        );
         assert_eq!(
             serde_json::to_string(&AgentState::Thinking).unwrap(),
             "\"thinking\""

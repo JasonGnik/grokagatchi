@@ -23,6 +23,8 @@ const BOT_NAMES: &[(&str, &str)] = &[
     ("kardashev-clock", "Kardashev Clock"),
     ("grokagatchi", "Grokagatchi"),
     ("codex-live", "Grokagatchi"),
+    ("codex-big-build", "Grokagatchi"),
+    ("codex-live-repo", "Grokagatchi"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,7 +102,10 @@ impl BotMap {
             let rest = cwd_s[ws.len()..].trim_start_matches('/');
             let mut parts = rest.split('/').filter(|p| !p.is_empty());
             if let Some(first) = parts.next() {
-                let style = self.folders.get(first);
+                let repo_path = Path::new(&ws).join(first);
+                let remote_style =
+                    repo_slug_from_git(&repo_path).and_then(|slug| self.folders.get(&slug));
+                let style = self.folders.get(first).or(remote_style);
                 let bot = style
                     .map(|s| s.name.clone())
                     .unwrap_or_else(|| first.to_string());
@@ -139,6 +144,33 @@ impl BotMap {
         }
         title_case_slug(slug)
     }
+}
+
+fn repo_slug_from_git(repo: &Path) -> Option<String> {
+    let git = repo.join(".git");
+    let config = if git.is_dir() {
+        git.join("config")
+    } else {
+        let text = std::fs::read_to_string(&git).ok()?;
+        let dir = text.trim().strip_prefix("gitdir:")?.trim();
+        let path = if Path::new(dir).is_absolute() {
+            Path::new(dir).to_path_buf()
+        } else {
+            repo.join(dir)
+        };
+        path.join("config")
+    };
+    let text = std::fs::read_to_string(config).ok()?;
+    text.lines()
+        .map(str::trim)
+        .find_map(|line| line.strip_prefix("url =").map(str::trim))
+        .and_then(remote_slug)
+}
+
+fn remote_slug(url: &str) -> Option<String> {
+    let trimmed = url.trim().trim_end_matches('/').trim_end_matches(".git");
+    let last = trimmed.rsplit(['/', ':']).next()?.trim();
+    (!last.is_empty()).then(|| last.to_string())
 }
 
 fn title_case_slug(slug: &str) -> String {
@@ -208,8 +240,8 @@ mod tests {
     #[test]
     fn unknown_folder_uses_folder_name() {
         assert_eq!(
-            name("/workspace/kc-repo/wt-x"),
-            ("kc-repo".into(), Some("wt-x".into()))
+            name("/workspace/definitely-unknown-zzzz/wt-x"),
+            ("definitely-unknown-zzzz".into(), Some("wt-x".into()))
         );
     }
 
@@ -218,7 +250,25 @@ mod tests {
         let map = BotMap::defaults();
         assert_eq!(map.bot_for_repo_slug("grokagatchi"), "Grokagatchi");
         assert_eq!(map.bot_for_repo_slug("codex-live"), "Grokagatchi");
+        assert_eq!(map.bot_for_repo_slug("codex-big-build"), "Grokagatchi");
+        assert_eq!(map.bot_for_repo_slug("codex-live-repo"), "Grokagatchi");
         assert_eq!(map.bot_for_repo_slug("my-bot"), "My Bot");
+    }
+
+    #[test]
+    fn git_remote_slug_can_map_a_clone() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("renamed-checkout");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(
+            repo.join(".git/config"),
+            "[remote \"origin\"]\n\turl = git@github.com:JasonGnik/codex-live.git\n",
+        )
+        .unwrap();
+        let map = BotMap::defaults();
+        let got = map.resolve(&repo.join("wt-feature").to_string_lossy(), dir.path());
+        assert_eq!(got.bot, "Grokagatchi");
+        assert_eq!(got.worktree.as_deref(), Some("wt-feature"));
     }
 
     #[test]

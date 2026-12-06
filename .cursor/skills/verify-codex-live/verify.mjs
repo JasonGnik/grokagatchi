@@ -3107,12 +3107,8 @@ async function checkCloudStatus(ctx) {
   const summary = await cloudSummary(ctx.instance);
   const working = agentById(summary, "grok:bc-working");
   if (working.state !== "working" || working.plain_activity !== "Editing src/app.ts") throw new Error(JSON.stringify(working));
-  const hub = agentById(summary, "cloud:hub:grokagatchi");
-  if (!hub || hub.bot !== "Grokagatchi" || hub.children?.length < 3) {
-    throw new Error(JSON.stringify(hub));
-  }
-  if (!hub.plain_activity.includes("Editing src/app.ts")) throw new Error(hub.plain_activity);
-  if (working.bot !== "Grokagatchi" || working.parent_id !== "cloud:hub:grokagatchi") {
+  if (summary.agents.some((agent) => String(agent.id).startsWith("cloud:hub:"))) throw new Error("cloud hub was synthesized");
+  if (working.bot !== "Grokagatchi" || working.parent_id !== null) {
     throw new Error(JSON.stringify({ bot: working.bot, parent: working.parent_id }));
   }
   if (working.worktree !== "Grok Build") throw new Error(working.worktree ?? "missing worktree");
@@ -3128,7 +3124,7 @@ async function checkCloudStatus(ctx) {
   const done = agentById(summary, "grok:bc-done");
   if (done.state !== "done" || done.plain_activity !== "Opened a pull request") throw new Error(done.plain_activity);
   if (done.pr_url !== "https://github.com/example/grokagatchi/pull/7") throw new Error(done.pr_url);
-  if (done.bot !== "Grokagatchi" || done.parent_id !== "cloud:hub:grokagatchi") throw new Error(`${done.bot} ${done.parent_id}`);
+  if (done.bot !== "Grokagatchi" || done.parent_id !== null) throw new Error(`${done.bot} ${done.parent_id}`);
   if (done.started_at !== "2026-12-04T21:35:50.000Z" || done.ended_at !== "2026-12-04T21:49:50.000Z") {
     throw new Error(`${done.started_at} ${done.ended_at}`);
   }
@@ -3142,7 +3138,7 @@ async function checkCloudStatus(ctx) {
   if (failed.state !== "error" || failed.liveness !== "inactive" || failed.plain_activity !== "Run failed") {
     throw new Error(`${failed.state} ${failed.liveness} ${failed.plain_activity}`);
   }
-  if (failed.bot !== "Grokagatchi" || failed.nickname !== "Runner" || failed.parent_id !== "cloud:hub:grokagatchi") {
+  if (failed.bot !== "Grokagatchi" || failed.nickname !== "Runner" || failed.parent_id !== null) {
     throw new Error(`error bot ${failed.bot} ${failed.nickname} ${failed.parent_id}`);
   }
   const archived = agentById(summary, "grok:bc-archived");
@@ -3172,7 +3168,7 @@ async function checkCloudCodex(ctx) {
   if (pending.state !== "working" || pending.plain_activity !== "Running: Fix the feed" || pending.bot !== "Grokagatchi") {
     throw new Error(`${pending.state} ${pending.plain_activity} ${pending.bot}`);
   }
-  if (pending.parent_id !== "cloud:hub:grokagatchi" || pending.children?.length) {
+  if (pending.parent_id !== null || pending.children?.length) {
     throw new Error(`codex cloud fold ${pending.parent_id}`);
   }
   if (pending.worktree !== "Codex Cloud" || pending.nickname !== "Fix the feed") {
@@ -3183,7 +3179,7 @@ async function checkCloudCodex(ctx) {
   }
   const ready = agentById(summary, "codex:task-ready");
   if (ready.state !== "done" || ready.plain_activity !== "Ready" || ready.bot !== "Grokagatchi") throw new Error(ready.plain_activity);
-  if (ready.parent_id !== "cloud:hub:grokagatchi") throw new Error(ready.parent_id);
+  if (ready.parent_id !== null) throw new Error(ready.parent_id);
   const text = JSON.stringify(summary);
   if (text.includes("hidden prompt") || text.includes("thirteen")) throw new Error("codex summary or title leaked");
   return "pending task working; ready task done; no prompt text";
@@ -3253,10 +3249,10 @@ async function checkCloudActiveNap(ctx) {
   const full = await cloudSummary(ctx.instance);
   const active = await activeSummaryOf(ctx.instance);
   const activeIds = new Set(active.agents.map((agent) => agent.id));
-  if (!activeIds.has("cloud:hub:grokagatchi") || !activeIds.has("grok:bc-working") || !activeIds.has("codex:task-pending")) {
+  if (!activeIds.has("grok:bc-working") || !activeIds.has("codex:task-pending")) {
     throw new Error([...activeIds].join(" "));
   }
-  if (!activeIds.has("grok:bc-done")) throw new Error("finished sub-agents follow the live hub in active view");
+  if (activeIds.has("grok:bc-done")) throw new Error("finished cloud sibling should sleep");
   const working = agentById(full, "grok:bc-working");
   const done = agentById(full, "grok:bc-done");
   if (NOW_MS - working.last_activity_ms < 120_000) throw new Error("working agent is inside the local window");
@@ -3277,13 +3273,12 @@ async function checkCloudActiveNap(ctx) {
   if (launchClock !== runClock && drill.includes(`${launchClock} on task`)) throw new Error(drill);
   if (!drill.includes("3110 tokens this run")) throw new Error(drill);
   if (!drill.includes("from cache")) throw new Error(drill);
-  if (!drill.includes("SUB-AGENTS")) throw new Error("expected folded sub-agents on the bot page");
-  if (drill.includes("HELPERS")) throw new Error("helpers label should be sub-agents");
-  if (!drill.includes("Opened a pull request")) throw new Error("finished cloud run should appear under sub-agents");
+  if (drill.includes("SUB-AGENTS")) throw new Error("cloud siblings must not be rendered as sub-agents");
+  if (!drill.includes("Opened a pull request")) throw new Error("finished cloud run should appear in Earlier");
   if (!drill.includes("Show the cloud run on the device")) throw new Error(drill);
   if (!drill.includes("Fix the feed")) throw new Error("codex cloud sub-agent should be listed");
   await capture(ctx.page, ctx.evidence, "cloud");
-  return "cloud runs fold under Grokagatchi on Main; finished runs show as sub-agents";
+  return "cloud runs are sibling Grokagatchi agents; finished runs show in Earlier";
 }
 
 async function cloudGridBots(page) {

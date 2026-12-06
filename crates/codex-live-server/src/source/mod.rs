@@ -11,6 +11,7 @@
 //! | `claude` | Claude Code | `$CLAUDE_DIR/projects/**/*.jsonl` (`~/.claude`) |
 //! | `gemini` | Gemini CLI | `$GEMINI_DIR/tmp/**/chats/session-*.jsonl` (`~/.gemini`) |
 //! | `grok` | Grok Build | `$GROK_HOME/sessions/<cwd>/<id>/{summary,usage,updates}.json` (`~/.grok`) |
+//! | `opencode` | OpenCode | `$OPENCODE_DB_PATH`, otherwise `~/.local/share/opencode/opencode.db` |
 //! | `grok_cloud` | Grok Build cloud | `GET https://api.cursor.com/v1/agents` when `GROK_DASHBOARD_API_KEY` is set |
 //! | `codex_cloud` | Codex cloud | `codex cloud list --json` |
 //!
@@ -32,6 +33,7 @@ mod finish;
 pub mod gemini;
 pub mod grok;
 pub mod grok_cloud;
+pub mod opencode;
 mod read;
 
 use codex_live_types::{Agent, ProcessInfo, Provider, RateLimits, SessionOrigin, SourceStatus};

@@ -215,6 +215,13 @@ fn class_for(provider: Provider, name: &str) -> Class {
             "approval" | "request_user_input" | "ask_user" => Class::Approval,
             _ => Class::Other,
         },
+        Provider::OpenCode => match tool.as_str() {
+            "bash" | "shell" => Class::Shell,
+            "edit" | "write" | "apply_patch" => Class::Edit,
+            "read" | "grep" | "glob" => Class::Read,
+            "todo" | "todos" | "todowrite" | "todo_write" => Class::Plan,
+            _ => Class::Other,
+        },
         Provider::Unknown => Class::Other,
     }
 }
@@ -263,6 +270,7 @@ fn files_from(input: &Value) -> Vec<String> {
     };
     for key in [
         "path",
+        "filePath",
         "file_path",
         "file",
         "target_file",
@@ -558,6 +566,7 @@ mod tests {
             "claude" => Provider::Claude,
             "gemini" => Provider::Gemini,
             "grok" => Provider::Grok,
+            "opencode" => Provider::OpenCode,
             other => panic!("provider {other}"),
         }
     }

@@ -38,7 +38,8 @@ fn provider_ord(provider: Provider) -> u8 {
         Provider::Claude => 1,
         Provider::Gemini => 2,
         Provider::Grok => 3,
-        Provider::Unknown => 4,
+        Provider::OpenCode => 4,
+        Provider::Unknown => 5,
     }
 }
 

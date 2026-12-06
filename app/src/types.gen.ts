@@ -8,21 +8,21 @@
  * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
  * via the `definition` "Attention".
  */
-export type Attention = "none" | "finished" | "error" | "needs_you";
+export type Attention = "none" | "finished" | "error" | "needs_you" | "unknown";
 /**
  * Coarse recency bucket from the spec's live/active rule; independent of [`AgentState`].
  *
  * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
  * via the `definition` "Liveness".
  */
-export type Liveness = "inactive" | "live" | "recent";
+export type Liveness = ("inactive" | "unknown") | "live" | "recent";
 /**
  * Where an agent's session came from. One parser per variant. A missing install is omitted from the feed, not reported as an error.
  *
  * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
  * via the `definition` "Provider".
  */
-export type Provider = "codex" | "claude" | "gemini" | "grok";
+export type Provider = "codex" | "claude" | "gemini" | "grok" | "opencode" | "unknown";
 /**
  * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
  * via the `definition` "LogKind".
@@ -52,8 +52,8 @@ export type LogKind =
       | "deploy"
       | "plan"
       | "finish"
+      | "unknown"
     )
-  | "activity"
   | "start"
   | "ask";
 /**
@@ -64,26 +64,26 @@ export type LogKind =
  * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
  * via the `definition` "SessionOrigin".
  */
-export type SessionOrigin = "cli" | "cloud";
+export type SessionOrigin = "cli" | "cloud" | "unknown";
 /**
  * What the agent is doing right now, derived from rollout events plus process liveness.
  *
  * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
  * via the `definition` "AgentState".
  */
-export type AgentState = "working" | "thinking" | "idle" | "done" | "error";
+export type AgentState = "unknown" | "working" | "thinking" | "idle" | "done" | "error";
 /**
  * Where a plan or checklist item sits. Providers that do not record a plan send no steps.
  *
  * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
  * via the `definition` "StepStatus".
  */
-export type StepStatus = "done" | "current" | "todo";
+export type StepStatus = "done" | "current" | "todo" | "unknown";
 /**
  * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
  * via the `definition` "TokenSource".
  */
-export type TokenSource = "none" | "rollout" | "db_total";
+export type TokenSource = ("none" | "unknown") | "rollout" | "db_total";
 
 export interface CodexLiveFeed {
   health: Health;
