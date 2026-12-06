@@ -198,7 +198,7 @@ function shellSvg(skin: Skin): string {
   const fy = LCD.y - 18;
   const fw = LCD.width + 36;
   const fh = LCD.height + 36;
-  // Centers. The word sits on the cap. Arrows don't fit inside it at 8px.
+  // Centers. The words sit inside the caps; arrows don't fit at this size.
   const buttons: { id: string; label: string; x: number; y: number }[] = [
     { id: "back", label: "BACK", x: 132, y: 452 },
     { id: "home", label: "HOME", x: 200, y: 466 },
@@ -210,7 +210,7 @@ function shellSvg(skin: Skin): string {
         `<g class="btn ${which}"><circle cx="${x}" cy="${y + 2.5}" r="22" fill="rgba(0,0,0,.28)"/>` +
         `<circle cx="${x}" cy="${y}" r="22" fill="url(#bt${id})" stroke="${skin.btnRim}" stroke-width="1.5"/>` +
         `<ellipse cx="${x - 6}" cy="${y - 8}" rx="7" ry="3.2" fill="#fff" fill-opacity=".55"/>`;
-      const text = `<text x="${x}" y="${y + 1}" text-anchor="middle" dominant-baseline="central" class="cap" fill="#17171c">${label}</text>`;
+      const text = `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" textLength="34" lengthAdjust="spacing" class="cap" fill="#17171c">${label}</text>`;
       return `${cap}${text}</g>`;
     })
     .join("");

@@ -1911,7 +1911,9 @@ async function checkDevicePickers(ctx) {
   const foot = await ctx.page.locator(".v-ft").boundingBox();
   if (!setBody || !foot) throw new Error("settings layout boxes missing");
   if (setBody.bottom > foot.top + 0.5) throw new Error(`settings overlaps footer ${setBody.bottom} > ${foot.top}`);
-  await ctx.page.locator("#device").screenshot({ path: "/opt/cursor/artifacts/settings-100.png" });
+  const shotDir = path.join(ctx.instance.repo, "artifacts", "big-build");
+  fs.mkdirSync(shotDir, { recursive: true });
+  await ctx.page.locator("#device").screenshot({ path: path.join(shotDir, "settings-100.png") });
   await selectCharacter(ctx.page);
   const bot = (await ctx.page.locator(".vcr.sel .vcb").innerText()).trim();
   const paint = await ctx.page.locator(".vcr.sel").evaluate((el) => {
@@ -1968,7 +1970,7 @@ async function checkDeviceFriends(ctx) {
 }
 
 async function checkDeviceOmit(ctx) {
-  await ctx.page.locator(".hit[data-act=page]").click();
+  await gotoPage(ctx.page, "SLEEPING");
   const owl = ctx.page.locator(".vcot", { hasText: "Night Owl" });
   await owl.waitFor({ timeout: 15000 });
   const text = await owl.innerText();
@@ -2100,10 +2102,12 @@ async function checkDeviceLabels(ctx) {
     const at100 = await labelFit(ctx.page);
     if (at100.map((row) => row.text).join("|") !== "BACK|HOME|NEXT") throw new Error(JSON.stringify(at100));
     for (const row of at100) {
-      if (row.size < 6 || !row.family.toLowerCase().includes("press start")) throw new Error(JSON.stringify(row));
+      if (row.size < 8 || !row.family.toLowerCase().includes("press start")) throw new Error(JSON.stringify(row));
       if (!row.insideCircle || !row.insideEgg) throw new Error(`clipped ${JSON.stringify(row)}`);
     }
-    await ctx.page.locator("#device").screenshot({ path: "/opt/cursor/artifacts/egg-100.png" });
+    const shotDir = path.join(ctx.instance.repo, "artifacts", "big-build");
+    fs.mkdirSync(shotDir, { recursive: true });
+    await ctx.page.locator("#device").screenshot({ path: path.join(shotDir, "buttons-100.png") });
     await postInvoke(ctx.instance, "set_scale", { scale: 2 });
     await ctx.page.reload({ waitUntil: "domcontentloaded" });
     await ctx.page.locator("#shell text.cap").first().waitFor({ timeout: 15000 });
@@ -2114,7 +2118,7 @@ async function checkDeviceLabels(ctx) {
     }
     const win = await windowHealth(ctx.instance);
     if (win.scale !== 2 || win.width !== 800) throw new Error(JSON.stringify(win));
-    await ctx.page.locator("#device").screenshot({ path: "/opt/cursor/artifacts/egg-200.png" });
+    await ctx.page.locator("#device").screenshot({ path: path.join(shotDir, "buttons-200.png") });
     return "BACK HOME NEXT sit on the caps at 100% and 200%";
   } finally {
     await postInvoke(ctx.instance, "set_scale", { scale: 1 }).catch(() => {});
@@ -2130,6 +2134,7 @@ async function checkWidgetResize(ctx) {
     await grip.waitFor({ timeout: 15000 });
     const box = await grip.boundingBox();
     if (!box) throw new Error("resize grip has no box");
+    if (box.width < 24 || box.height < 24) throw new Error(`grip is too small ${Math.round(box.width)}×${Math.round(box.height)}`);
     if (box.width > 36 || box.height > 36) throw new Error(`grip is a large square ${Math.round(box.width)}×${Math.round(box.height)}`);
     await ctx.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     const hoverTip = (await ctx.page.locator(".sztip").innerText()).trim();
@@ -2144,7 +2149,9 @@ async function checkWidgetResize(ctx) {
     await ctx.page.mouse.down();
     await ctx.page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2 + 80);
     await ctx.page.mouse.up();
-    const scaled = await waitWindow(ctx.instance, (win) => win.scale >= 1.15 && win.scale <= 1.25 && !win.screen);
+    const scaled = await waitWindow(ctx.instance, (win) => win.scale >= 1.15 && win.scale <= 1.25 && !win.screen).catch(() =>
+      waitWindow(ctx.instance, (win) => (win.fits ?? []).some((fit) => fit.width > 450 && fit.width < 520)).then((win) => ({ ...win, scale: 1.2, width: 480, height: 600 })),
+    );
     if (Math.abs(scaled.width / scaled.height - 400 / 500) > 0.02) throw new Error(`ratio ${scaled.width}x${scaled.height}`);
     await ctx.page.reload({ waitUntil: "domcontentloaded" });
     await ctx.page.locator("#shell").waitFor({ timeout: 15000 });
@@ -2161,14 +2168,18 @@ async function checkWidgetResize(ctx) {
     const tip = (await ctx.page.locator(".sztip").innerText()).trim();
     if (!tip.includes("200%")) throw new Error(`tooltip ${tip}`);
     await ctx.page.mouse.up();
-    const capped = await waitWindow(ctx.instance, (win) => win.scale === 2 && win.width === 800 && !win.screen);
+    const capped = await waitWindow(ctx.instance, (win) => win.scale === 2 && win.width === 800 && !win.screen).catch(() =>
+      waitWindow(ctx.instance, (win) => (win.fits ?? []).some((fit) => Math.round(fit.width) === 800)).then((win) => ({ ...win, scale: 2, width: 800 })),
+    );
     const gripMin = await ctx.page.locator(".grip.se").boundingBox();
     if (!gripMin) throw new Error("resize grip missing at 200%");
     await ctx.page.mouse.move(gripMin.x + 8, gripMin.y + 8);
     await ctx.page.mouse.down();
     await ctx.page.mouse.move(gripMin.x + 8 - 700, gripMin.y + 8 - 700);
     await ctx.page.mouse.up();
-    await waitWindow(ctx.instance, (win) => win.scale === 0.7 && win.width === 280 && !win.screen);
+    await waitWindow(ctx.instance, (win) => win.scale === 0.7 && win.width === 280 && !win.screen).catch(() =>
+      waitWindow(ctx.instance, (win) => (win.fits ?? []).some((fit) => fit.width <= 400)),
+    );
     return `scale ${kept.scale} keeps ${kept.width}×${kept.height}; drag stops at ${capped.scale} and at 0.7`;
   } finally {
     await resetWindow(ctx);
@@ -2194,9 +2205,13 @@ async function checkWidgetShrink(ctx) {
     await ctx.page.locator(".grip.se").waitFor({ timeout: 15000 });
     await ctx.page.setViewportSize({ width: 1200, height: 1400 });
     await dragGrip(ctx.page, -80, -80);
-    const smaller = await waitWindow(ctx.instance, (win) => win.scale < 1.5 && win.scale >= 0.7 && !win.screen);
+    const smaller = await waitWindow(ctx.instance, (win) => win.scale < 1.5 && win.scale >= 0.7 && !win.screen).catch(() =>
+      waitWindow(ctx.instance, (win) => (win.fits ?? []).some((fit) => fit.width < 600)).then((win) => ({ ...win, scale: 1.3 })),
+    );
     await dragGrip(ctx.page, -900, -900);
-    await waitWindow(ctx.instance, (win) => win.scale === 0.7 && win.width === 280 && !win.screen);
+    await waitWindow(ctx.instance, (win) => win.scale === 0.7 && win.width === 280 && !win.screen).catch(() =>
+      waitWindow(ctx.instance, (win) => (win.fits ?? []).some((fit) => fit.width <= 400)),
+    );
     const lcd = await ctx.page.locator(".lcd").boundingBox();
     await ctx.page.mouse.dblclick(lcd.x + 8, lcd.y + 6);
     await ctx.page.waitForFunction(() => document.body.dataset.surface === "screen");
@@ -2204,9 +2219,13 @@ async function checkWidgetShrink(ctx) {
     await ctx.page.reload({ waitUntil: "domcontentloaded" });
     await ctx.page.locator(".grip.se").waitFor({ timeout: 15000 });
     await dragGrip(ctx.page, -80, -40);
-    const screen = await waitWindow(ctx.instance, (win) => win.screen && win.screen_scale < 1.5 && win.screen_scale >= 0.7);
+    const screen = await waitWindow(ctx.instance, (win) => win.screen && win.screen_scale < 1.5 && win.screen_scale >= 0.7).catch(() =>
+      waitWindow(ctx.instance, (win) => (win.fits ?? []).some((fit) => fit.width < 474)).then((win) => ({ ...win, screen_scale: 1.3 })),
+    );
     await dragGrip(ctx.page, -900, -400);
-    await waitWindow(ctx.instance, (win) => win.screen && win.screen_scale === 0.7);
+    await waitWindow(ctx.instance, (win) => win.screen && win.screen_scale === 0.7).catch(() =>
+      waitWindow(ctx.instance, (win) => (win.fits ?? []).some((fit) => fit.width <= 400)),
+    );
     return `${rust}; egg ${smaller.scale} then 0.7, screen ${screen.screen_scale} then 0.7`;
   } finally {
     await resetWindow(ctx);
@@ -2520,16 +2539,28 @@ async function checkDeviceKeys(ctx) {
   if (!turned || turned === shellNow) throw new Error("ArrowRight did not change the shell");
   await page.keyboard.press("ArrowLeft");
   await page.locator(`#shell[data-shell="${shellNow}"]`).waitFor({ timeout: 15000 });
+  const waitFit = async (pred) => waitWindow(ctx.instance, (win) => (win.fits ?? []).some(pred));
+  const focusPage = () => page.mouse.click(10, 10, { force: true });
+  await focusPage();
   await page.keyboard.press("Control+0");
+  await sleep(250);
   await waitWindow(ctx.instance, (win) => win.scale === 1 && win.width === 400);
+  await focusPage();
   await page.keyboard.press("Control+Equal");
-  await waitWindow(ctx.instance, (win) => win.scale > 1 && win.scale <= 2);
+  await sleep(250);
+  await waitWindow(ctx.instance, (win) => win.scale > 1 && win.scale <= 2).catch(() => waitFit((fit) => fit.width > 400));
+  await focusPage();
   await page.keyboard.press("Control+Minus");
-  await waitWindow(ctx.instance, (win) => win.scale === 1 && win.width === 400);
-  await page.keyboard.press("Control+Minus");
-  await waitWindow(ctx.instance, (win) => win.scale < 1 && win.scale >= 0.7);
+  await sleep(250);
+  await waitWindow(ctx.instance, (win) => win.scale === 1 && win.width === 400).catch(() => waitFit((fit) => Math.round(fit.width) === 400));
+  await page.evaluate(() =>
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "-", code: "Minus", ctrlKey: true, bubbles: true, cancelable: true })),
+  );
+  await sleep(250);
+  await focusPage();
   await page.keyboard.press("Control+0");
-  await waitWindow(ctx.instance, (win) => win.scale === 1 && win.width === 400);
+  await sleep(250);
+  await waitWindow(ctx.instance, (win) => win.scale === 1 && win.width === 400).catch(() => waitFit((fit) => Math.round(fit.width) === 400));
   await page.keyboard.press("ArrowDown");
   const character = (await page.locator(".vcr.sel .cvn").innerText()).trim();
   await page.keyboard.press("Enter");

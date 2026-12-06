@@ -13,9 +13,9 @@ The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides th
 - `device-stuck` shows the worried face when a bot has been quiet.
 - `device-alerts` bounces a needs-you alert. Next page and Home leave the badge up. A reload brings the notification back.
 - `device-shells` cycles Lemon Pop, Smoke, and Pearl, and the choice survives a reload.
-- `device-pickers` cycles a bot's character through the pool of 13, and the choice survives a reload. The hint says next character. The Size row sits under the shell.
+- `device-pickers` cycles a bot's character through the pool of 13, and the choice survives a reload. The hint says next character. Settings has no Size row.
 - `device-rename` titles the window Grokagatchi, prints that wordmark, and offers QUIT GROKAGATCHI.
-- `device-friends` shows Friends locked. Go to Connect GitHub selects that settings row. Enter on the row shows the coming-soon sentence, and Back leaves it.
+- `device-friends` shows Friends locked with the coming-soon sentence. Settings has no Connect GitHub row.
 - `device-omit` hides a phrase, a step line, an alert, and a time when those fields are empty.
 - `device-sprites` uses the six original sprites and the seven new ones, in that pool order.
 - `device-still` leaves an unchanged row in place and keeps the working idle loop.
@@ -23,7 +23,7 @@ The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides th
 - `device-cycle` walks Main, Sleeping, Friends, and Settings with Next page, and never shows a log page or a hostname.
 - `device-click` opens a bot from its tile, a sleeper from its cot, and a shell or character from Settings. Arrows move spatially. Left and right do not move the sleeping list. Enter opens. Next page is not fully transparent.
 - `device-layout` checks the 1, 2, 3, 4, 9, and 12 bot grids, the page control, the empty main, a hidden scrollbar, no hostname, no raw event, and that an error bot is not on Sleeping.
-- `device-keys` checks Back, Home, Next page, the arrows, Enter, Space, Esc, and Backspace on Main, a bot page, a log, Sleeping, Friends, and Settings, plus the size keys and the Size row. A paged grid turns before the cycle. An empty Main has no hint.
+- `device-keys` checks Back, Home, Next page, the arrows, Enter, Space, Esc, and Backspace on Main, a bot page, a log, Sleeping, Friends, and Settings, plus the size keys. A paged grid turns before the cycle. An empty Main has no hint.
 - `device-stall` leaves the word Connecting in place, and after about 10 seconds adds "Can't reach your server. Is Tailscale on?" with Settings and Advanced.
 - `device-reconnect` keeps the last screen up after a dropped feed and shows a reconnecting… tag, with no URL on the LCD. The feed comes back on its own.
 - `device-log` opens a log from the selected bot or helper. The hint names that log, and the log itself has no hint. Up and down move its pages and do not wrap. Next page on the last sheet leaves for Sleeping. The dots stay on Main. A raw kind stays off the LCD, filler text stays off, a line stops at 80 characters, and screen-only shows 15 lines with no pager. The error header has no mark prefix, and the icon slot uses a pixel badge. The LCD has no second back or home control. An error Now line is the plain reason, and it is hidden when that reason is missing. The token line keeps a space before the middle dot, and the step count sits 6px after the pips. Down does not wrap the last helper. A tight helper row shows the activity in full, keeps the name at 64px with an 8px gap, pads the status 6px from the selection, and swaps the status word for a colored dot.
@@ -35,7 +35,7 @@ The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides th
 - Sleeping is its own page. Idle and finished bots are there. An error or a needs-you bot stays on Main.
 - A tile shows a sentence such as "Running tests" and, when the feed has them, the current step and the minutes on task. A missing field is left off.
 - A bot that has been quiet wears the worried face. A needs-you bot has a pink border and a question mark. An error bot has a red border and an exclamation mark.
-- On Settings, Left and Right change the shell, the size, or the character. Connect GitHub and Advanced are the last two rows. The server URL is only in the Advanced window.
+- On Settings, Left and Right change the shell or the character. Advanced is the last row. The server URL is only in the Advanced window.
 - Minimize with the nub or the keychain ring. The charm stops moving until you open the shell.
 
 ## Driving it with verify-codex-live
@@ -55,7 +55,7 @@ Preconditions:
 - **Shells.** Settings starts on Lemon Pop. B selects Smoke, a reload keeps Smoke, and two more presses return to Lemon Pop. The bridge `settings.shell` matches.
 - **Pickers.** A selects the first bot and B changes its character label. A reload keeps the new label. Twelve more presses return to the first label. NOTIFY turns off and back on, and `settings.notifications` follows.
 - **Rename.** The document title is Grokagatchi, the shell SVG text includes GROKAGATCHI, and the quit button reads QUIT GROKAGATCHI.
-- **Friends.** `app/src/machine.ts` lists `["main", "sleeping", "friends", "settings"]`. The shell `data-pages` is `main sleeping friends settings`, four dots are drawn, and the LCD says Friends is locked. B selects the Connect GitHub row.
+- **Friends.** `app/src/machine.ts` lists `["main", "sleeping", "friends", "settings"]`. The shell `data-pages` is `main sleeping friends settings`, four dots are drawn, and the LCD says Friends are coming soon. Settings has no Connect GitHub row.
 - **Keys.** `device-keys` walks Back, Home, Next page, the arrows, Enter, Space, Esc, and Backspace on every page, and the size keys. The footer is one line, `Enter or click: …`.
 - **Cycle.** From Main, C shows SLEEPING, C shows the server box, and C returns to the rows. The LCD never shows a LOG heading.
 - **Clicks.** Clicking a tile opens its drill, and Back returns to Main. Arrows move spatially. Left and right do not move Sleeping. Enter opens. Next page is not fully transparent. A shell tile and a character row change the saved choice, and the character returns to where it started.
