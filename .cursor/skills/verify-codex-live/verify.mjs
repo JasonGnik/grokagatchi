@@ -269,6 +269,85 @@ async function capture(page, evidence, name) {
   await fs.promises.writeFile(path.join(evidence, `${name}.txt`), text.endsWith("\n") ? text : `${text}\n`);
 }
 
+async function assertGeometry(page) {
+  const problems = await page.evaluate(() => {
+    const out = [];
+    const pad = 0.75;
+    const rectOf = (rect) => ({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height });
+    const nameOf = (el) => {
+      const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+      const cls = typeof el.className === "string" ? el.className : "";
+      const id = el.id ? `#${el.id}` : "";
+      return `${el.tagName.toLowerCase()}${id}${cls ? `.${cls.split(/\s+/).filter(Boolean).join(".")}` : ""}${text ? ` ${JSON.stringify(text.slice(0, 80))}` : ""}`;
+    };
+    const contains = (outer, inner) =>
+      inner.left >= outer.left - pad && inner.top >= outer.top - pad && inner.right <= outer.right + pad && inner.bottom <= outer.bottom + pad;
+    const intersects = (a, b) => a.left < b.right - pad && a.right > b.left + pad && a.top < b.bottom - pad && a.bottom > b.top + pad;
+    const visible = (el) => {
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+      const box = el.getBoundingClientRect();
+      return box.width > 0 && box.height > 0;
+    };
+
+    const lcd = document.querySelector(".lcd");
+    const shell = document.querySelector("#shell");
+    const eggPath = document.querySelector(".egg .body");
+    const frame = document.querySelector(".egg-screen")?.getBoundingClientRect();
+    const lcdRect = lcd?.getBoundingClientRect();
+    const shellRect = shell?.getBoundingClientRect();
+
+    const textBoxes = [];
+    const walker = document.createTreeWalker(document.querySelector("#app") || document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const text = (node.textContent || "").replace(/\s+/g, " ").trim();
+      const parent = node.parentElement;
+      if (!text || !parent || !visible(parent)) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = [...range.getClientRects()].filter((rect) => rect.width > 0.5 && rect.height > 0.5).map(rectOf);
+      range.detach();
+      for (const rect of rects) {
+        const parentRect = parent.getBoundingClientRect();
+        if (!contains(parentRect, rect)) out.push(`text outside container: ${nameOf(parent)} ${JSON.stringify(rect)}`);
+        if (lcdRect && parent.closest(".lcd") && !contains(lcdRect, rect)) out.push(`text outside LCD: ${nameOf(parent)} ${JSON.stringify(rect)}`);
+        textBoxes.push({ rect, label: nameOf(parent) });
+      }
+
+      const style = getComputedStyle(parent);
+      const ellipsized = style.textOverflow === "ellipsis" && (style.overflowX === "hidden" || style.overflow === "hidden");
+      if (!ellipsized && parent.scrollWidth > parent.clientWidth + 1) out.push(`text clipped without ellipsis: ${nameOf(parent)} ${parent.scrollWidth}>${parent.clientWidth}`);
+      if (!ellipsized && parent.scrollHeight > parent.clientHeight + 1 && style.overflowY !== "auto") out.push(`text vertically clipped: ${nameOf(parent)} ${parent.scrollHeight}>${parent.clientHeight}`);
+    }
+
+    for (let i = 0; i < textBoxes.length; i++) {
+      for (let j = i + 1; j < textBoxes.length; j++) {
+        if (intersects(textBoxes[i].rect, textBoxes[j].rect)) out.push(`text overlap: ${textBoxes[i].label} vs ${textBoxes[j].label}`);
+      }
+    }
+
+    if (eggPath && shellRect && frame) {
+      for (const act of ["back", "home", "page"]) {
+        const hit = document.querySelector(`.hit[data-act='${act}']`);
+        if (!hit || !visible(hit)) continue;
+        const rect = hit.getBoundingClientRect();
+        const points = [[rect.left, rect.top], [rect.right, rect.top], [rect.left, rect.bottom], [rect.right, rect.bottom]];
+        const insideEgg = points.every(([x, y]) => {
+          const local = new DOMPoint(x, y).matrixTransform(eggPath.getScreenCTM()?.inverse());
+          return eggPath.isPointInFill(local);
+        });
+        if (!insideEgg) out.push(`${act} button outside egg shell`);
+        if (intersects(rect, frame)) out.push(`${act} button overlaps LCD frame`);
+      }
+    }
+
+    return out.slice(0, 40);
+  });
+  if (problems.length) throw new Error(`geometry check failed:\n${problems.join("\n")}`);
+  return "geometry ok";
+}
+
 async function summaryOf(instance) {
   const got = await getJson(`${instance.serverUrl}/summary`);
   if (got.status !== 200 || !got.body) throw new Error(`GET /summary -> ${got.status}`);
@@ -285,11 +364,13 @@ function assertNoInstance() {
   fs.rmSync(INSTANCE_PATH, { force: true });
 }
 
-async function launch({ server, sample, runId, evidence }) {
+async function launch({ server, sample, runId, evidence, fixture }) {
   const allowed = { mock: ["demo", "down", "merged"], binary: ["fixtures", "fixtures-live", "stale", "mixed", "cloud"] };
-  if (!allowed[server]?.includes(sample)) {
+  if (!allowed[server]?.includes(sample) && !(server === "mock" && fixture)) {
     throw new Error(`--server ${server} does not run --sample ${sample}`);
   }
+  const fixturePath = fixture ? path.resolve(REPO, fixture) : null;
+  if (fixturePath && !fs.existsSync(fixturePath)) throw new Error(`fixture not found: ${fixturePath}`);
   assertNoInstance();
   ensureDeps(server);
   fs.mkdirSync(evidence, { recursive: true });
@@ -318,6 +399,7 @@ async function launch({ server, sample, runId, evidence }) {
       const args = [path.join(REPO, "app", "scripts", "mock-server.mjs"), "--port", String(serverPort)];
       if (sample === "demo" || sample === "merged") args.push("--demo");
       if (sample === "down") args.push("--down");
+      if (fixturePath) args.push("--file", fixturePath);
       serverPid = spawnDetached(process.execPath, args, {
         cwd: REPO,
         env: process.env,
@@ -465,6 +547,7 @@ async function launch({ server, sample, runId, evidence }) {
       scratch,
       evidence,
       repo: REPO,
+      fixture: fixturePath,
     };
     writeInstance(instance);
     log(`ready ${server}/${sample}`);
@@ -590,8 +673,9 @@ async function drive(feature) {
       }
       try {
         const detail = await check.run({ instance, evidence: instance.evidence, page: session?.page ?? null });
+        const geometry = session?.page ? await assertGeometry(session.page) : "";
         passed.push(check.id);
-        log(`PASS ${check.id}  ${detail}`);
+        log(`PASS ${check.id}  ${[detail, geometry].filter(Boolean).join("; ")}`);
       } catch (error) {
         failed.push(check.id);
         log(`FAIL ${check.id}  ${error instanceof Error ? error.message : error}`);
@@ -624,14 +708,15 @@ async function runAll() {
     ["binary", "mixed", ["providers"]],
     ["binary", "cloud", ["cloud"]],
     ["mock", "demo", ["feed", "playground", "drill-in", "settings", "motion", "active", "widget", "device"]],
+    ["mock", "fixture-messy-real-2026-12-06", ["geometry"], "fixtures/messy-real-2026-12-06.json"],
     ["mock", "merged", ["servers"]],
     ["mock", "down", ["offline"]],
   ];
-  for (const [server, sample, features] of scenarios) {
+  for (const [server, sample, features, fixture] of scenarios) {
     const evidence = path.join(root, sample);
     try {
       await cleanup();
-      await launch({ server, sample, runId, evidence });
+      await launch({ server, sample, runId, evidence, fixture });
       await doctor();
       for (const feature of features) {
         const result = await drive(feature);
@@ -3256,6 +3341,15 @@ async function checkCloudSecrets(ctx) {
   return "logs and the summary omit the dashboard key";
 }
 
+async function checkFixtureGeometry(ctx) {
+  await ctx.page.locator(".lcd").waitFor({ timeout: 15000 });
+  const sample = ctx.instance.sample.replace(/^fixture-/, "");
+  await capture(ctx.page, ctx.evidence, `${sample}-geometry`);
+  const text = (await ctx.page.locator(".lcd").innerText()).replace(/\s+/g, " ").trim();
+  if (!text) throw new Error("LCD is empty");
+  return `${sample}-geometry.png captured`;
+}
+
 const notDown = (instance) => instance.sample !== "down" && instance.sample !== "cloud";
 const codexSample = (instance) => ["demo", "fixtures", "fixtures-live"].includes(instance.sample);
 const demo = (instance) => instance.sample === "demo";
@@ -3267,6 +3361,7 @@ const live = (instance) => instance.serverKind === "binary" && instance.sample =
 const mixed = (instance) => instance.sample === "mixed";
 const merged = (instance) => instance.sample === "merged";
 const staleSample = (instance) => instance.serverKind === "binary" && instance.sample === "stale";
+const mockFixture = (instance) => instance.serverKind === "mock" && Boolean(instance.fixture);
 
 const CHECKS = [
   { feature: "feed", id: "feed-health", when: "--sample demo, fixtures, or fixtures-live", applies: notDown, browser: null, run: checkHealth },
@@ -3354,13 +3449,14 @@ const CHECKS = [
   { feature: "cloud", id: "cloud-active-nap", when: "--server binary --sample cloud", applies: cloudSample, browser: "page", run: checkCloudActiveNap },
   { feature: "cloud", id: "cloud-get-only", when: "--server binary --sample cloud", applies: cloudSample, browser: null, run: checkCloudGetOnly },
   { feature: "cloud", id: "cloud-secrets", when: "--server binary --sample cloud", applies: cloudSample, browser: null, run: checkCloudSecrets },
+  { feature: "geometry", id: "geometry-fixture", when: "--server mock --fixture fixtures/<summary>.json", applies: mockFixture, browser: "page", run: checkFixtureGeometry },
 ];
 
 const USAGE = `usage:
   node .cursor/skills/verify-codex-live/verify.mjs map
-  node .cursor/skills/verify-codex-live/verify.mjs launch --server mock|binary --sample demo|down|merged|fixtures|fixtures-live|stale|mixed|cloud
+  node .cursor/skills/verify-codex-live/verify.mjs launch --server mock|binary --sample demo|down|merged|fixtures|fixtures-live|stale|mixed|cloud [--fixture fixtures/name.json]
   node .cursor/skills/verify-codex-live/verify.mjs doctor
-  node .cursor/skills/verify-codex-live/verify.mjs drive feed|playground|drill-in|offline|settings|motion|providers|servers|builds|setup|active|widget|device|cloud
+  node .cursor/skills/verify-codex-live/verify.mjs drive feed|playground|drill-in|offline|settings|motion|providers|servers|builds|setup|active|widget|device|cloud|geometry
   node .cursor/skills/verify-codex-live/verify.mjs cleanup
   node .cursor/skills/verify-codex-live/verify.mjs run`;
 
@@ -3387,13 +3483,15 @@ async function main() {
     return;
   }
   if (command === "launch") {
-    const { values } = parseArgs({ args: rest, options: { server: { type: "string", default: "mock" }, sample: { type: "string", default: "demo" } } });
+    const { values } = parseArgs({ args: rest, options: { server: { type: "string", default: "mock" }, sample: { type: "string" }, fixture: { type: "string" } } });
     const runId = makeId();
+    const sample = values.sample ?? (values.fixture ? `fixture-${path.basename(values.fixture, path.extname(values.fixture))}` : "demo");
     await launch({
       server: values.server,
-      sample: values.sample,
+      sample,
       runId,
-      evidence: path.join(REPO, "artifacts", "verify-codex-live", runId, values.sample),
+      evidence: path.join(REPO, "artifacts", "verify-codex-live", runId, sample),
+      fixture: values.fixture,
     });
     return;
   }

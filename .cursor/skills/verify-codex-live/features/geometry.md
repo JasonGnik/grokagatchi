@@ -1,0 +1,26 @@
+# Geometry
+
+The popup must fit the actual feed a person sees. Fixture geometry drives real summary JSON through the mock server and fails when visible LCD text escapes its own box or the LCD, two visible text boxes overlap, text clips without an ellipsis, or the Back/Home/Next buttons leave the egg shell or overlap the LCD frame.
+
+## Sub-features
+
+- `geometry-fixture` captures a fixture-backed mock popup and runs the automatic geometry gate.
+
+## How to get to it (user POV)
+
+- Open Grokagatchi against a mock server loaded from a committed summary fixture.
+- Read the LCD and the three shell buttons as rendered, not from a mock-only layout calculation.
+
+## Driving it with verify-codex-live
+
+Preconditions:
+
+- `node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --fixture fixtures/messy-real-2026-12-06.json`
+- `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports bridge status `live`.
+
+- **Fixture geometry.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive geometry`. Evidence gains `messy-real-2026-12-06-geometry.png` and `messy-real-2026-12-06-geometry.txt`. The drive fails if visible text is outside its container or LCD, visible text boxes intersect, text clips without an ellipsis, or Back/Home/Next sits outside the egg shell or on the LCD frame.
+
+## Gotchas
+
+- This check uses the real popup DOM and browser layout. Do not replace it with string snapshots or element counts.
+- Finished and cloud fixture data may have no plan rows. That absence is valid; geometry still has to pass.

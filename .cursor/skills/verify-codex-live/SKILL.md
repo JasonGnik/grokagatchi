@@ -17,6 +17,7 @@ From the repo root:
 node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample demo
 node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample down
 node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample merged
+node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --fixture fixtures/messy-real-2026-12-06.json
 node .cursor/skills/verify-codex-live/verify.mjs launch --server binary --sample fixtures
 node .cursor/skills/verify-codex-live/verify.mjs launch --server binary --sample fixtures-live
 node .cursor/skills/verify-codex-live/verify.mjs launch --server binary --sample stale
@@ -24,7 +25,7 @@ node .cursor/skills/verify-codex-live/verify.mjs launch --server binary --sample
 node .cursor/skills/verify-codex-live/verify.mjs launch --server binary --sample cloud
 ```
 
-`mock` runs `app/scripts/mock-server.mjs`. `demo` is the six-bot cast. `down` returns HTTP 503 on every route. `merged` starts that cast plus a second mock (`--laptop`) and points the bridge at both. `binary` runs `target/debug/codex-live-server` after `cargo build -p codex-live-server`. `fixtures` uses an empty proc directory. `fixtures-live` uses a fake `/proc` with one `codex exec`, which is how `samples/summary.fixtures-live.json` was produced. `stale` uses that empty proc and moves `NOW_MS` forward one hour, so every fixture session is outside the active window and still inside 24 hours. `mixed` points the same binary at the Codex fixtures plus `fixtures/claude`, `fixtures/gemini`, and `fixtures/grok`. `cloud` points the same binary at a local stand-in for the Grok Build Cloud Agents API and a fake `codex cloud list`.
+`mock` runs `app/scripts/mock-server.mjs`. `demo` is the six-bot cast. `down` returns HTTP 503 on every route. `merged` starts that cast plus a second mock (`--laptop`) and points the bridge at both. `--fixture fixtures/name.json` runs the mock server from that summary file and names its evidence folder `fixture-name`, so screenshots such as `messy-real-2026-12-06-geometry.png` pair with the mock file. `binary` runs `target/debug/codex-live-server` after `cargo build -p codex-live-server`. `fixtures` uses an empty proc directory. `fixtures-live` uses a fake `/proc` with one `codex exec`, which is how `samples/summary.fixtures-live.json` was produced. `stale` uses that empty proc and moves `NOW_MS` forward one hour, so every fixture session is outside the active window and still inside 24 hours. `mixed` points the same binary at the Codex fixtures plus `fixtures/claude`, `fixtures/gemini`, and `fixtures/grok`. `cloud` points the same binary at a local stand-in for the Grok Build Cloud Agents API and a fake `codex cloud list`.
 
 Launch picks three free loopback ports and prints them. It also starts the feed bridge and Vite. The webview is the real `app/src` modules. Vite aliases `@tauri-apps/api/core` and `@tauri-apps/api/event` to `.cursor/skills/verify-codex-live/ipc-shim.mjs`, which talks only to the bridge. The bridge subscribes to `<server>/events?delta=true` for the full window. The popup keeps Main awake-only. It folds `delta` events and publishes `FeedSnapshot`s. Ready means `/health` is ok (or 503 for `--sample down`), the bridge status is `live` or `offline` to match, and the popup URL returns 200.
 
@@ -70,11 +71,12 @@ node .cursor/skills/verify-codex-live/verify.mjs drive active
 node .cursor/skills/verify-codex-live/verify.mjs drive widget
 node .cursor/skills/verify-codex-live/verify.mjs drive device
 node .cursor/skills/verify-codex-live/verify.mjs drive cloud
+node .cursor/skills/verify-codex-live/verify.mjs drive geometry
 ```
 
 Each feature file says which launch makes every one of its ids PASS. The script prints `PASS`, `SKIP`, or `FAIL` and the observed text. Exit 0 means every applicable check passed. Exit 1 means a check failed. Exit 2 means the current instance matches none of that feature's checks.
 
-Popup checks use headless Chrome through `playwright-core` against the system Chrome binary. Handles are visible text, `data-nav`, `data-act`, `data-id`, and `#servers`.
+Popup checks use headless Chrome through `playwright-core` against the system Chrome binary. Handles are visible text, `data-nav`, `data-act`, `data-id`, and `#servers`. Every browser drive also runs the geometry gate: visible text must stay inside its container and the LCD, visible text boxes must not intersect, unclipped text must fit unless it has an ellipsis, and Back/Home/Next must stay inside the egg shell without overlapping the LCD frame.
 
 HTTP checks call the server directly. They do not trust the bridge's copy of the summary.
 
@@ -82,7 +84,7 @@ HTTP checks call the server directly. They do not trust the bridge's copy of the
 
 Launch writes `artifacts/verify-codex-live/<run-id>/<sample>/`. A drive adds `<feature>.log`, screenshots, and text snapshots. `run` also writes `transcript.log` and `coverage.json` in the run directory. `delta.json` is the SSE body from the live-sample delta.
 
-Screenshots that this map asks for: `playground.png`, `drill.png`, `offline.png`, `offline-recovered.png`, `settings-error.png`, `settings.png`, `motion.png`, `delta-working.png`, `mixed.png`, `merged.png`, `active.png`, `empty.png`, `recent.png`, `widget.png`, `charm.png`, `cloud.png`.
+Screenshots that this map asks for: `playground.png`, `drill.png`, `offline.png`, `offline-recovered.png`, `settings-error.png`, `settings.png`, `motion.png`, `delta-working.png`, `mixed.png`, `merged.png`, `active.png`, `empty.png`, `recent.png`, `widget.png`, `charm.png`, `cloud.png`, and `<fixture-stem>-geometry.png` for fixture-backed mock geometry drives.
 
 ## Cleanup
 
