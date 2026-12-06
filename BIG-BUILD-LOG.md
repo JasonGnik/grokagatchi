@@ -11,3 +11,5 @@
 - Unit 3b complete. Centered inline provider icons inside rings, verified chip count matches detected providers, changed stale idle text to h/d units, refreshed screenshots, and passed cargo/app/provider/active checks.
 - Unit 4 started. Make setup docs/scripts correct for main/v0.1.0 release assets, checksum-first installs, tailnet-only serve, account guidance, and dry-run verification.
 - Unit 4 complete. Updated setup docs for v0.1.0/main release assets, checksum-first server download with cargo fallback only when absent, same-account Tailscale guidance, and verified setup drive plus no-tunnel installer smoke.
+- Unit 5 started. Add Friends scaffolding behind friends_enabled=false, Supabase RLS migrations/tests/docs, and no calls unless enabled/configured.
+- Unit 5 complete. Added off-by-default Friends client gate, Supabase schema with RLS and policy test script, setup docs, verified no network calls while disabled, and passed cargo/app/device checks.

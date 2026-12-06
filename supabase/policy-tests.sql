@@ -1,0 +1,11 @@
+-- Run in Supabase SQL editor after applying migrations. This documents the RLS checks
+-- Jason should run with test users in a temporary project.
+--
+-- 1. Create two GitHub-auth test users A and B, plus C.
+-- 2. As A: insert friend_profiles, friend_scorecards, friend_pets for A.
+-- 3. As B: insert profile for B. Verify B cannot select A scorecard while no friendship exists.
+-- 4. As A: insert friendships(A, B, pending). As B: update it to accepted.
+-- 5. As B: verify B can select A profile/scorecard/pets only while A sharing_enabled=true.
+-- 6. As C: verify C cannot select A or B scorecards/pets.
+-- 7. As A: insert a friend_pokes row to B with poke='wave'. A second insert inside one minute must fail.
+-- 8. Confirm friend_pokes has no free-text body column and friend_scorecards has no prompt, repo, path, token, model, or cost columns.

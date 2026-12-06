@@ -17,6 +17,7 @@ import {
 } from "./model";
 import { formatCount } from "./count.mjs";
 import { cycleShell, miniEgg, shellLabel, type LocalSettings } from "./shell";
+import { FRIENDS_ENABLED } from "./friends";
 import { character, visualOf } from "./states";
 import { POOL, characterKey, characterLabel, cycleKey, defaultCharacter, spriteByKey, spriteFor, type Sprite } from "./sprites";
 import type { Agent, Provider } from "./types.gen";
@@ -738,11 +739,14 @@ function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
 }
 
 function friendsView(snap: FeedSnapshot, hint: string): { mode: string; sections: Sections } {
+  const body = FRIENDS_ENABLED
+    ? `<div class="soon"><div class="t1">Friends are disabled until setup is complete.</div></div>`
+    : `<div class="soon"><div class="t1">Friends are coming soon.</div></div>`;
   return {
     mode: "v friends",
     sections: {
       head: header("FRIENDS", snap),
-      body: `<div class="soon"><div class="t1">Friends are coming soon.</div></div>`,
+      body,
       foot: footer(hint, "friends"),
     },
   };

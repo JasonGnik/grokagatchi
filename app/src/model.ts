@@ -26,6 +26,11 @@ export interface FeedSnapshot {
 /** Mirrors `config::Config` in src-tauri/src/config.rs. */
 export interface Config {
   servers: string[];
+  friends_enabled?: boolean;
+  friends?: {
+    url?: string;
+    anon_key?: string;
+  };
 }
 
 export interface BotView {
