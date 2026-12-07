@@ -84,7 +84,7 @@ HTTP checks call the server directly. They do not trust the bridge's copy of the
 
 Launch writes `artifacts/verify-codex-live/<run-id>/<sample>/`. A drive adds `<feature>.log`, screenshots, and text snapshots. `run` also writes `transcript.log` and `coverage.json` in the run directory. `delta.json` is the SSE body from the live-sample delta.
 
-Screenshots that this map asks for: `playground.png`, `drill.png`, `offline.png`, `offline-recovered.png`, `settings-error.png`, `settings.png`, `motion.png`, `delta-working.png`, `mixed.png`, `merged.png`, `active.png`, `empty.png`, `recent.png`, `widget.png`, `charm.png`, `cloud.png`, and `<fixture-stem>-geometry.png` for fixture-backed mock geometry drives.
+Screenshots that this map asks for: `playground.png`, `drill.png`, `offline.png`, `offline-recovered.png`, `settings-error.png`, `settings.png`, `motion.png`, `delta-working.png`, `mixed.png`, `merged.png`, `active.png`, `empty.png`, `recent.png`, `widget.png`, `charm.png`, `cloud.png`, and `<sample>-geometry-{70,100,200,screen}.png` for mock geometry drives.
 
 ## Cleanup
 

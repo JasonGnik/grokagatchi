@@ -464,6 +464,7 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .pg { color: var(--txt); font: 16px/15px "VT323", monospace; background: transparent; }
 #app.v .u-cluster { margin-left: auto; display: flex; align-items: center; gap: 4px; height: 22px; }
 #app.v .u-chip { position: relative; width: 22px; height: 22px; flex: none; padding: 0; border-radius: 50%; }
+#app.v .u-chip.bare { background: transparent; }
 #app.v .u-chip:focus-visible { outline: 2px solid #ffe14a; outline-offset: 1px; }
 #app.v .u-icon { position: absolute; left: 4px; top: 4px; width: 14px; height: 14px; pointer-events: none; }
 #app.v .u-icon svg { display: block; position: static; width: 14px; height: 14px; image-rendering: pixelated; }
@@ -484,8 +485,8 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v.bot .v-ft, #app.v.vlog .v-ft, #app.v.sleeping .v-ft, #app.v.friends .v-ft, #app.v.settings .v-ft, #app.v.empty .v-ft {
   position: absolute; left: 5px; right: 5px; bottom: 4px; background: #07080c;
 }
-#app.v .v-fl { display: flex; align-items: center; height: 16px; gap: 8px; white-space: nowrap; min-width: 0; }
-#app.v .hint { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 16px/16px "VT323", monospace; color: var(--txt); }
+#app.v .v-fl { display: flex; align-items: center; height: 18px; gap: 8px; white-space: nowrap; min-width: 0; }
+#app.v .hint { flex: 1 1 auto; min-width: 0; height: 18px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 16px/18px "VT323", monospace; color: var(--txt); }
 #app.v .v-dots { margin-left: auto; display: flex; gap: 3px; flex: none; }
 #app.v .v-dots button { width: 8px; height: 8px; padding: 0; border: 0; background: #2c3240; }
 #app.v .v-dots button.on { background: #ffe14a; }
@@ -535,6 +536,20 @@ textarea:focus { outline: 1px solid var(--soft); }
   100% { transform: translate(6px, -10px); opacity: 0; }
 }
 #app.v .bp { padding-bottom: 40px; }
+#app.v .ag-body { position: absolute; left: 2px; right: 2px; top: 32px; bottom: 26px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; padding-bottom: 0; }
+#app.v .ag-body .bp-h { flex: none; }
+#app.v .ag-detail { min-height: 78px; flex: none; }
+#app.v .ag-row { display: flex; align-items: center; gap: 4px; height: 20px; padding: 0 3px; white-space: nowrap; min-width: 0; width: 100%; text-align: left; cursor: pointer; }
+#app.v .ag-row.sel { box-shadow: inset 0 0 0 2px #ffe14a; }
+#app.v .ag-ic, #app.v .ag-ic svg { flex: none; display: block; width: 14px; height: 14px; }
+#app.v .ag-nk { flex: 0 0 68px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txt); }
+#app.v .ag-ac { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txt); }
+#app.v .ag-dot { flex: none; width: 6px; height: 6px; background: var(--dim); }
+#app.v .ag-dot.working { background: #b6ff3b; }
+#app.v .ag-dot.waiting { background: #ffe14a; }
+#app.v .ag-dot.stuck { background: #ff7ab4; }
+#app.v .ag-dot.done { background: #6b7388; }
+#app.v .ag-dot.error { background: #ff6b6b; }
 #app.v .bp-back {
   display: block;
   position: relative;
@@ -593,7 +608,10 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .lg-sub.ask { color: #ff7ab4; }
 #app.v .lg-sub.err { color: #ff6b6b; }
 #app.v .lg-sub.wait { color: var(--soft); }
+#app.v .lg-sub.warn { color: #ffe14a; }
+#app.v .lg-sum { flex: none; height: 16px; display: flex; align-items: center; gap: 4px; color: #b6ff3b; margin-top: 2px; padding-top: 2px; border-top: 1px solid var(--line); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #app.v .lg-list { position: absolute; left: 4px; right: 4px; top: 64px; bottom: 42px; overflow: hidden; display: flex; flex-direction: column; }
+#app.v .lg-list.ag { top: 78px; bottom: 27px; }
 #app.v .lg-row { display: flex; align-items: flex-start; gap: 4px; min-height: 16px; height: auto; min-width: 0; }
 #app.v .lg-tm { width: 56px; flex: none; color: var(--soft); }
 #app.v .lg-slot { width: 12px; height: 12px; flex: none; display: flex; align-items: center; justify-content: center; }

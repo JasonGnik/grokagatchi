@@ -58,7 +58,7 @@ export interface ProviderUsage {
   resetsAtMs: number | null;
 }
 
-const PROVIDER_ORDER: Provider[] = ["codex", "grok", "claude", "gemini"];
+const PROVIDER_ORDER: Provider[] = ["codex", "grok", "claude", "gemini", "opencode"];
 
 const byStart = (a: Agent, b: Agent) => a.started_at.localeCompare(b.started_at) || a.id.localeCompare(b.id);
 

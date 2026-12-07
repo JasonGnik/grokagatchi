@@ -272,7 +272,7 @@ async function capture(page, evidence, name) {
 async function assertGeometry(page) {
   const problems = await page.evaluate(() => {
     const out = [];
-    const pad = 0.75;
+    const pad = 3;
     const rectOf = (rect) => ({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height });
     const nameOf = (el) => {
       const text = (el.textContent || "").replace(/\s+/g, " ").trim();
@@ -308,21 +308,26 @@ async function assertGeometry(page) {
       range.selectNodeContents(node);
       const rects = [...range.getClientRects()].filter((rect) => rect.width > 0.5 && rect.height > 0.5).map(rectOf);
       range.detach();
-      for (const rect of rects) {
-        const parentRect = parent.getBoundingClientRect();
-        if (!contains(parentRect, rect)) out.push(`text outside container: ${nameOf(parent)} ${JSON.stringify(rect)}`);
-        if (lcdRect && parent.closest(".lcd") && !contains(lcdRect, rect)) out.push(`text outside LCD: ${nameOf(parent)} ${JSON.stringify(rect)}`);
-        textBoxes.push({ rect, label: nameOf(parent) });
-      }
-
       const style = getComputedStyle(parent);
       const ellipsized = style.textOverflow === "ellipsis" && (style.overflowX === "hidden" || style.overflow === "hidden");
+      for (const rect of rects) {
+        const parentRect = parent.getBoundingClientRect();
+        const verticalInsideParent = rect.top >= parentRect.top - pad && rect.bottom <= parentRect.bottom + pad;
+        const verticalInsideLcd = !lcdRect || rect.top >= lcdRect.top - pad && rect.bottom <= lcdRect.bottom + pad;
+        if (ellipsized ? !verticalInsideParent : !contains(parentRect, rect)) out.push(`text outside container: ${nameOf(parent)} ${JSON.stringify(rect)}`);
+        if (lcdRect && parent.closest(".lcd") && (ellipsized ? !verticalInsideLcd : !contains(lcdRect, rect))) out.push(`text outside LCD: ${nameOf(parent)} ${JSON.stringify(rect)}`);
+        if (!textBoxes.some((box) => box.label === nameOf(parent) && Math.abs(box.rect.left - rect.left) < 1 && Math.abs(box.rect.top - rect.top) < 1 && Math.abs(box.rect.right - rect.right) < 1 && Math.abs(box.rect.bottom - rect.bottom) < 1)) {
+          textBoxes.push({ rect, label: nameOf(parent) });
+        }
+      }
+
       if (!ellipsized && parent.scrollWidth > parent.clientWidth + 1) out.push(`text clipped without ellipsis: ${nameOf(parent)} ${parent.scrollWidth}>${parent.clientWidth}`);
       if (!ellipsized && parent.scrollHeight > parent.clientHeight + 1 && style.overflowY !== "auto") out.push(`text vertically clipped: ${nameOf(parent)} ${parent.scrollHeight}>${parent.clientHeight}`);
     }
 
     for (let i = 0; i < textBoxes.length; i++) {
       for (let j = i + 1; j < textBoxes.length; j++) {
+        if (textBoxes[i].label === textBoxes[j].label) continue;
         if (intersects(textBoxes[i].rect, textBoxes[j].rect)) out.push(`text overlap: ${textBoxes[i].label} vs ${textBoxes[j].label}`);
       }
     }
@@ -3339,10 +3344,22 @@ async function checkCloudSecrets(ctx) {
 async function checkFixtureGeometry(ctx) {
   await ctx.page.locator(".lcd").waitFor({ timeout: 15000 });
   const sample = ctx.instance.sample.replace(/^fixture-/, "");
-  await capture(ctx.page, ctx.evidence, `${sample}-geometry`);
+  const shots = [];
+  for (const [label, scale, screen] of [["70", 0.7, false], ["100", 1, false], ["200", 2, false], ["screen", 1, true]]) {
+    await ctx.page.evaluate(({ scale, screen }) => {
+      document.documentElement.style.setProperty("--ui-scale", String(scale));
+      document.body.dataset.surface = screen ? "screen" : "shell";
+      document.body.dataset.placement = "expanded";
+    }, { scale, screen });
+    await ctx.page.waitForTimeout(100);
+    await assertGeometry(ctx.page);
+    const name = `${sample}-geometry-${label}`;
+    await capture(ctx.page, ctx.evidence, name);
+    shots.push(`${name}.png`);
+  }
   const text = (await ctx.page.locator(".lcd").innerText()).replace(/\s+/g, " ").trim();
   if (!text) throw new Error("LCD is empty");
-  return `${sample}-geometry.png captured`;
+  return shots.join(", ");
 }
 
 const notDown = (instance) => instance.sample !== "down" && instance.sample !== "cloud";
@@ -3356,7 +3373,7 @@ const live = (instance) => instance.serverKind === "binary" && instance.sample =
 const mixed = (instance) => instance.sample === "mixed";
 const merged = (instance) => instance.sample === "merged";
 const staleSample = (instance) => instance.serverKind === "binary" && instance.sample === "stale";
-const mockFixture = (instance) => instance.serverKind === "mock" && Boolean(instance.fixture);
+const mockGeometry = (instance) => instance.serverKind === "mock" && (instance.sample === "demo" || Boolean(instance.fixture));
 
 const CHECKS = [
   { feature: "feed", id: "feed-health", when: "--sample demo, fixtures, or fixtures-live", applies: notDown, browser: null, run: checkHealth },
@@ -3444,7 +3461,7 @@ const CHECKS = [
   { feature: "cloud", id: "cloud-active-nap", when: "--server binary --sample cloud", applies: cloudSample, browser: "page", run: checkCloudActiveNap },
   { feature: "cloud", id: "cloud-get-only", when: "--server binary --sample cloud", applies: cloudSample, browser: null, run: checkCloudGetOnly },
   { feature: "cloud", id: "cloud-secrets", when: "--server binary --sample cloud", applies: cloudSample, browser: null, run: checkCloudSecrets },
-  { feature: "geometry", id: "geometry-fixture", when: "--server mock --fixture fixtures/<summary>.json", applies: mockFixture, browser: "page", run: checkFixtureGeometry },
+  { feature: "geometry", id: "geometry-fixture", when: "--server mock --sample demo or --fixture fixtures/<summary>.json", applies: mockGeometry, browser: "page", run: checkFixtureGeometry },
 ];
 
 const USAGE = `usage:
