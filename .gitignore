@@ -24,3 +24,6 @@ state_*.sqlite
 !fixtures/state_fixture.sqlite
 rollout-*.jsonl
 !fixtures/sessions/rollout-*.jsonl
+!artifacts/design-review/
+!artifacts/design-review/real-feed/
+!artifacts/design-review/real-feed/**
