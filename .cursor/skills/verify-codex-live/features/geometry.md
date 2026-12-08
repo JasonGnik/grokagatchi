@@ -4,7 +4,7 @@ The popup must fit the actual feed a person sees. Fixture geometry drives real s
 
 ## Sub-features
 
-- `geometry-fixture` captures a fixture-backed mock popup and runs the automatic geometry gate.
+- `geometry-fixture` captures a demo or fixture-backed mock popup and runs the automatic geometry gate at 70%, 100%, 200%, and screen-only.
 
 ## How to get to it (user POV)
 
@@ -15,10 +15,10 @@ The popup must fit the actual feed a person sees. Fixture geometry drives real s
 
 Preconditions:
 
-- `node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --fixture fixtures/messy-real-2026-12-06.json`
+- `node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample demo`, or `node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --fixture fixtures/messy-real-2026-12-06.json`
 - `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports bridge status `live`.
 
-- **Fixture geometry.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive geometry`. Evidence gains `messy-real-2026-12-06-geometry.png` and `messy-real-2026-12-06-geometry.txt`. The drive fails if visible text is outside its container or LCD, visible text boxes intersect, text clips without an ellipsis, or Back/Home/Next sits outside the egg shell or on the LCD frame.
+- **Fixture geometry.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive geometry`. Evidence gains `<sample>-geometry-70.png`, `<sample>-geometry-100.png`, `<sample>-geometry-200.png`, and `<sample>-geometry-screen.png` plus matching text snapshots. The drive fails if visible text is outside its container or LCD, visible text boxes intersect, text clips without an ellipsis, or Back/Home/Next sits outside the egg shell or on the LCD frame.
 
 ## Gotchas
 

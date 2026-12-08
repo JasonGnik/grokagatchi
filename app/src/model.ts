@@ -58,7 +58,13 @@ export interface ProviderUsage {
   resetsAtMs: number | null;
 }
 
-const PROVIDER_ORDER: Provider[] = ["codex", "grok", "claude", "gemini"];
+const PROVIDER_ORDER: Provider[] = ["codex", "grok", "claude", "gemini", "opencode"];
+
+/** The feed spells Cursor cloud runs `cursor`; the LCD folds them into the grok chip family. */
+export function providerOf(agent: Agent): Provider {
+  const raw = agent.provider as string;
+  return raw === "cursor" ? "grok" : (agent.provider ?? "unknown");
+}
 
 const byStart = (a: Agent, b: Agent) => a.started_at.localeCompare(b.started_at) || a.id.localeCompare(b.id);
 
@@ -161,7 +167,7 @@ export function limits(s: Summary): Limit[] {
 /** Providers that have run code, with real limits only when the feed recorded one. */
 export function providerUsage(s: Summary): ProviderUsage[] {
   const ran = new Set<Provider>();
-  for (const agent of s.agents) ran.add(agent.provider);
+  for (const agent of s.agents) ran.add(providerOf(agent));
   const byProvider = new Map<Provider, Limit>();
   for (const row of limits(s)) byProvider.set(row.provider, row);
   return PROVIDER_ORDER.filter((provider) => ran.has(provider)).map((provider) => {

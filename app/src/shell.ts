@@ -207,8 +207,8 @@ function shellSvg(skin: Skin): string {
   const btns = buttons
     .map(({ id: which, label, x, y }) => {
       const cap =
-        `<g class="btn ${which}"><circle cx="${x}" cy="${y + 2.5}" r="22" fill="rgba(0,0,0,.28)"/>` +
-        `<circle cx="${x}" cy="${y}" r="22" fill="url(#bt${id})" stroke="${skin.btnRim}" stroke-width="1.5"/>` +
+        `<g class="btn ${which}"><circle cx="${x}" cy="${y + 2.5}" r="18" fill="rgba(0,0,0,.28)"/>` +
+        `<circle cx="${x}" cy="${y}" r="18" fill="url(#bt${id})" stroke="${skin.btnRim}" stroke-width="1.5"/>` +
         `<ellipse cx="${x - 6}" cy="${y - 8}" rx="7" ry="3.2" fill="#fff" fill-opacity=".55"/>`;
       const text = `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="middle" alignment-baseline="middle" textLength="34" lengthAdjust="spacing" class="cap" fill="#17171c">${label}</text>`;
       return `${cap}${text}</g>`;
@@ -273,9 +273,9 @@ function paintTokens(skin: Skin) {
 }
 
 const HITS = [
-  { act: "back", label: "Back", x: 110, y: 430 },
-  { act: "home", label: "Home", x: 178, y: 444 },
-  { act: "page", label: "Next page", x: 246, y: 430 },
+  { act: "back", label: "Back", x: 114, y: 434 },
+  { act: "home", label: "Home", x: 182, y: 448 },
+  { act: "page", label: "Next page", x: 250, y: 434 },
   { act: "collapse", label: "Minimize to charm", x: 300, y: 108, small: true },
   { act: "collapse", label: "Minimize to charm", x: 187, y: 7, small: true },
 ];
@@ -327,7 +327,7 @@ export function installShell(device: HTMLElement, id: string = DEFAULT_SHELL_ID)
   const slot = host.querySelector(".slot");
   if (slot) {
     slot.innerHTML = HITS.map((hit) => {
-      const size = hit.small ? 22 : 44;
+      const size = hit.small ? 22 : 36;
       return `<button type="button" class="hit" data-act="${hit.act}" data-tauri-drag-region="false" aria-label="${hit.label}" style="left:${hit.x}px;top:${hit.y}px;width:${size}px;height:${size}px"></button>`;
     }).join("");
   }

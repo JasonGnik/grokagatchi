@@ -151,7 +151,8 @@ export function selectionHint(device: Device, ctx: ActionContext): string {
 }
 
 function openVerb(device: Device, ctx: ActionContext): string {
-  if (device.notice || device.log) return "";
+  if (device.log) return "back to the bot";
+  if (device.notice) return "";
   if (device.drill) {
     const rows = ctx.rows.length ? ctx.rows : [device.drill];
     const id = rows[Math.min(device.row, Math.max(rows.length - 1, 0))] ?? device.drill;

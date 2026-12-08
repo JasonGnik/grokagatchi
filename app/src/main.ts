@@ -431,6 +431,7 @@ document.addEventListener("click", async (event) => {
     else {
       ui = selectRow(ui, row);
       render();
+      runControl("open");
     }
     return;
   }

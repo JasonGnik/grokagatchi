@@ -308,21 +308,29 @@ async function assertGeometry(page) {
       range.selectNodeContents(node);
       const rects = [...range.getClientRects()].filter((rect) => rect.width > 0.5 && rect.height > 0.5).map(rectOf);
       range.detach();
-      for (const rect of rects) {
-        const parentRect = parent.getBoundingClientRect();
-        if (!contains(parentRect, rect)) out.push(`text outside container: ${nameOf(parent)} ${JSON.stringify(rect)}`);
-        if (lcdRect && parent.closest(".lcd") && !contains(lcdRect, rect)) out.push(`text outside LCD: ${nameOf(parent)} ${JSON.stringify(rect)}`);
-        textBoxes.push({ rect, label: nameOf(parent) });
-      }
-
       const style = getComputedStyle(parent);
       const ellipsized = style.textOverflow === "ellipsis" && (style.overflowX === "hidden" || style.overflow === "hidden");
+      const parentRect = parent.getBoundingClientRect();
+      if (ellipsized) {
+        // An ellipsized box clips its own text, so its range rects run past it. The box itself must fit.
+        const holder = parent.parentElement?.getBoundingClientRect();
+        if (holder && !contains(holder, parentRect)) out.push(`ellipsis box outside container: ${nameOf(parent)} ${JSON.stringify(rectOf(parentRect))}`);
+        if (lcdRect && parent.closest(".lcd") && !contains(lcdRect, parentRect)) out.push(`ellipsis box outside LCD: ${nameOf(parent)} ${JSON.stringify(rectOf(parentRect))}`);
+      }
+      for (const raw of rects) {
+        const rect = ellipsized ? { ...raw, left: Math.max(raw.left, parentRect.left), right: Math.min(raw.right, parentRect.right) } : raw;
+        if (!contains(parentRect, rect)) out.push(`text outside container: ${nameOf(parent)} ${JSON.stringify(rect)}`);
+        if (lcdRect && parent.closest(".lcd") && !contains(lcdRect, rect)) out.push(`text outside LCD: ${nameOf(parent)} ${JSON.stringify(rect)}`);
+        textBoxes.push({ rect, label: nameOf(parent), el: parent });
+      }
+
       if (!ellipsized && parent.scrollWidth > parent.clientWidth + 1) out.push(`text clipped without ellipsis: ${nameOf(parent)} ${parent.scrollWidth}>${parent.clientWidth}`);
       if (!ellipsized && parent.scrollHeight > parent.clientHeight + 1 && style.overflowY !== "auto") out.push(`text vertically clipped: ${nameOf(parent)} ${parent.scrollHeight}>${parent.clientHeight}`);
     }
 
     for (let i = 0; i < textBoxes.length; i++) {
       for (let j = i + 1; j < textBoxes.length; j++) {
+        if (textBoxes[i].el === textBoxes[j].el) continue;
         if (intersects(textBoxes[i].rect, textBoxes[j].rect)) out.push(`text overlap: ${textBoxes[i].label} vs ${textBoxes[j].label}`);
       }
     }
@@ -3336,13 +3344,90 @@ async function checkCloudSecrets(ctx) {
   return "logs and the summary omit the dashboard key";
 }
 
+async function geometryAt(page, state, problems) {
+  try {
+    await assertGeometry(page);
+  } catch (error) {
+    problems.push(`[${state}] ${String(error.message || error).replace(/^geometry check failed:\n/, "")}`);
+  }
+}
+
+async function toMain(page) {
+  for (let i = 0; i < 6 && (await page.locator(".lg, .ag-row, .bp-h").count()); i++) {
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(60);
+  }
+}
+
+// Walks every screen a person reaches from Main: each bot page, each agent row on it, and that agent's log.
+async function walkGeometry(page, label, evidence, sample, shoot, problems) {
+  await toMain(page);
+  await geometryAt(page, `${label} main`, problems);
+  if (shoot) await capture(page, evidence, `${sample}-main-${label}`);
+  const bots = await page.locator("#app button[data-bot][data-id]").evaluateAll((els) => els.map((el) => el.dataset.id));
+  let pages = 0;
+  for (const [b, id] of bots.entries()) {
+    await toMain(page);
+    const tile = page.locator(`#app button[data-bot][data-id="${id}"]`).first();
+    if (!(await tile.count())) continue;
+    await tile.click();
+    await page.waitForTimeout(80);
+    if (!(await page.locator(".ag-row, .bp-h").count())) await page.keyboard.press("Enter");
+    try {
+      await page.locator(".ag-row, .bp-h").first().waitFor({ timeout: 3000 });
+    } catch {
+      problems.push(`[${label} bot ${b}] bot page did not open`);
+      continue;
+    }
+    pages++;
+    const rows = await page.locator(".ag-row").count();
+    for (let r = 0; r < Math.max(1, rows); r++) {
+      if (r > 0) {
+        await page.keyboard.press("ArrowDown");
+        await page.waitForTimeout(60);
+        const sel = await page.locator(".ag-row.sel").getAttribute("data-row").catch(() => null);
+        if (sel !== String(r)) problems.push(`[${label} bot ${b}] ArrowDown selected row ${sel}, wanted ${r}`);
+      }
+      await geometryAt(page, `${label} bot ${b} row ${r}`, problems);
+      if (shoot) await capture(page, evidence, `${sample}-bot-${b}-row-${r}-${label}`);
+      await page.keyboard.press("Enter");
+      try {
+        await page.locator(".lg").first().waitFor({ timeout: 3000 });
+        await geometryAt(page, `${label} bot ${b} row ${r} log`, problems);
+        if (shoot) await capture(page, evidence, `${sample}-log-${b}-row-${r}-${label}`);
+        await page.keyboard.press("Escape");
+        await page.locator(".ag-row, .bp-h").first().waitFor({ timeout: 3000 });
+      } catch {
+        problems.push(`[${label} bot ${b} row ${r}] log did not open or close`);
+        break;
+      }
+    }
+  }
+  await toMain(page);
+  return { bots: bots.length, pages };
+}
+
 async function checkFixtureGeometry(ctx) {
   await ctx.page.locator(".lcd").waitFor({ timeout: 15000 });
   const sample = ctx.instance.sample.replace(/^fixture-/, "");
-  await capture(ctx.page, ctx.evidence, `${sample}-geometry`);
+  const problems = [];
+  const walked = [];
+  for (const [label, scale, screen] of [["70", 0.7, false], ["100", 1, false], ["200", 2, false], ["screen", 1, true]]) {
+    await ctx.page.evaluate(({ scale, screen }) => {
+      document.documentElement.style.setProperty("--ui-scale", String(scale));
+      document.body.dataset.surface = screen ? "screen" : "shell";
+      document.body.dataset.placement = "expanded";
+    }, { scale, screen });
+    await ctx.page.waitForTimeout(100);
+    await capture(ctx.page, ctx.evidence, `${sample}-geometry-${label}`);
+    const seen = await walkGeometry(ctx.page, label, ctx.evidence, sample, label === "100" || label === "screen", problems);
+    walked.push(`${label}: ${seen.pages}/${seen.bots} bot pages`);
+    if (seen.bots && seen.pages === 0) problems.push(`[${label}] no bot page opened`);
+  }
   const text = (await ctx.page.locator(".lcd").innerText()).replace(/\s+/g, " ").trim();
   if (!text) throw new Error("LCD is empty");
-  return `${sample}-geometry.png captured`;
+  if (problems.length) throw new Error(`geometry check failed (${problems.length} screens):\n${problems.slice(0, 30).join("\n")}`);
+  return `${walked.join("; ")}; geometry ok`;
 }
 
 const notDown = (instance) => instance.sample !== "down" && instance.sample !== "cloud";
@@ -3356,7 +3441,7 @@ const live = (instance) => instance.serverKind === "binary" && instance.sample =
 const mixed = (instance) => instance.sample === "mixed";
 const merged = (instance) => instance.sample === "merged";
 const staleSample = (instance) => instance.serverKind === "binary" && instance.sample === "stale";
-const mockFixture = (instance) => instance.serverKind === "mock" && Boolean(instance.fixture);
+const mockGeometry = (instance) => instance.serverKind === "mock" && (instance.sample === "demo" || Boolean(instance.fixture));
 
 const CHECKS = [
   { feature: "feed", id: "feed-health", when: "--sample demo, fixtures, or fixtures-live", applies: notDown, browser: null, run: checkHealth },
@@ -3444,7 +3529,7 @@ const CHECKS = [
   { feature: "cloud", id: "cloud-active-nap", when: "--server binary --sample cloud", applies: cloudSample, browser: "page", run: checkCloudActiveNap },
   { feature: "cloud", id: "cloud-get-only", when: "--server binary --sample cloud", applies: cloudSample, browser: null, run: checkCloudGetOnly },
   { feature: "cloud", id: "cloud-secrets", when: "--server binary --sample cloud", applies: cloudSample, browser: null, run: checkCloudSecrets },
-  { feature: "geometry", id: "geometry-fixture", when: "--server mock --fixture fixtures/<summary>.json", applies: mockFixture, browser: "page", run: checkFixtureGeometry },
+  { feature: "geometry", id: "geometry-fixture", when: "--server mock --sample demo or --fixture fixtures/<summary>.json", applies: mockGeometry, browser: "page", run: checkFixtureGeometry },
 ];
 
 const USAGE = `usage:
