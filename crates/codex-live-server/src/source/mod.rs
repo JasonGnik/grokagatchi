@@ -34,7 +34,7 @@ pub mod gemini;
 pub mod grok;
 pub mod grok_cloud;
 pub mod opencode;
-mod read;
+pub(crate) mod read;
 
 use codex_live_types::{Agent, ProcessInfo, Provider, RateLimits, SessionOrigin, SourceStatus};
 

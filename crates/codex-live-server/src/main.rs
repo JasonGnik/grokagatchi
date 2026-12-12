@@ -16,12 +16,6 @@ async fn main() -> std::io::Result<()> {
         return Ok(());
     }
 
-    if !config.bind.ip().is_loopback() {
-        eprintln!(
-            "warning: binding to {} (not loopback). Keep this behind a private tunnel; never expose it publicly.",
-            config.bind
-        );
-    }
     let listener = tokio::net::TcpListener::bind(config.bind).await?;
     eprintln!("codex-live-server listening on http://{}", config.bind);
     axum::serve(listener, router(state))

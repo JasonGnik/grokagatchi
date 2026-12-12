@@ -1,6 +1,7 @@
 //! Shared file-edge helpers. Credential names are refused before a file is opened.
 
 use std::fs;
+use std::io::{self, Read};
 use std::path::Path;
 
 /// Largest transcript we'll read. Bigger files are skipped, not an error.
@@ -28,16 +29,41 @@ pub fn denied_name(name: &str) -> bool {
         || n.starts_with("auth")
 }
 
+pub(crate) fn regular_file(path: &Path) -> io::Result<fs::File> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidInput, "expected a regular input file");
+    if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_none_or(denied_name)
+        || !path.symlink_metadata()?.is_file()
+    {
+        return Err(invalid());
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(invalid());
+    }
+    Ok(file)
+}
+
+pub(crate) fn bounded_text(file: fs::File, limit: u64) -> Option<String> {
+    if file.metadata().ok()?.len() > limit {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(limit + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= limit).then_some(text)
+}
+
 pub fn read_capped(path: &Path) -> Option<String> {
-    let name = path.file_name()?.to_str()?;
-    if denied_name(name) {
-        return None;
-    }
-    let len = path.metadata().ok()?.len();
-    if len > MAX_BYTES {
-        return None;
-    }
-    fs::read_to_string(path).ok()
+    bounded_text(regular_file(path).ok()?, MAX_BYTES)
 }
 
 pub fn mtime_ms(path: &Path) -> Option<i64> {

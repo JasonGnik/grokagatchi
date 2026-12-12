@@ -217,15 +217,11 @@ fn read_resp(resp: ureq::Response) -> GetResponse {
     }
 }
 
-/// `https` only. An `http://` API base is refused so the key is never sent in the clear.
-/// Userinfo in the URL is refused too. The refusal is an empty response, not an error
-/// string that could echo the credential.
+/// Dashboard credentials are scoped to the production API origin.
 fn url_is_safe(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    !host.is_empty() && !host.contains('@') && !host.contains(' ') && !rest.contains('@')
+    url.starts_with("https://api.cursor.com/v1/")
+        && !url.contains(['@', '#', '\\'])
+        && !url.chars().any(char::is_whitespace)
 }
 
 pub fn basic_authorization(key: &str) -> String {
@@ -270,6 +266,13 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::Path;
+
+    #[test]
+    fn dashboard_origin_is_fixed() {
+        assert!(url_is_safe("https://api.cursor.com/v1/agents"));
+        assert!(!url_is_safe("https://dashboard.example/v1/agents"));
+        assert!(!url_is_safe("https://api.cursor.com:444/v1/agents"));
+    }
 
     #[test]
     fn http_base_is_rejected_without_echoing_credentials() {

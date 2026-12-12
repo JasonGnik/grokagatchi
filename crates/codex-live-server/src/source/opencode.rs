@@ -2,6 +2,7 @@
 
 use super::finish::{finish, Observed};
 use super::{absent, SessionSource, SnapshotRequest, SourceHealth, SourceSnapshot};
+use crate::db::open_read_only;
 use crate::naming::BotMap;
 use crate::phrase::Observation;
 use crate::redact::clean;
@@ -10,11 +11,10 @@ use crate::state::LastEvent;
 use codex_live_types::{
     LogEntry, LogKind, Provider, SessionOrigin, SourceStatus, Step, StepStatus, TokenSource, Tokens,
 };
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub struct OpenCodeSource {
@@ -87,26 +87,8 @@ fn status(ok: bool, error: Option<String>) -> SourceStatus {
     }
 }
 
-fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
-    let uri = format!("file:{}?mode=ro", uri_escape(&path.to_string_lossy()));
-    let conn = Connection::open_with_flags(
-        uri,
-        OpenFlags::SQLITE_OPEN_READ_ONLY
-            | OpenFlags::SQLITE_OPEN_URI
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    conn.busy_timeout(Duration::from_secs(2)).ok();
-    Ok(conn)
-}
-
-fn uri_escape(path: &str) -> String {
-    path.replace('%', "%25")
-        .replace('?', "%3f")
-        .replace('#', "%23")
-}
-
 fn read_rows(path: &Path) -> rusqlite::Result<(Vec<Observed>, u32)> {
-    let conn = open_read_only(path)?;
+    let conn = open_read_only(path).map_err(|_| rusqlite::Error::InvalidQuery)?;
     let mut rows = sessions(&conn)?;
     let todos = todos(&conn)?;
     let parts = parts(&conn)?;

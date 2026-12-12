@@ -7,10 +7,10 @@ use crate::source::gemini::GeminiSource;
 use crate::source::grok::GrokSource;
 use crate::source::grok_cloud::GrokCloudSource;
 use crate::source::opencode::OpenCodeSource;
+use crate::source::read::{bounded_text, regular_file};
 use crate::source::{SessionSource, SnapshotRequest};
 use clap::Parser;
 use std::fmt;
-use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -45,6 +45,14 @@ fn github_token() -> Option<String> {
         return Some(value.to_string());
     }
     None
+}
+
+fn loopback_address(value: &str) -> Result<SocketAddr, &'static str> {
+    value
+        .parse::<SocketAddr>()
+        .ok()
+        .filter(|addr| addr.ip().is_loopback())
+        .ok_or("expected a loopback address and port")
 }
 
 fn home_dir() -> PathBuf {
@@ -155,6 +163,7 @@ pub struct Config {
     #[arg(
         long,
         env = "BIND",
+        value_parser = loopback_address,
         hide_env_values = true,
         default_value = "127.0.0.1:8787"
     )]
@@ -364,16 +373,19 @@ impl Config {
     pub fn grok_key(&self) -> Option<String> {
         resolve_secret(
             self.grok_dashboard_api_key.as_ref().map(|s| s.0.as_str()),
-            self.grok_dashboard_api_key_file
-                .as_deref()
-                .and_then(|path| {
-                    let text = fs::read_to_string(path).ok()?;
-                    if text.len() > 4096 {
-                        return None;
-                    }
-                    Some(text)
-                }),
+            None,
         )
+        .or_else(|| {
+            let file = regular_file(self.grok_dashboard_api_key_file.as_deref()?).ok()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if file.metadata().ok()?.mode() & 0o077 != 0 {
+                    return None;
+                }
+            }
+            resolve_secret(None, bounded_text(file, 4096))
+        })
     }
 
     pub fn codex_source(&self, bots: BotMap) -> CodexSource {

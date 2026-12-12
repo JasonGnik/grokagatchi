@@ -10,7 +10,6 @@ use codex_live_types::{Credits, LogEntry, LogKind, Provider, RateLimits, RateWin
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -69,7 +68,7 @@ pub fn read_rollout(path: &Path) -> std::io::Result<RolloutSummary> {
             "not a rollout-*.jsonl file",
         ));
     }
-    let mut file = File::open(path)?;
+    let mut file = crate::source::read::regular_file(path)?;
     let meta = file.metadata()?;
     let mtime_ms = meta
         .modified()
@@ -80,7 +79,7 @@ pub fn read_rollout(path: &Path) -> std::io::Result<RolloutSummary> {
     let start = len.saturating_sub(TAIL_BYTES);
     file.seek(SeekFrom::Start(start))?;
     let mut buf = Vec::with_capacity((len - start) as usize);
-    file.read_to_end(&mut buf)?;
+    file.take(len - start).read_to_end(&mut buf)?;
     let text = String::from_utf8_lossy(&buf);
     let body = if start > 0 {
         text.split_once('\n').map(|(_, rest)| rest).unwrap_or("")
