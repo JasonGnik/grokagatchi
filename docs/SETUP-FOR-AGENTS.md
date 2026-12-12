@@ -17,26 +17,26 @@ Anyone on the same tailnet can read the feed. Serve is HTTPS on the tailnet (por
 
 ## Steps
 
-1. Confirm you are on the Linux computer where the agents run. `git`, `curl`, `python3`, and `tar` need to be on `PATH`. After `v0.1.0` is tagged, Rust is not required for normal installs: the script downloads the prebuilt server asset first, verifies it against `SHA256SUMS`, and only falls back to cargo when that selected release asset is absent. Until that tag is published, or when a release lacks this platform's server asset, the fallback needs Rust 1.85 or newer. Install it with rustup, then re-run:
+1. Confirm you are on the Linux computer where the agents run. `git`, `curl`, `python3`, and `tar` need to be on `PATH`. After `v0.1.0` is tagged, Rust is not required for normal installs: the script downloads the prebuilt server asset first, verifies it against `SHA256SUMS`, and falls back to Cargo if the asset cannot be downloaded or the verified binary cannot run. A checksum failure always stops the install. Until that tag is published, or when a release lacks this platform's server asset, the fallback needs Rust 1.85 or newer. Install it with rustup, then re-run:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
-2. Clone the repo if you are not already in it:
+2. Use the checkout containing this guide. Before the first release, clone the candidate branch if needed. Do not create a tag.
 
 ```bash
-git clone https://github.com/JasonGnik/grokagatchi.git
+git clone --branch codex/big-build https://github.com/JasonGnik/grokagatchi.git
 cd grokagatchi
 ```
 
 3. Install and start the server, userspace tailscaled, tailnet serve, and the watchdog:
 
 ```bash
-bash scripts/install-server.sh
+bash scripts/install-server.sh --tunnel
 ```
 
-The script is safe to run again. A second run does not restart a healthy server.
+The explicit `--tunnel` overrides a saved smoke-test setting. The script is safe to run again. A second run does not restart a healthy server.
 
 4. Read stdout. It is the status. stderr is progress and is not what you send the human.
 
@@ -69,7 +69,7 @@ bash scripts/status.sh
 
 Repeat until `tunnel=online` and a `tailnet_url` line is present. Give the human a minute after they say they finished. The watchdog applies serve within about 15 seconds of the node coming online. If `tunnel=online` and there is still no `tailnet_url`, run `bash scripts/install-server.sh` once more and read stdout again. On a brand-new tailnet, Serve and HTTPS certificates may still be off. The human turns both on in the Tailscale admin console. HTTPS certificates are at https://login.tailscale.com/admin/dns . Then run the install again.
 
-6. Send the human the message in [Relay to the user](#relay-to-the-user). The app download is not printed by the script. You always include it, along with `account=` and `tailnet=` from `scripts/status.sh` so they sign the laptop into the same Tailscale account.
+6. Send the human the message in [Relay to the user](#relay-to-the-user). Check whether the release assets exist. Send only the applicable laptop instructions below, along with `account=` and `tailnet=` from `scripts/status.sh` so they sign the laptop into the same Tailscale account.
 
 Useful flags, all optional:
 
@@ -77,7 +77,7 @@ Useful flags, all optional:
 | --- | --- |
 | `--hostname NAME` | Tailnet machine name. Default `grokagatchi`. |
 | `--bind 127.0.0.1:PORT` | Loopback port. Anything except `127.0.0.1` is refused. |
-| `--state-dir DIR` | State directory. Default `~/.grokagatchi`. |
+| `--state-dir DIR` | Dedicated empty directory or a marked installation. Default `~/.grokagatchi`. |
 | `--version vX.Y.Z` | Download that tag instead of the latest release. |
 | `--force-reauth` | Run `tailscale up --force-reauth` on this userspace daemon even when the node is already logged in, and print a new login URL. Use it when the server is on a different account than the laptop. |
 | `--tunnel` | Start Tailscale on a machine whose last run saved `--no-tunnel`. A plain rerun keeps the tunnel off and says so. |
@@ -110,11 +110,13 @@ Node sharing keeps the server on its current account and lets your laptop see th
 
 Or tell me to sign the server in again. I will run `tailscale up --force-reauth` and send you a new link. Open that link while the Tailscale menu shows the account you want.
 
-Download the Grokagatchi app from https://github.com/JasonGnik/grokagatchi/releases/latest . For `v0.1.0`, use the file for your laptop OS from the release assets produced by `.github/workflows/release.yml`: macOS Apple Silicon `.dmg` from `codex-live-popup-aarch64-apple-darwin`, macOS Intel `.dmg` from `codex-live-popup-x86_64-apple-darwin`, Windows `.msi` or `.exe` from `codex-live-popup-x86_64-pc-windows-msvc`, or Linux `.AppImage` / `.deb` from `codex-live-popup-x86_64-unknown-linux-gnu`.
+Before the first release, use the [laptop source instructions](../README.md#set-up-with-your-grok-bot) on the same `codex/big-build` branch. There is no installer download yet.
+
+Once the release is available, download Grokagatchi from https://github.com/JasonGnik/grokagatchi/releases/latest . Choose the matching Mac architecture’s `.dmg`, Windows `.msi` or `.exe`, or Linux `.AppImage` or `.deb`.
 
 On a Mac, the app is unsigned. Right-click it, choose Open, then Open again. Or run: `xattr -dr com.apple.quarantine "/Applications/Grokagatchi.app"`
 
-Open the app, go to Settings, then Advanced. Paste this URL into Server URL, press Save, then press Test:
+Open the app, go to Settings, then Advanced. Paste this URL into Server URL, press Test, then Save:
 
 `<tailnet_url>`
 
@@ -141,7 +143,7 @@ State lives in `~/.grokagatchi`:
 | --- | --- |
 | `bin/codex-live-server` | The server binary |
 | `bin/tailscale`, `bin/tailscaled` | Official static Tailscale binaries |
-| `env` | Bind, paths, hostname. Not a secret file. |
+| `env` | Private configuration (mode 600). |
 | `run/*.pid` | Server, tailscaled, watchdog |
 | `tailscale/` | Tailscale state. Do not read it. |
 
@@ -184,7 +186,7 @@ The address has to stay on `127.0.0.1`. The tailnet URL does not change. It is s
 
 ### No release binary
 
-If no `v*` tag has been published yet, or if the selected release does not have this platform's server asset, the script builds with `cargo` (Rust 1.85 or newer) instead of downloading. A bad checksum, missing `SHA256SUMS`, or an `http://` release base is a refusal and never falls through to cargo. Install Rust with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` when `cargo` is missing. Publishing binaries is a tag push, described in the README section [Releases](../README.md#releases). Do not invent a tag yourself unless the human asked you to publish a release.
+If no `v*` tag has been published yet, or if the selected release does not have this platform's server asset, the script builds with `cargo` (Rust 1.85 or newer) instead of downloading. A bad checksum, missing `SHA256SUMS`, or an `http://` release base is a refusal and never falls through to cargo. Install Rust with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` when `cargo` is missing. Use the [laptop source instructions](../README.md#set-up-with-your-grok-bot) until the matching desktop asset exists. Do not publish a tag during setup.
 
 ## How the script decides
 

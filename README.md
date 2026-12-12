@@ -11,14 +11,24 @@ The server is read-only. It binds `127.0.0.1:8787` and never writes a session. A
 On the computer where your agents run, send this to your Grok Bot, or to any coding agent:
 
 ```
-Set up Grokagatchi for me: follow https://github.com/JasonGnik/grokagatchi/blob/main/docs/SETUP-FOR-AGENTS.md and send me the links it tells you to.
+Set up Grokagatchi on this Linux box using https://github.com/JasonGnik/grokagatchi/blob/codex/big-build/docs/SETUP-FOR-AGENTS.md from branch codex/big-build. Use the source fallback if v0.1.0 is unavailable. Keep the feed private and send me the laptop steps and login link privately, then the account, tailnet and server URL.
 ```
 
-The agent installs the server and starts a private Tailscale address. It then walks you through Tailscale on your laptop: install it, sign in, open the one-time login for the server with that same account, and paste the tailnet URL into the app (Settings, then Advanced, then Test). Open that login link yourself and do not forward it. It is a one-time bearer link. Until a `v*` release exists, the bot builds the server from source and needs Rust 1.85 or newer (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`). The port stays off the public internet. The manual steps are below if you want to do it yourself.
+The bot runs the read-only server on loopback and sets up Tailscale Serve. Install Tailscale on your laptop and use the same account for the server login. Open the one-time link yourself and keep it private. Check that the laptop account matches the bot’s `account=` line. Anyone on the tailnet can read the feed until you [restrict access to your user on TCP 443](docs/SETUP-FOR-AGENTS.md#hard-rules).
+
+**Before the first release**, the installer builds the server with Cargo (Rust 1.85+). On the laptop, use a checkout of the same branch with Node 22, Rust and the Tauri build prerequisites for your OS. Run these commands from the repo root and leave the terminal open while using the app.
+
+```bash
+cd app
+npm ci
+npm run tauri dev
+```
+
+After `v0.1.0` is published, use the [release downloads](#releases). New installs start with an empty server list. In Settings → Advanced, paste the private HTTPS tailnet URL into Server URL, test it and save.
 
 ## Five minutes on a Grok Bot computer
 
-On the box where the agents run:
+For a manual loopback-only server, run these commands on the box where the agents run. Use the bot setup above for remote access.
 
 ```bash
 # Rust 1.85 or newer. No Docker.
