@@ -16,8 +16,12 @@ const Pet = z.strictObject({
   minutes: count(),
 });
 const pets = z.array(Pet).max(9);
-const Scorecard = z.strictObject({
-  bots: count(999), today: count(9999), week: count(), hours: count(), clean: count(), streak: count(),
+export const Metrics = z.strictObject({
+  prs_today: count(9999), prs_week: count(), commits_today: count(), commits_week: count(),
+}).refine(m => m.prs_today <= m.prs_week && m.commits_today <= m.commits_week);
+export type Metrics = z.infer<typeof Metrics>;
+const Scorecard = Metrics.safeExtend({
+  bots: count(999), hours: count(), clean: count(), streak: count(),
 });
 export type Scorecard = z.infer<typeof Scorecard>;
 const Person = z.strictObject({
@@ -30,13 +34,13 @@ export const Snapshot = z.strictObject({
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 
-export type ScreenMode =
-  | { page: "list"; index: number }
-  | { page: "add"; handle: string }
-  | { page: "visit"; handle: string; offset: number }
-  | { page: "picker"; handle: string; kind: PokeKind }
-  | { page: "sent"; handle: string; kind: PokeKind }
-  | { page: "ranks"; period: "today" | "week"; offset: number };
+export type Period = "today" | "week";
+type List = { page: "list"; index: number };
+type Ranks = { page: "ranks"; offset: number; parent: List };
+type Visit = { page: "visit"; handle: string; offset: number; parent: List | Ranks };
+export type ScreenMode = List | Ranks | Visit
+  | { page: "add"; handle: string; parent: List }
+  | { page: "picker" | "sent"; handle: string; kind: PokeKind; parent: Visit };
 
 export function status(friend: Friend, now = Date.now()): FriendStatus {
   if (!friend.seen || now - Date.parse(friend.seen) > 120000) return "offline";
@@ -44,12 +48,12 @@ export function status(friend: Friend, now = Date.now()): FriendStatus {
 }
 
 // This is the entire upload contract. Validate again immediately before serialization.
-export const Publication = z.strictObject({
-  skin: Shell, bots: count(999), daily: count(9999), weekly: count(), agent_hours: count(), runs: count(), pets,
+export const Publication = Metrics.safeExtend({
+  skin: Shell, bots: count(999), agent_hours: count(), runs: count(), pets,
 });
 export type Publication = z.infer<typeof Publication>;
 
-export function publication(feed: FeedSnapshot, settings: LocalSettings, merges: Pick<Scorecard, "today" | "week">, now: number): Publication {
+export function publication(feed: FeedSnapshot, settings: LocalSettings, metrics: Metrics, now: number): Publication {
   if (!feed.summary || feed.status !== "live") throw new Error("Feed offline");
   const { awake, asleep } = splitBots(feed.summary, now);
   const agents = feed.summary.agents;
@@ -60,8 +64,7 @@ export function publication(feed: FeedSnapshot, settings: LocalSettings, merges:
   return Publication.parse({
     skin: settings.shell,
     bots: Math.min(999, awake.length),
-    daily: merges.today,
-    weekly: merges.week,
+    ...Metrics.parse(metrics),
     agent_hours: Math.min(99999, Math.floor(elapsed / 60)),
     runs: Math.min(99999, agents.filter(a => a.state === "done" && a.attention !== "error").length),
     pets: [...awake, ...asleep].slice(0, 9).map(({ bot, lead }, i) => ({
@@ -89,11 +92,11 @@ export function centralWindows(now: number) {
 }
 
 export function leaderboard(people: Friend[], period: "today" | "week") {
-  const sorted = [...people].sort((a, b) => b.score[period] - a.score[period] || a.handle.localeCompare(b.handle));
+  const sorted = [...people].sort((a, b) => b.score[`prs_${period}`] - a.score[`prs_${period}`] || a.handle.localeCompare(b.handle));
   let rank = 0;
   return sorted.map((person, i) => {
-    const value = person.score[period];
-    if (!i || sorted[i - 1].score[period] !== value) rank = i + 1;
+    const value = person.score[`prs_${period}`];
+    if (!i || sorted[i - 1].score[`prs_${period}`] !== value) rank = i + 1;
     return { person, rank, value };
   });
 }

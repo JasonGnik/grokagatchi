@@ -15,7 +15,7 @@ export const PAGE_ORDER: readonly Page[] = FRIENDS_ENABLED
 
 export type Page = "main" | "sleeping" | "log" | "friends" | "settings";
 
-export const SCALE_MIN = 0.7;
+export const SCALE_MIN = 0.6;
 export const SCALE_MAX = 2;
 export const SCALE_STEP = 0.05;
 
@@ -132,11 +132,12 @@ function go(page: Page, index = 0): Step {
   return done(freshDevice(page, index));
 }
 
-/** Back one level. The activity returns to its bot, a bot returns to Main, any other page returns to Main. */
+/** Back one level. The activity returns to its bot, a bot returns to its grid, any other page returns to Main. */
 export function goBack(device: Device): Device {
   if (device.notice) return { ...device, notice: null };
+  if (device.page === "log") return freshDevice("main", 0);
   if (device.log) return { ...device, log: null, logPage: 0 };
-  if (device.drill) return freshDevice("main", 0);
+  if (device.drill) return freshDevice(device.page, device.index);
   if (device.page !== "main") return freshDevice("main", 0);
   return device;
 }
@@ -151,10 +152,13 @@ export function stepScale(scale: number, dir: 1 | -1 | 0): number {
 /** The one footer line. Empty when Enter would do nothing. */
 export function selectionHint(device: Device, ctx: ActionContext): string {
   const verb = openVerb(device, ctx);
-  return verb ? `Enter or click: ${verb}` : "";
+  if (!verb) return "";
+  if (verb.length > 17) return device.page === "settings" ? "Enter to change shell" : "Enter or click to open";
+  return `Enter or click: ${verb}`;
 }
 
 function openVerb(device: Device, ctx: ActionContext): string {
+  if (device.page === "log") return "back to Main";
   if (device.log) return "back to the bot";
   if (device.notice) return "";
   if (device.drill) {
@@ -228,7 +232,7 @@ function turn(device: Device, ctx: ActionContext): Step {
 }
 
 function openSelection(device: Device, ctx: ActionContext): Step {
-  if (device.log) return done(goBack(device));
+  if (device.log || device.page === "log") return done(goBack(device));
   if (device.notice) return noop(device);
   if (device.drill) {
     const rows = ctx.rows.length ? ctx.rows : device.drill ? [device.drill] : [];

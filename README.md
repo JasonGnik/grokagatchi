@@ -88,7 +88,9 @@ Tag the server `tag:grokagatchi` and put the laptop's user in `group:you`. Grant
 
 The desktop app is a frameless transparent window shaped like the shell. Lemon Pop is the default. Smoke and Pearl are the other two, and each one is the same LCD with a different shell drawing and color tokens. It opens on launch, stays above other windows, and on macOS it is an NSPanel on every Space, including over a full-screen app (`canJoinAllSpaces | stationary | fullScreenAuxiliary`, status window level). There is no Dock icon. Drag the shell. The nub or the keychain ring collapses it to a 72×92 charm; click the charm to open the shell. The tray icon still shows, hides, and quits, and it does not move the window. Launch at login is on until you turn it off in settings.
 
-The default build uses Back, Home, and Next. Next cycles Main, Sleeping, the Friends placeholder, and Settings. A bot opens its activity log. [Enabling Friends](docs/FRIENDS-SETUP.md) adds a Log stop between Sleeping and Friends and changes the caps to A Next, B Open, and C Page. The main screen lists the awake bots. Sleeping lists every bot that is not awake. An empty phrase, step list, attention value, or start time is left off the LCD.
+BACK returns one level, HOME opens Main and NEXT advances through pages. [Enabling Friends](docs/FRIENDS-SETUP.md) adds a Log page between Sleeping and Friends. Click a bot to see its sessions, local activity times and run durations. Click a session to open its activity log. The shell and screen support 60% to 200% scale.
+
+A connection has nine seconds to deliver its first summary. The app keeps the last good screen with a reconnecting indicator through two misses and goes offline on the third. A valid feed update resets the count.
 
 The window remembers its logical position and whether it was the shell or the charm in `window.json`, next to the server list. `settings.json` stores the shell id, the bot-to-character map, and the notification toggle. The shell record in `app/src/shell.ts` is an id, an SVG body, and color tokens. The window is sized to whichever of the shell (400×500) or the charm (72×92) is showing, so the corners outside the drawing stay transparent.
 
@@ -135,7 +137,7 @@ Anything else uses the folder name. A file at `$BOTS_PATH` (default the OS confi
 
 ## What the feed will not show
 
-The server never opens credential files (`auth.json`, `.credentials.json`, `oauth_creds.json`, `settings.json`, `.claude.json`, `google_accounts.json`) or prompt stores (`system_prompt.txt`, `prompt_context.json`, `chat_history.jsonl`, Gemini `logs.json`, Grok `tool_definitions.json`). Recent log lines are tool names and redacted commands, capped the same way as the Codex feed. Token fields are counts. Cached input is not shown as spend, and no price is computed.
+The server never opens credential files (`auth.json`, `.credentials.json`, `oauth_creds.json`, `settings.json`, `.claude.json`, `google_accounts.json`) or prompt stores (`system_prompt.txt`, `prompt_context.json`, `chat_history.jsonl`, Gemini `logs.json`, Grok `tool_definitions.json`). Activity lines use approved command names and actions, file targets, and short labels derived from assistant steps. The server redacts every log line before serialization. Token fields are counts. Cached input is not shown as spend, and no price is computed.
 
 ## Develop
 
@@ -159,6 +161,6 @@ cd app && npm run tauri dev
 node app/scripts/mock-server.mjs --demo
 ```
 
-`GET /health`, `GET /summary`, and `GET /events` are the whole API. `?delta=true` sends a full summary, then small deltas. Schema version is 5 (`crates/codex-live-types/schema.json`). Each agent carries `plain_activity`, `steps`, `attention`, and `status`, including sub-agents. `tokens.new_tokens` is this run's uncached input plus output; cached input is not included. Those lines are filled by a rule table in the server, never by a model call. An empty field is omitted on the LCD.
+`GET /health`, `GET /summary`, and `GET /events` are the whole API. `?delta=true` sends a full summary, then small deltas. Schema version is 5 (`crates/codex-live-types/schema.json`). The app computes duration from `started_at` to now for active runs, or to `ended_at` (falling back to `last_activity_ms`) for stopped runs. Each agent carries `plain_activity`, `steps`, `attention`, and `status`, including sub-agents. `tokens.new_tokens` is this run's uncached input plus output; cached input is not included. Those lines are filled by a rule table in the server, never by a model call. An empty field is omitted on the LCD.
 
 Provider fixtures live in `fixtures/claude`, `fixtures/gemini`, and `fixtures/grok`. Cloud fixtures live in `fixtures/cloud`. They are redacted. `scripts/secret_scan.py` rejects prompts and secrets in the tree.

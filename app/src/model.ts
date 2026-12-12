@@ -19,7 +19,7 @@ export interface FeedSnapshot {
   error: string | null;
   retry_at_ms: number | null;
   summary: Summary | null;
-  /** Set while a drop is inside the quiet window, so the last screen stays up. */
+  /** Set while reconnecting with a cached summary. */
   reconnecting?: boolean;
 }
 
@@ -148,7 +148,7 @@ export function splitBots(s: Summary, now = Date.now()): { awake: BotView[]; asl
 }
 
 export function onTask(started: string | undefined, now: number): number | null {
-  if (!started) return null;
+  if (!started || !Number.isFinite(now)) return null;
   const at = Date.parse(started);
   if (!Number.isFinite(at)) return null;
   return Math.max(0, Math.floor((now - at) / 60000));

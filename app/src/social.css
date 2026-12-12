@@ -7,8 +7,8 @@
 }
 #app.v .sf-head { height: 21px; border-bottom: 1px solid var(--line); justify-content: space-between; }
 #app .sf-head span:first-child, #app .sf-tabs:not(.period) button { font: 8px/14px "Press Start 2P", monospace; }
-#app .sf-head span:first-child { color: #ffe84a; flex-shrink: 0; max-width: 72%; }
-#app .sf-head span:last-child, #app .sf-body { color: #abb3c5; font-size: 14px; }
+#app .sf-head span:first-child { color: #ffe84a; flex: 0 1 auto; max-width: 65%; }
+#app .sf-head span:nth-child(2), #app .sf-body { color: #abb3c5; font-size: 14px; }
 #app .sf-body { height: 193px; line-height: 16px; }
 #app .sf-tabs { height: 22px; gap: 10px; }
 #app .sf-tabs>*:last-child, #app .sf-line small { margin-left: auto; font-size: 13px; white-space: nowrap; }
@@ -33,10 +33,9 @@
 #app .sf-center .sf-login { background: #f4f1e8; color: #07080c; padding: 5px 18px; font-size: 16px; }
 #app .sf-slots { border: 1px dashed; padding: 4px; }
 #app .sf-dialog { border: 2px solid #ffe84a; background: #0d1018; width: 95%; padding: 10px; }
-#app .sf-input { width: 100%; border: 1px solid #414756; background: #07080c; overflow-wrap: anywhere; padding: 4px; color: white; }
-#app .sf-input i { display: inline-block; width: 6px; height: 11px; background: #ffe84a; animation: sf-blink 1s steps(1) infinite; }
+#app .sf-input { width: 100%; border: 1px solid #414756; background: #07080c; font: inherit; caret-color: #ffe84a; padding: 4px; color: white; }
 #app .sf-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; padding: 9px 0; }
-#app .sf-grid button { height: 68px; font-size: 15px; border: 1px solid var(--line); }
+#app .sf-grid button { height: 60px; font-size: 15px; border: 1px solid var(--line); }
 #app .sf-grid .chosen { border: 2px solid #ffe84a; }
 #app .sf-note { text-align: center; }
 #app .sf-visit { height: 106px; justify-content: space-between; }
@@ -47,9 +46,7 @@
 #app .sf-egg::after { position: absolute; bottom: 12px; content: ""; width: 8px; height: 8px; border-radius: 50%; background: #ffe84a; box-shadow: -14px -2px #ffe84a, 14px -2px #ffe84a; }
 #app .sf-body .sf-rank, #app .sf-body .sf-pet { width: 100%; display: grid; align-items: center; gap: 4px; text-align: left; border-bottom: 1px dashed var(--line); }
 #app .sf-body .sf-pet { grid-template-columns: 22px 68px 1fr 32px; height: 26px; }
-#app .sf-body .sf-rank { grid-template-columns: 16px 20px 68px 1fr 34px; height: 22px; }
-#app .sf-track { background: #181b23; }
-#app .sf-track i { height: 6px; display: block; }
+#app .sf-body .sf-rank { grid-template-columns: 16px 20px 1fr 64px 88px; height: 22px; }
 #app .sf-body .mine { background: #ff2e881c; box-shadow: -3px 0 #ff2e88; }
 #app .sf-body .sf-nudge { width: 100%; border: 1px solid #ff2e88; color: white; height: 26px; margin-top: 6px; }
 #app .sf-rank span:last-child, #app .sf-pet span:last-child { text-align: right; }
@@ -64,3 +61,7 @@
 #app .set-actions.social-actions { display: flex; align-items: center; gap: 5px; }
 #app .social-actions .adv:first-child { flex: 1; min-width: 0; color: #b6ff3b; padding: 0 3px; }
 #app .social-actions .one { max-width: 100%; }
+#app .sf-head button, #app .sf-visit button { flex: none; color: #ffe84a; }
+#app .sf-visit button { display: block; height: 22px; }
+#app .sf-body .sf-rank { font-size: 14px; }
+#app .social-actions .adv { font-size: 14px; padding: 0 3px; }

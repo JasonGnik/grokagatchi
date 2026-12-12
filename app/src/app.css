@@ -103,7 +103,7 @@ body[data-placement="collapsed"] #device {
 .grip.se:hover,
 .grip.se:focus-visible { opacity: 1; background: rgba(255, 255, 255, 0.28); }
 body[data-placement="collapsed"] .grip { display: none; }
-body[data-surface="screen"] .grip.se { left: auto; top: auto; right: 16px; bottom: 16px; }
+body[data-surface="screen"] .grip.se { left: auto; top: auto; right: 4px; bottom: 1px; height: 24px; }
 body[data-surface="screen"] #shell {
   width: 316px;
   height: auto;
@@ -459,7 +459,7 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 #app.v .v-hd { display: flex; align-items: center; height: 28px; gap: 6px; padding: 2px; border-bottom: 1px solid var(--line); }
 #app.v .v-t { font: 8px/8px "Press Start 2P", monospace; color: #ffe14a; white-space: nowrap; }
-#app.v .re { flex: none; color: #ffe14a; font: 16px/16px "VT323", monospace; }
+#app.v .re { margin-left: auto; flex: none; color: #ffe14a; font: 16px/16px "VT323", monospace; }
 #app.v .v-pg { margin: 0 0 0 2px; display: flex; align-items: center; gap: 4px; }
 #app.v .pg { color: var(--txt); font: 16px/16px "VT323", monospace; background: transparent; }
 #app.v .u-cluster { margin-left: auto; display: flex; align-items: center; gap: 4px; height: 22px; }
@@ -486,7 +486,7 @@ textarea:focus { outline: 1px solid var(--soft); }
   position: absolute; left: 5px; right: 5px; bottom: 4px; background: #07080c;
 }
 #app.v .v-fl { display: flex; align-items: center; height: 18px; gap: 8px; white-space: nowrap; min-width: 0; }
-#app.v .hint { flex: 1 1 auto; min-width: 0; height: 18px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 16px/18px "VT323", monospace; color: var(--txt); }
+#app.v .hint { flex: 1 1 auto; min-width: 0; height: 18px; margin: 0; overflow: hidden; text-overflow: clip; white-space: nowrap; font: 14px/18px "VT323", monospace; color: var(--txt); }
 #app.v .v-dots { margin-left: auto; display: flex; gap: 3px; flex: none; }
 #app.v .v-dots button { width: 8px; height: 8px; padding: 0; border: 0; background: #2c3240; }
 #app.v .v-dots button.on { background: #ffe14a; }
@@ -576,8 +576,6 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .bp-nm { font: 8px/10px "Press Start 2P", monospace; color: var(--c); }
 #app.v .bp-nm.one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #app.v .bp-st { display: flex; align-items: center; gap: 5px; margin-top: 3px; height: 16px; min-width: 0; white-space: nowrap; overflow: hidden; }
-#app.v .bp-st > * { min-width: 0; }
-#app.v .bp-st .one { flex: 1; }
 #app.v .vchip { background: var(--c); color: #05040a; padding: 0 4px; line-height: 16px; font-size: 16px; flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90px; }
 #app.v .vchip.ask { background: #ff2e88; }
 #app.v .vchip.err { background: #ff3b3b; }
@@ -602,10 +600,6 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .hr .hn .hp { flex: none; width: 16px; height: 16px; }
 #app.v .hr .hn .ht { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #app.v .hr .hl2 { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 16px; }
-#app.v .hr .hs { flex: none; width: auto; margin-left: 0; display: flex; align-items: center; justify-content: flex-end; white-space: nowrap; }
-#app.v .hr .hs-dot { display: none; width: 6px; height: 6px; background: currentColor; flex: none; }
-#app.v .hr.tight .hs-word { display: none; }
-#app.v .hr.tight .hs-dot { display: block; }
 #app.v .step-count { margin-left: 6px; line-height: 16px; flex: none; }
 #app.v .s-working { color: #b6ff3b; }
 #app.v .s-thinking { color: #ffe14a; }
@@ -705,3 +699,4 @@ body[data-panel="advanced"] #device { display: none; }
   #app.v .vtl { background: #15171d; }
   #advanced .dlg, .sztip { box-shadow: none; }
 }
+#app.v .ag-ac, #app.v .hr .hl2, #app.v .bp-st { font: 14px/16px "VT323", monospace; }

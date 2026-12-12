@@ -250,14 +250,46 @@ export function quietClock(now: number, last: number): string {
   return rest ? `${hours}h ${rest}m` : `${hours}h`;
 }
 
-/** Minutes on this run. A finished run keeps its own duration instead of the time since the agent was first created. */
-function taskMins(agent: Agent, now: number): number | null {
-  if (agent.ended_at && agent.state !== "working" && agent.state !== "thinking") {
-    const start = Date.parse(agent.started_at);
-    const end = Date.parse(agent.ended_at);
-    if (Number.isFinite(start) && Number.isFinite(end) && end >= start) return Math.max(0, Math.floor((end - start) / 60000));
-  }
-  return onTask(agent.started_at, now);
+type AgentStatus = "Working" | "Idle" | "Error" | "Needs you";
+type Timeline = { status: AgentStatus; last: Date; minutes: number | null };
+
+function timeline(agent: Agent, now: number): Timeline {
+  const status = agent.state === "error" || agent.attention === "error" ? "Error"
+    : agent.attention === "needs_you" ? "Needs you"
+    : agent.state === "working" || agent.state === "thinking" ? "Working" : "Idle";
+  const last = new Date(agent.last_activity_ms);
+  const ended = Date.parse(agent.ended_at ?? "");
+  const end = status === "Working" ? now : Number.isFinite(ended) ? ended : +last;
+  return { status, last, minutes: onTask(agent.started_at, end) };
+}
+
+function taskMins(agent: Agent, now: number) {
+  return timeline(agent, now).minutes;
+}
+
+function localStamp(last: Date, now: number) {
+  const today = new Date(now);
+  const yesterday = new Date(now);
+  yesterday.setDate(today.getDate() - 1);
+  const day = last.toDateString() === today.toDateString() ? "Today"
+    : last.toDateString() === yesterday.toDateString() ? "Yesterday"
+    : last.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return day + " " + last.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s+/g, " ");
+}
+
+function runtime(minutes: number | null) {
+  return minutes == null ? "unknown" : minutes < 1 ? "<1m" : clock(minutes, false);
+}
+
+function sessionRole(agent: Agent) {
+  const action = SHORT.find(([pattern]) => pattern.test(phrase(agent)))?.[1];
+  return agent.nickname || agent.goal || agent.agent_path?.split("/").pop() ||
+    action || PROVIDER_META[agent.provider]?.label || "Session";
+}
+
+function rowTime(agent: Agent, now: number) {
+  const { status, last, minutes } = timeline(agent, now);
+  return esc(`${localStamp(last, now)} · ${status === "Working" ? "running" : "ran"} ${runtime(minutes)}`);
 }
 
 function doneAgoLine(agent: Agent): string | null {
@@ -270,7 +302,7 @@ function taskClock(agent: Agent, now: number, words: boolean): string {
   const done = doneAgoLine(agent);
   if (done) return done;
   const mins = taskMins(agent, now);
-  return mins == null ? "" : `${clock(mins, words)}${words ? " on task" : ""}`;
+  return clock(mins, words);
 }
 
 function subAgentSummary(bot: BotView, now: number): string {
@@ -369,9 +401,11 @@ function footer(hint: string, page: (typeof PAGE_ORDER)[number] | "bot"): string
   return `<div class="v-ft"><div class="v-fl"><p class="hint"${page === "bot" ? ' data-act="open"' : ""}>${hint ? esc(hint) : ""}</p>${dots(page)}</div></div>`;
 }
 
+const backButton = '<button class="bp-back" data-act="back">◀ Back</button>';
+
 function header(title: string, snap: FeedSnapshot, mid = ""): string {
   const tag = snap.reconnecting ? `<span class="re" data-k="re">reconnecting…</span>` : "";
-  return `<div class="v-hd"><span class="v-t">${esc(title)}</span>${tag}${mid}${usageRings(snap)}</div>`;
+  return `<div class="v-hd"><span class="v-t">${esc(title)}</span>${mid}${tag || usageRings(snap)}</div>`;
 }
 
 function pips(steps: { status: string }[]): string {
@@ -557,7 +591,7 @@ function isFiller(text: string): boolean {
 function mapLine(kind: string, text: string): Omit<LogLine, "ts"> | null {
   const raw = text.trim();
   if (isFiller(raw)) return null;
-  if (kind === "activity") return { cls: "", mark: "", text: raw.slice(0, 220) };
+  if (kind === "message" || kind === "activity") return { cls: "", mark: "", text: raw.slice(0, 220) };
   const body = raw.slice(0, 80);
   switch (kind) {
     case "start":
@@ -631,8 +665,12 @@ function botView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
   const active = (isHelper ? helpersAll[selectedRow - agents.length] : agents[selectedRow]) ?? agent;
   const sprite = spriteForAgent(active, input.appearance.characters);
   const state = visualOf(active, input.now);
-  const task = taskClock(active, input.now, true);
-  const status = chip(active);
+  const sessions = [...agents, ...helpersAll].sort((a, b) => b.last_activity_ms - a.last_activity_ms);
+  const lead = sessions.find(a => a.attention === "needs_you") ??
+    sessions.find(a => timeline(a, input.now).status === "Working") ?? sessions[0] ?? agent;
+  const { status, last, minutes } = timeline(lead, input.now);
+  const task = status === "Working" ? runtime(minutes)
+    : (status === "Idle" ? "last active " : "") + localStamp(last, input.now);
   const steps = active.steps ?? [];
   const current = steps.findIndex((step) => step.status === "current");
   const pending = steps.findIndex((step) => step.status !== "done");
@@ -654,8 +692,7 @@ function botView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
     .slice(win.start, win.end)
     .map((rowAgent) => {
       const index = agents.indexOf(rowAgent);
-      const activity = (rowAgent.plain_activity ?? "").trim();
-      return `<button type="button" class="ag-row${selectedRow === index ? " sel" : ""}" data-row="${index}" data-id="${esc(rowAgent.id)}" data-tauri-drag-region="false"><span class="ag-ic">${toolIcon(rowAgent)}</span><span class="ag-nk">${esc(displayName(rowAgent))}</span><span class="ag-ac">${esc(activity || chip(rowAgent).text)}</span><i class="ag-dot ${agentDot(rowAgent, input.now)}"></i></button>`;
+      return `<button type="button" class="ag-row${selectedRow === index ? " sel" : ""}" data-row="${index}" data-id="${esc(rowAgent.id)}" data-tauri-drag-region="false"><span class="ag-ic">${toolIcon(rowAgent)}</span><span class="ag-nk">${esc(sessionRole(rowAgent))}</span><span class="ag-ac">${rowTime(rowAgent, input.now)}</span><i class="ag-dot ${agentDot(rowAgent, input.now)}"></i></button>`;
     })
     .join("");
   const kids = rowWindow(helpersAll.length, selectedRow - agents.length, HELPER_ROWS);
@@ -666,8 +703,7 @@ function botView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
   const helperRows = visibleKids
     .map((kid) => {
       const index = agents.length + helpersAll.indexOf(kid);
-      const word = kid.status || kid.state;
-      return `<button type="button" class="hr${selectedRow === index ? " sel" : ""}" data-row="${index}" data-id="${esc(kid.id)}" data-tauri-drag-region="false"><span class="hn"><span class="ht">${esc(displayName(kid))}</span></span><span class="hl2">${esc(phrase(kid))}</span><span class="hs s-${word}"><span class="hs-word">${esc(word)}</span><i class="hs-dot"></i></span></button>`;
+      return `<button type="button" class="hr${selectedRow === index ? " sel" : ""}" data-row="${index}" data-id="${esc(kid.id)}" data-tauri-drag-region="false"><span class="hn"><span class="ht">${esc(sessionRole(kid))}</span></span><span class="hl2">${rowTime(kid, input.now)}</span></button>`;
     })
     .join("");
   const helpers = helpersAll.length && (input.wide || isHelper)
@@ -682,12 +718,11 @@ function botView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
     `<button type="button" class="bp-h" data-act="open" data-tauri-drag-region="false">` +
     `<span class="t-pet">${character(sprite, 28, state, "", false)}${alertHtml(active, input.acked)}</span>` +
     `<div class="bp-copy"><div class="bp-nm one">${esc(agent.bot)}</div>` +
-    `<div class="bp-st"><span class="vchip ${status.cls}">${esc(status.text)}</span>` +
-    `${task ? `<span class="one">${esc(task)}</span>` : ""}</div></div></button>` +
+    `<div class="bp-st">${status} · ${esc(task)}</div></div></button>` +
     `<div class="bp-sec ag-detail">${detail}</div>` +
     (input.wide || !isHelper ? `<div class="bp-sec"><div class="h-t"><span>AGENTS ${agents.length}</span>${isHelper ? "" : nav}</div>${rows}</div>` : "") +
     `${helpers}</div>`;
-  return { mode: "v bot", sections: { head: header("BOT", snap, '<button class="bp-back" data-act="back">◀ Main</button>'), body, foot: footer(hint, "bot") } };
+  return { mode: "v bot", sections: { head: header("BOT", snap, backButton), body, foot: footer(hint, "bot") } };
 }
 
 function logStatus(agent: Agent, now: number): { text: string; cls: string } {
@@ -768,7 +803,7 @@ function logView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
     `<div class="lg-sub${status.cls ? ` ${status.cls}` : ""}">${esc(status.text)}</div>` +
     `<div class="lg-list">${rows}${collapsed}</div></div>`;
   const mid = pages > 1 ? logPager(page, pages) : "";
-  return { mode: "v vlog", sections: { head: header("LOG", snap, mid), body, foot: footer(hint, input.device.page === "log" ? "log" : "bot") } };
+  return { mode: "v vlog", sections: { head: header("LOG", snap, backButton + mid), body, foot: footer(hint, input.device.page === "log" ? "log" : "bot") } };
 }
 
 function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
@@ -793,7 +828,7 @@ function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
   return {
     mode: "v sleeping",
     sections: {
-      head: header(`SLEEPING ${asleep.length}`, snap),
+      head: header(`SLEEPING ${asleep.length}`, snap, backButton),
       body:
         `<div class="cots">${cots || `<div class="t2">Nobody is sleeping.</div>`}</div>` +
         `<div class="wake">Wakes on a new task, error or needs-you</div>`,
@@ -807,7 +842,7 @@ function friendsView(snap: FeedSnapshot, hint: string): { mode: string; sections
   return {
     mode: "v friends",
     sections: {
-      head: header("FRIENDS", snap),
+      head: header("FRIENDS", snap, backButton),
       body,
       foot: footer(hint, "friends"),
     },
@@ -854,12 +889,12 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
   return {
     mode: "v settings",
     sections: {
-      head: header("SETTINGS", snap),
+      head: header("SETTINGS", snap, backButton),
       body:
         `<div class="set-body">` +
         `<div class="vsl"><span>SHELL</span></div><div class="vtiles${index === 0 ? " sel" : ""}">${tiles}</div>` +
         `<div class="vsl"><span>CHARACTERS</span>${charPager}<em>${POOL.length} to pick from</em></div><div class="vcrs">${rows}</div>` +
-        `<div class="set-actions${social ? " social-actions" : ""}">${sharing}<button type="button" class="adv${advancedOn ? " sel" : ""}" data-go="__advanced__" data-tauri-drag-region="false">Advanced…</button></div>` +
+        `<div class="set-actions${social ? " social-actions" : ""}">${sharing}${social?.me ? '<button class="adv" data-social="logout">Sign Out</button>' : ""}<button type="button" class="adv${advancedOn ? " sel" : ""}" data-go="__advanced__" data-tauri-drag-region="false">Advanced…</button></div>` +
         `</div>`,
       foot: footer(hint, "settings"),
     },
@@ -873,12 +908,8 @@ export function deviceView(snap: FeedSnapshot, input: ScreenInput): { mode: stri
     return { mode: "v friends social", sections: { head, body, foot: footer(hint, "friends") } };
   }
   const sharing = input.device.page === "settings" && settingsIds(snap)[input.device.index] === "__sharing__";
-  const hint = !social ? selectionHint(input.device, controlContext(snap, input))
-    : sharing ? social.message || (social.me ? "B toggle · hold B sign out" : "B sign in")
-    : input.device.page === "settings" ? "A move · B change · C page"
-    : input.device.log ? "A next · B scroll · hold B back"
-    : input.device.drill ? "A next · B log · hold B back"
-    : "A next · B open · C page";
+  const hint = sharing && social ? social.message || (social.me ? "Toggle sharing" : "Sign in")
+    : selectionHint(input.device, controlContext(snap, input));
   if (input.device.page === "settings") return settingsView(snap, input, hint);
   if (input.device.page === "friends") return friendsView(snap, hint);
   const summary = snap.summary;
@@ -889,7 +920,7 @@ export function deviceView(snap: FeedSnapshot, input: ScreenInput): { mode: stri
   if (input.device.page === "log") {
     const agent = summary?.agents[0];
     if (agent) return logView(snap, agent, input, hint);
-    return { mode: "v empty", sections: { head: header("LOG", snap), body: '<div class="soon">No activity yet.</div>', foot: footer(hint, "log") } };
+    return { mode: "v empty", sections: { head: header("LOG", snap, backButton), body: '<div class="soon">No activity yet.</div>', foot: footer(hint, "log") } };
   }
   if (input.device.drill && summary) {
     const agent = summary.agents.find((item) => item.id === input.device.drill);

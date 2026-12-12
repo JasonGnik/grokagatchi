@@ -28,7 +28,7 @@ Grokagatchi is private-tailnet software. The server is read-only and exposes onl
 - Codex and OpenCode open databases read-only. With pending WAL data the server copies the database and WAL into a temporary directory to keep SQLite sidecar writes away from the source. Budget local disk space for that copy. Unix snapshots use a 0700 directory and 0600 database and WAL files.
 - Prompts, assistant text, diffs, raw command arguments, model thinking, file paths from prompt stores, prices, and cached-token spend are not emitted.
 - Activity rows are mapped to short redacted phrases and capped.
-- Friends is off by default. Its schema contains only GitHub identity, public scorecards, preset pet states, and preset pokes; no prompts, repos, paths, tokens, models, or costs.
+- Friends is off by default. Its schema contains only GitHub identity, shared scorecards including aggregate private and public GitHub activity, preset pet states, and preset pokes; no prompts, repos, paths, tokens, models, or costs.
 
 ## Installer Guarantees
 

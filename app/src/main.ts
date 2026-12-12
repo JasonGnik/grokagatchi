@@ -5,11 +5,11 @@ import "./design/playground.css";
 import "./app.css";
 import "./social.css";
 import { FRIENDS_ENABLED } from "./friends";
-import { Social, type Button } from "./social";
+import { Social } from "./social";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { applyChrome, type WindowState } from "./chrome";
-import { applyControl, canGoBack, controlFor, device as fresh, jumpPage, openBot, selectRow, stepScale, turnLog, turnSheet, type Control, type Device } from "./machine";
+import { SCALE_MIN, SCALE_MAX, applyControl, canGoBack, controlFor, device as fresh, jumpPage, openBot, selectRow, stepScale, turnLog, turnSheet, type Control, type Device } from "./machine";
 import { duration, splitBots, type Config, type FeedSnapshot } from "./model";
 import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
 import { advancedHtml, alertKey, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
@@ -107,29 +107,27 @@ function render() {
     if (document.body.dataset.surface === "screen") void fit();
     return;
   }
+  if (ui.page === "log" && snap.summary && !snap.summary.agents.some(a => a.id === ui.log)) {
+    ui = { ...ui, log: snap.summary.agents[0]?.id ?? null, logPage: 0 };
+  }
   noteConnection(snap);
   const offline = snap.status === "offline" || !snap.summary;
   if (offline && !social?.received && ui.page !== "settings" && ui.page !== "friends") patch("v empty", offlineView(snap, stalled && snap.status !== "offline"));
   else {
     const view = deviceView(snap, screen());
     patch(view.mode, view.sections);
+    if (social?.mode.page === "add") {
+      const field = root.querySelector<HTMLInputElement>(".sf-input");
+      if (field && field !== document.activeElement) {
+        field.value = social.mode.handle;
+        field.focus({ preventScroll: true });
+      }
+    }
   }
   syncButtons();
-  fitHelperRows();
   tick();
   void announce();
   if (document.body.dataset.surface === "screen") void fit();
-}
-
-/** A tight helper row gives the activity the width and keeps status as a colored dot. */
-function fitHelperRows() {
-  for (const row of root.querySelectorAll<HTMLElement>(".hr")) {
-    if (row.dataset.fit === "1") continue;
-    const activity = row.querySelector<HTMLElement>(".hl2");
-    if (!activity || activity.clientWidth < 8) continue;
-    if (activity.scrollWidth > activity.clientWidth + 1) row.classList.add("tight");
-    row.dataset.fit = "1";
-  }
 }
 
 function tick() {
@@ -185,40 +183,15 @@ function saveAppearance() {
   return appearanceWrite;
 }
 
-function press(button: Button): void {
-  if (!social) return;
-  if (ui.page === "friends" || social.received) {
-    if (social.press(button)) return render();
-    if (button === "a") return goMain();
-  }
-  const ctx = controlContext(snap, screen());
-  if (button === "c") {
-    ui = applyControl({ ...ui, log: null }, "page", { ...ctx, paged: false }).device;
-    if (ui.page === "log") ui.log = snap?.summary?.agents[0]?.id ?? null;
-  } else if (button === "hold-b") {
-    if (ui.page === "settings" && ctx.ids[ui.index] === "__sharing__" && social.me) social.toggle(true);
-    else if (ui.page === "log") return goMain();
-    else return runControl("back");
-  } else if (button === "a") {
-    if (ui.page === "log" || ui.log) {
-      const ids = ui.page === "log" ? ctx.ids : ctx.rows;
-      const next = (ids.indexOf(ui.log ?? "") + 1) % Math.max(1, ids.length);
-      ui = { ...ui, log: ids[next] ?? null, row: next, logPage: 0 };
-    } else if (ui.drill) ui = selectRow(ui, (ui.row + 1) % Math.max(1, ctx.rows.length));
-    else ui = { ...ui, index: (ui.index + 1) % Math.max(1, ctx.ids.length) };
-  } else if (button === "b") {
-    if (ui.log) ui = turnLog(ui, 1, ctx.logPages);
-    else return runControl("open");
-  }
-  render();
-}
-
 function runControl(control: Control): void {
-  if (social && (ui.page === "friends" || social.received) && !["bigger", "smaller", "reset-size"].includes(control)) {
-    if (control === "back" && !social.received && social.mode.page === "list") return goMain();
-    return press(control === "back" ? "hold-b" : control === "open" ? "b" : "a");
+  if (social) {
+    if (social.received) {
+      social.dismiss();
+      if (control !== "home") return render();
+    }
+    if (control === "home" || control === "page") social.list();
+    if (ui.page === "friends" && social.control(control)) return render();
   }
-  if (social && ui.page === "log" && (control === "back" || control === "open")) return goMain();
   if (social && ui.page === "settings" && idsFor(snap, ui, appearance)[ui.index] === "__sharing__"
       && ["open", "left", "right"].includes(control)) {
     if (!social.me) ui = jumpPage("friends");
@@ -240,7 +213,7 @@ function runControl(control: Control): void {
 }
 
 function syncButtons() {
-  const on = Boolean(social) || canGoBack(ui);
+  const on = Boolean(social?.received) || canGoBack(ui);
   document.body.dataset.back = on ? "on" : "off";
   const back = document.querySelector<HTMLButtonElement>(".hit[data-act=back]");
   if (back) back.disabled = !on;
@@ -361,37 +334,26 @@ function showInlineAdvanced() {
 }
 
 function goSettings() {
+  social?.list();
   ui = jumpPage("settings");
   settingsError = "";
   render();
 }
 
 function goMain() {
+  social?.list();
   ui = jumpPage("main");
   settingsError = "";
   render();
-}
-
-const caps: Record<string, Button> = { back: "a", home: "b", page: "c" };
-let capStart = 0;
-let keyStart = 0;
-document.addEventListener("pointerdown", event => {
-  if (social && (event.target as HTMLElement).closest(".hit")) capStart = performance.now();
-});
-function hardware(button: Button, start: number) {
-  press(start && performance.now() - start >= 500 ? `hold-${button}` as Button : button);
 }
 
 document.addEventListener("click", async (event) => {
   const target = event.target as HTMLElement;
   if (target.closest("#charm")) return;
   if (social) {
-    const cap = target.closest<HTMLElement>(".hit")?.dataset.act;
-    if (cap && caps[cap]) return hardware(caps[cap], event.detail ? capStart : 0);
-    if (social.received && target.closest("#app")) return press("b");
+    if (social.received && target.closest("#app")) return runControl("back");
     const action = target.closest<HTMLElement>("[data-social]")?.dataset.social;
     if (action) return social.click(action);
-    if (ui.page === "friends" && target.closest(".sf-head") && social.mode.page === "visit") return press("hold-b");
   }
   const nav = target.closest<HTMLElement>("[data-nav]")?.dataset.nav;
   if (nav === "settings") return goSettings();
@@ -409,7 +371,6 @@ document.addEventListener("click", async (event) => {
   const dot = target.closest<HTMLElement>("[data-dot]")?.dataset.dot;
   if (dot === "main" || dot === "sleeping" || (social && dot === "log") || dot === "friends" || dot === "settings") {
     ui = jumpPage(dot);
-    if (dot === "log") ui.log = snap?.summary?.agents[0]?.id ?? null;
     social?.list();
     settingsError = "";
     render();
@@ -533,31 +494,21 @@ document.addEventListener("click", async (event) => {
   }
 });
 
+root.addEventListener("input", event => {
+  const field = event.target;
+  if (field instanceof HTMLInputElement && field.matches(".sf-input") && social?.mode.page === "add") {
+    social.mode.handle = field.value.trim().replace(/^@/, "").toLowerCase();
+    social.message = "";
+  }
+});
+
 document.addEventListener("keydown", (event) => {
   const typing = (event.target as HTMLElement).closest("textarea, input");
-  if (typing) return;
-  if (social && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    if (ui.page === "friends" && social.type(event.key)) {
-      event.preventDefault();
-      return render();
-    }
-    if (/^[abc]$/i.test(event.key)) {
-      event.preventDefault();
-      if (!event.repeat) keyStart = performance.now();
-      return;
-    }
-  }
+  if (typing && !(typing.matches(".sf-input") && ["Enter", "Escape"].includes(event.key))) return;
   const control = controlFor(event);
   if (!control) return;
   event.preventDefault();
   runControl(control);
-});
-
-document.addEventListener("keyup", event => {
-  if (keyStart && /^[abc]$/i.test(event.key)) {
-    hardware(event.key.toLowerCase() as Button, keyStart);
-    keyStart = 0;
-  }
 });
 
 document.addEventListener("pointerover", (event) => {
@@ -619,8 +570,6 @@ document.addEventListener(
   true,
 );
 
-const SCALE_MIN = 0.7;
-const SCALE_MAX = 2;
 const SCALE_DEFAULT = 1;
 
 function clampScale(scale: number, screenMode: boolean) {
@@ -844,13 +793,6 @@ async function start() {
   configReady = true;
   if (!snap) snap = await invoke<FeedSnapshot>("feed_snapshot");
   render();
-  void document.fonts?.ready.then(() => {
-    for (const row of root.querySelectorAll<HTMLElement>(".hr")) {
-      delete row.dataset.fit;
-      row.classList.remove("tight");
-    }
-    fitHelperRows();
-  });
   await fit();
   window.setInterval(() => {
     if (!ticking()) return;

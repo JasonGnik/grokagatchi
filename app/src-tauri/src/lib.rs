@@ -325,7 +325,7 @@ fn friends_authorize(project: String, challenge: String) -> Result<(), String> {
             url::Url::parse(&format!("{project}/auth/v1/authorize")).map_err(|_| "Invalid URL")?;
         url.query_pairs_mut()
             .append_pair("provider", "github")
-            .append_pair("scopes", "read:user")
+            .append_pair("scopes", "read:user repo")
             .append_pair("redirect_to", "grokagatchi://auth/callback")
             .append_pair("code_challenge_method", "s256")
             .append_pair("code_challenge", &challenge);
