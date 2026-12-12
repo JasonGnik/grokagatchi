@@ -168,7 +168,7 @@ curl -fsS "http://127.0.0.1:${server_port}/summary" | python3 -c '
 import json, sys
 summary = json.load(sys.stdin)
 schema = json.load(open(sys.argv[1]))["definitions"]["Summary"]
-assert summary["schema_version"] == 5
+assert summary["schema_version"] == 6
 assert set(schema["required"]) <= summary.keys()
 assert isinstance(summary["agents"], list)
 ' "$ROOT/crates/codex-live-types/schema.json"
