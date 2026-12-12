@@ -3360,17 +3360,23 @@ async function toMain(page) {
 }
 
 // Walks every screen a person reaches from Main: each bot page, each agent row on it, and that agent's log.
-async function walkGeometry(page, label, evidence, sample, shoot, problems) {
+async function walkGeometry(page, label, evidence, sample, shoot, problems, agents) {
   await toMain(page);
   await geometryAt(page, `${label} main`, problems);
   if (shoot) await capture(page, evidence, `${sample}-main-${label}`);
   const bots = await page.locator("#app button[data-bot][data-id]").evaluateAll((els) => els.map((el) => el.dataset.id));
   let pages = 0;
+  const walked = [];
+  if (sample.startsWith("messy-real") && !bots.length) problems.push(`[${label}] missing messy bot`);
   for (const [b, id] of bots.entries()) {
     await toMain(page);
     const tile = page.locator(`#app button[data-bot][data-id="${id}"]`).first();
-    if (!(await tile.count())) continue;
+    if (!(await tile.count())) {
+      problems.push(`[${label}] missing tile ${b}`);
+      continue;
+    }
     await tile.click();
+    await page.mouse.move(0, 0);
     await page.waitForTimeout(80);
     if (!(await page.locator(".ag-row, .bp-h").count())) await page.keyboard.press("Enter");
     try {
@@ -3380,19 +3386,53 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems) {
       continue;
     }
     pages++;
-    const rows = await page.locator(".ag-row").count();
-    for (let r = 0; r < Math.max(1, rows); r++) {
+    const bot = agents.find((agent) => agent.id === id)?.bot;
+    const ids = new Set(agents.map((agent) => agent.id));
+    const expected = new Set(agents.filter((agent) => agent.bot === bot && !ids.has(agent.parent_id)).map((agent) => agent.id));
+    const helpers = new Set(agents.filter((agent) => expected.has(agent.parent_id)).map((agent) => agent.id));
+    const rows = Math.max(expected.size, await page.locator(".ag-row").count(), 1);
+    if (!expected.size || (sample.startsWith("messy-real") && expected.size < 6)) problems.push(`[${label}] missing expected agents`);
+    const opened = [];
+    const total = rows + (sample.startsWith("messy-real") ? helpers.size : 0);
+    for (let r = 0; r < total; r++) {
       if (r > 0) {
         await page.keyboard.press("ArrowDown");
         await page.waitForTimeout(60);
-        const sel = await page.locator(".ag-row.sel").getAttribute("data-row").catch(() => null);
-        if (sel !== String(r)) problems.push(`[${label} bot ${b}] ArrowDown selected row ${sel}, wanted ${r}`);
+      }
+      const selected = page.locator(r < rows ? ".ag-row.sel" : ".hr.sel");
+      const sel = await selected.evaluateAll((els) => els.length === 1 ? els[0].dataset.row : null);
+      if (sel !== String(r) || !(await selected.isVisible())) {
+        problems.push(`[${label} bot ${b}] selected row ${sel}, wanted ${r}`);
+        break;
+      }
+      const agentId = await selected.getAttribute("data-id");
+      if (!(r < rows ? expected : helpers).delete(agentId)) problems.push(`[${label} bot ${b}] unexpected or duplicate agent at row ${r}`);
+      await selected.evaluate((el) => {
+        const rect = el.getBoundingClientRect();
+        if (!el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) throw new Error("selected row is obscured");
+      });
+      if (sample.startsWith("messy-real")) {
+        const header = page.locator(".v-hd");
+        if (await header.locator(".u-ring").count() !== 1 || await header.locator(".bare .u-icon").count() !== 1 ||
+            await header.locator(".bare .u-ring").count() || await header.locator(".u-chip").count() !== 2) {
+          problems.push(`[${label} row ${r}] expected one usage ring and the bare Cursor cube`);
+        }
+        if (agentId === "messy-cursor-cloud-pr") {
+          const detail = await page.locator(".ag-detail").innerText();
+          if (!/PR\s*#12/.test(detail) || !detail.includes("Cursor cloud") || /Steps|tokens/.test(detail)) problems.push(`[${label}] incorrect cloud detail`);
+        }
       }
       await geometryAt(page, `${label} bot ${b} row ${r}`, problems);
       if (shoot) await capture(page, evidence, `${sample}-bot-${b}-row-${r}-${label}`);
       await page.keyboard.press("Enter");
       try {
         await page.locator(".lg").first().waitFor({ timeout: 3000 });
+        if (await page.locator(".lg").getAttribute("data-agent") !== agentId) problems.push(`[${label} bot ${b}] wrong log at row ${r}`);
+        const done = agents.find((agent) => agent.id === agentId)?.steps?.filter((step) => step.status === "done").length;
+        if (done && (await page.locator(".lg-sum").allTextContents()).join("") !== `✓ ${done} step${done === 1 ? "" : "s"} done`) {
+          problems.push(`[${label} row ${r}] missing completed step summary`);
+        }
+        opened.push(r);
         await geometryAt(page, `${label} bot ${b} row ${r} log`, problems);
         if (shoot) await capture(page, evidence, `${sample}-log-${b}-row-${r}-${label}`);
         await page.keyboard.press("Escape");
@@ -3402,17 +3442,49 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems) {
         break;
       }
     }
+    if (sample.startsWith("messy-real") && opened.length === total) {
+      // Traverse the window boundary by mouse as well. The fixture's OpenCode worker is fourth.
+      for (let r = total - 1; r > 3; r--) await page.locator(".row-nav [data-act=up]").click({ timeout: 2000 });
+      const quiet = agents.find((agent) => agent.id === "messy-opencode-quiet");
+      if (label === "screen") await page.clock.setFixedTime(new Date(quiet.last_activity_ms + 599000));
+      await page.locator('.ag-row[data-row="3"]').click({ timeout: 2000 });
+      if (await page.locator(".lg").getAttribute("data-agent", { timeout: 2000 }) !== quiet.id) problems.push(`[${label}] wrong log by mouse`);
+      if (label === "screen") {
+        if (await page.locator(".lg-sub.warn").count()) problems.push("early quiet warning");
+        await page.clock.setFixedTime(new Date(quiet.last_activity_ms + 600000));
+        await page.locator(".lg-sub.warn", { hasText: /^Quiet 10m - may be stuck$/ }).waitFor({ timeout: 3000 });
+        await capture(page, evidence, `${sample}-quiet-10m-screen`);
+      }
+      await geometryAt(page, `${label} mouse log`, problems);
+      await page.locator(".hint").click();
+      await page.locator(".ag-row.sel").waitFor({ timeout: 2000 });
+      await page.keyboard.press("Enter");
+      await page.locator(".lg").waitFor({ timeout: 2000 });
+      await page.keyboard.press("Enter");
+      await page.locator(".ag-row.sel").waitFor({ timeout: 2000 });
+    }
+    if (expected.size) problems.push(`[${label} bot ${b}] missed ${expected.size} agents`);
+    walked.push(opened.join(","));
   }
   await toMain(page);
-  return { bots: bots.length, pages };
+  return { bots: bots.length, pages, walked };
 }
 
 async function checkFixtureGeometry(ctx) {
   await ctx.page.locator(".lcd").waitFor({ timeout: 15000 });
   const sample = ctx.instance.sample.replace(/^fixture-/, "");
   const problems = [];
+  const agents = (await summaryOf(ctx.instance)).body.agents;
   const walked = [];
   for (const [label, scale, screen] of [["70", 0.7, false], ["100", 1, false], ["200", 2, false], ["screen", 1, true]]) {
+    await ctx.page.setViewportSize({ width: scale === 2 ? 840 : 480, height: scale === 2 ? 1050 : 900 });
+    if (screen || label === "70") {
+      await postInvoke(ctx.instance, "set_screen", { enabled: screen });
+      await postInvoke(ctx.instance, "set_scale", { scale });
+      await ctx.page.reload();
+      await ctx.page.locator(`body[data-surface="${screen ? "screen" : "shell"}"] #app .v-hd`).waitFor({ timeout: 5000 });
+      await ctx.page.evaluate(() => document.fonts.ready);
+    }
     await ctx.page.evaluate(({ scale, screen }) => {
       document.documentElement.style.setProperty("--ui-scale", String(scale));
       document.body.dataset.surface = screen ? "screen" : "shell";
@@ -3420,8 +3492,8 @@ async function checkFixtureGeometry(ctx) {
     }, { scale, screen });
     await ctx.page.waitForTimeout(100);
     await capture(ctx.page, ctx.evidence, `${sample}-geometry-${label}`);
-    const seen = await walkGeometry(ctx.page, label, ctx.evidence, sample, label === "100" || label === "screen", problems);
-    walked.push(`${label}: ${seen.pages}/${seen.bots} bot pages`);
+    const seen = await walkGeometry(ctx.page, label, ctx.evidence, sample, label === "100" || label === "screen", problems, agents);
+    walked.push(`${label}: ${seen.pages}/${seen.bots} bot pages, logs [${seen.walked.join("|")}]`);
     if (seen.bots && seen.pages === 0) problems.push(`[${label}] no bot page opened`);
   }
   const text = (await ctx.page.locator(".lcd").innerText()).replace(/\s+/g, " ").trim();
