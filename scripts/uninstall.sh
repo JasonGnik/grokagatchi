@@ -31,9 +31,10 @@ if ! state_is_ours; then
   die "refusing to remove ${GROKAGATCHI_STATE}; no install marker from this script"
 fi
 
-load_env || true
+load_env || die "refusing to remove invalid installation"
+stop_ours watchdog
 
-if [[ ${TUNNEL:-0} == 1 && -n ${TAILSCALE_BIN:-} && -S ${TS_SOCKET:-/nonexistent} ]]; then
+if [[ $TUNNEL == 1 && -S $TS_SOCKET ]] && managed_pid tailscaled "$(read_pid tailscaled)"; then
   if command -v timeout >/dev/null 2>&1; then
     timeout 10 "$TAILSCALE_BIN" --socket="$TS_SOCKET" logout >/dev/null 2>&1 || true
   else
@@ -41,12 +42,8 @@ if [[ ${TUNNEL:-0} == 1 && -n ${TAILSCALE_BIN:-} && -S ${TS_SOCKET:-/nonexistent
   fi
 fi
 
-stop_ours "$(read_pid watchdog)"
-stop_ours "$(read_pid server)"
-stop_ours "$(read_pid tailscaled)"
-if [[ -n ${BIND_PORT:-} ]]; then
-  stop_ours "$(listener_pid "$BIND_PORT" || true)"
-fi
-
-rm -rf "$GROKAGATCHI_STATE"
+stop_ours server
+stop_ours tailscaled
+state_is_ours || die "refusing to remove state without install marker"
+rm -rf -- "$GROKAGATCHI_STATE"
 say "removed ${GROKAGATCHI_STATE}"

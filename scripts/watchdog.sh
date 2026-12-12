@@ -17,7 +17,7 @@ while true; do
   sleep 15
   if ! health_ok; then
     say "watchdog: health failed, restarting server"
-    stop_ours "$(read_pid server)"
+    stop_ours server
     start_server || say "watchdog: server did not start"
   fi
   if [[ ${TUNNEL:-0} != 1 ]]; then
@@ -43,7 +43,7 @@ while true; do
   fi
   if [[ $offline -ge 2 ]]; then
     say "watchdog: tailscale offline twice, restarting tailscaled"
-    stop_ours "$pid"
+    stop_ours tailscaled
     start_tailscaled || say "watchdog: tailscaled did not start"
     offline=0
   fi

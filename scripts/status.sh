@@ -25,6 +25,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 require_curl
+require_python
 if ! load_env; then
   printf 'health=down\n'
   printf 'tunnel=missing\n'

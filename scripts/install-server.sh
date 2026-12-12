@@ -47,6 +47,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/scripts/runtime.sh"
 # shellcheck disable=SC1091
 source "$ROOT/scripts/platform.sh"
+require_python
 
 usage() {
   cat <<'EOF'
@@ -88,46 +89,43 @@ WORKSPACE_SET=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --hostname|--bind|--state-dir|--workspace|--codex-home|--version|--release-base)
+      [[ -n ${2:-} && $2 != --* && $2 != *[[:cntrl:]]* ]] || die "$1 needs a value" ;;
+  esac
+  case "$1" in
     --no-tunnel) TUNNEL=0; TUNNEL_SET=1; shift ;;
     --tunnel) TUNNEL=1; TUNNEL_SET=1; shift ;;
     --update) UPDATE=1; shift ;;
     --force-reauth) FORCE_REAUTH=1; shift ;;
     --hostname)
-      [[ $# -ge 2 ]] || die "--hostname needs a name"
       HOSTNAME=$2
       HOSTNAME_SET=1
       shift 2
       ;;
     --bind)
-      [[ $# -ge 2 ]] || die "--bind needs an address"
       BIND=$2
       BIND_SET=1
       shift 2
       ;;
     --state-dir)
-      [[ $# -ge 2 ]] || die "--state-dir needs a directory"
       GROKAGATCHI_STATE=$2
       shift 2
       ;;
     --workspace)
-      [[ $# -ge 2 ]] || die "--workspace needs a directory"
       WORKSPACE=$2
       WORKSPACE_SET=1
       shift 2
       ;;
     --codex-home)
-      [[ $# -ge 2 ]] || die "--codex-home needs a directory"
       CODEX_HOME=$2
       CODEX_SET=1
       shift 2
       ;;
     --version)
-      [[ $# -ge 2 ]] || die "--version needs a tag"
       VERSION=$2
       shift 2
       ;;
     --release-base)
-      [[ $# -ge 2 ]] || die "--release-base needs a URL"
       RELEASE_BASE=$2
       shift 2
       ;;
@@ -136,39 +134,35 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-case "$GROKAGATCHI_STATE" in
-  /*) ;;
-  *) GROKAGATCHI_STATE=$(pwd)/$GROKAGATCHI_STATE ;;
-esac
-
-case "$VERSION" in
-  latest|v*) ;;
-  *) die "version must be latest or a v* tag" ;;
-esac
-
-validate_release_base() {
-  local base=$1
-  local scheme
-  [[ -z $base ]] && return 0
-  scheme=$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')
-  case "$scheme" in
-    https://?*) ;;
-    http://*) die "refusing http release base; use https://" ;;
-    *) die "release base must be an https URL" ;;
-  esac
-}
-
-validate_release_base "$RELEASE_BASE"
+[[ $VERSION == latest || $VERSION =~ ^v[A-Za-z0-9._-]+$ ]] || die "version must be latest or a v* tag"
+if [[ -n $RELEASE_BASE ]]; then
+  python3 - "$RELEASE_BASE" <<'URL'
+import re, sys, urllib.parse
+url = sys.argv[1]
+if url.lower().startswith("http:"):
+    sys.exit("refusing http release base; use https://")
+try:
+    base = urllib.parse.urlsplit(url)
+    valid = (base.scheme == "https" and base.hostname and base.port != 0
+             and base.username is None and not re.search(r"[\s?#{}\\]", url))
+except ValueError:
+    valid = False
+if not valid:
+    sys.exit("release base must be an https directory URL without credentials")
+URL
+fi
+safe_state_path || die "refusing state directory $GROKAGATCHI_STATE"
+if [[ -d $GROKAGATCHI_STATE && -n $(ls -A -- "$GROKAGATCHI_STATE") ]]; then
+  state_is_ours || die "refusing nonempty state directory without a valid install marker"
+fi
 
 want_bind=$BIND
 want_host=$HOSTNAME
 want_tunnel=$TUNNEL
 want_codex=$CODEX_HOME
 want_workspace=$WORKSPACE
-state_keep=$GROKAGATCHI_STATE
 if [[ -f $(env_file) ]]; then
   load_env || die "could not read $(env_file)"
-  GROKAGATCHI_STATE=$state_keep
   if [[ $BIND_SET -eq 1 ]]; then BIND=$want_bind; fi
   if [[ $HOSTNAME_SET -eq 1 ]]; then HOSTNAME=$want_host; fi
   if [[ $TUNNEL_SET -eq 1 ]]; then TUNNEL=$want_tunnel; fi
@@ -179,23 +173,6 @@ fi
 # Official static build. The .sha256 URL is this exact version.
 # Assigned after load_env so a saved env file cannot unpin it.
 TAILSCALE_VERSION=1.106.4
-
-normalize_bind() {
-  local bind=$1
-  case "$bind" in
-    localhost:*) bind="127.0.0.1:${bind#localhost:}" ;;
-  esac
-  case "$bind" in
-    127.0.0.1:[0-9]*) ;;
-    *) die "refusing bind ${bind}; the server stays on 127.0.0.1" ;;
-  esac
-  BIND=$bind
-  BIND_HOST=127.0.0.1
-  BIND_PORT=${bind##*:}
-  if [[ ! $BIND_PORT =~ ^[0-9]+$ ]] || ((BIND_PORT < 1 || BIND_PORT > 65535)); then
-    die "bad port in ${bind}"
-  fi
-}
 
 sanitize_hostname() {
   local cleaned
@@ -208,33 +185,17 @@ sanitize_hostname() {
   printf '%s' "$cleaned"
 }
 
-normalize_bind "$BIND"
+[[ $TUNNEL == 1 || $FORCE_REAUTH == 0 ]] || die "--force-reauth requires --tunnel"
+normalize_bind || die "refusing bind; use 127.0.0.1 with a port from 1 to 65535"
 HOSTNAME=$(sanitize_hostname "$HOSTNAME")
 detect_platform
 require_curl
 if [[ $TUNNEL -eq 1 ]]; then
-  require_python
   command -v tar >/dev/null 2>&1 || die "tar is required to unpack tailscale"
 fi
 
-SERVER_BIN="${GROKAGATCHI_STATE}/bin/codex-live-server${GROK_BIN_EXT}"
-TAILSCALE_BIN="${GROKAGATCHI_STATE}/bin/tailscale"
-TAILSCALED_BIN="${GROKAGATCHI_STATE}/bin/tailscaled"
-TS_SOCKET="${GROKAGATCHI_STATE}/tailscale/tailscaled.sock"
-TS_STATE="${GROKAGATCHI_STATE}/tailscale/tailscaled.state"
-TS_STATEDIR="${GROKAGATCHI_STATE}/tailscale/statedir"
-SERVE_TARGET="http://127.0.0.1:${BIND_PORT}"
-
-refuse_unsafe_state_dir() {
-  local real home_real
-  real=$(readlink -f "$GROKAGATCHI_STATE" 2>/dev/null || true)
-  home_real=$(readlink -f "${HOME:-}" 2>/dev/null || true)
-  if [[ -z $real || $real == / || ( -n $home_real && $real == "$home_real" ) ]]; then
-    die "refusing state directory ${GROKAGATCHI_STATE}"
-  fi
-}
-
-refuse_unsafe_state_dir
+runtime_paths
+listener=$(check_port) || die "port $BIND is already in use. Leave it, or re-run with --bind 127.0.0.1:<other>."
 mkdir -p "${GROKAGATCHI_STATE}/bin" "${GROKAGATCHI_STATE}/run" "${GROKAGATCHI_STATE}/log"
 chmod 700 "$GROKAGATCHI_STATE"
 exec 9>"${GROKAGATCHI_STATE}/run/lock"
@@ -270,7 +231,7 @@ curl_https() {
   local dest=$1
   local url=$2
   local max_time=$3
-  curl -fsSL --proto '=https' --proto-redir '=https' \
+  curl -q -g -fsSL --proto '=https' --proto-redir '=https' \
     --retry 3 --retry-delay 1 --max-time "$max_time" \
     -o "$dest" "$url"
 }
@@ -295,7 +256,7 @@ read_sha256() {
   local name=$2
   local allow_bare=$3
   awk -v name="$name" -v bare="$allow_bare" '
-    function hex(s) { return tolower(s) ~ /^[0-9a-f]{64}$/ }
+    function hex(s) { return length(s) == 64 && tolower(s) ~ /^[0-9a-f]+$/ }
     {
       gsub(/\r/, "")
       if ($0 ~ /^[[:space:]]*(#|$)/) next
@@ -334,12 +295,13 @@ install_cargo_build() {
   local url=$1
   local built
   if ! command -v cargo >/dev/null 2>&1; then
-    die "no release binary at ${url} and cargo is not installed. Push a v* tag so the release workflow can publish ${GROK_ASSET}, or install Rust 1.85+ and re-run."
+    die "no release binary at ${url} and cargo is not installed. Install Rust 1.85+ and re-run."
   fi
   (cd "$ROOT" && cargo build --release --locked -p codex-live-server)
   built="${ROOT}/target/release/codex-live-server${GROK_BIN_EXT}"
   [[ -f $built ]] || die "cargo did not produce ${built}"
-  cp "$built" "$SERVER_BIN"
+  cp "$built" "$SERVER_BIN.new"
+  mv "$SERVER_BIN.new" "$SERVER_BIN"
   chmod 755 "$SERVER_BIN"
   say "installed cargo build"
 }
@@ -352,7 +314,7 @@ ensure_binary() {
   local url sums_url tmp sums
   url=$(release_url)
   sums_url=$(release_sums_url)
-  tmp=$(mktemp)
+  tmp=$(mktemp "$SERVER_BIN.XXXXXX")
   sums=$(mktemp)
   say "downloading ${url}"
   if ! curl_https "$tmp" "$url" 120; then
@@ -385,40 +347,29 @@ ensure_binary() {
 }
 
 ensure_server() {
-  local pid listener
-  if [[ $UPDATE -eq 1 ]]; then
-    stop_ours "$(read_pid server)"
-  fi
+  local pid
   pid=$(read_pid server)
-  if pid_alive "$pid" && pid_is_exe "$pid" "$SERVER_BIN" && health_ok; then
-    say "server already healthy"
-    return 0
-  fi
-  listener=$(listener_pid "$BIND_PORT" || true)
-  if health_ok; then
-    if pid_is_exe "$listener" "$SERVER_BIN"; then
-      mkdir -p "${GROKAGATCHI_STATE}/run"
+  if [[ -n $listener ]]; then
+    if ! pid_is_exe "$listener" "$SERVER_BIN"; then
+      die "port ${BIND} is already in use by another process. Leave it, or re-run with --bind 127.0.0.1:<other>."
+    fi
+    if [[ $listener != "$pid" ]]; then
+      health_ok || die "unmanaged listener on $BIND"
       printf '%s\n' "$listener" > "$(pid_file server)"
       say "adopted running server"
       return 0
     fi
-    die "port ${BIND} is already in use by another process. Leave it, or re-run with --bind 127.0.0.1:<other>."
+    if [[ $UPDATE == 0 ]] && health_ok; then
+      say "server already healthy"
+      return 0
+    fi
+  elif health_ok; then
+    die "port $BIND is already in use"
   fi
-  if [[ -n $listener ]] && ! pid_under_state "$listener"; then
-    die "port ${BIND} is already in use by another process. Leave it, or re-run with --bind 127.0.0.1:<other>."
-  fi
-  if [[ -n $listener ]]; then
-    say "restarting server that failed health"
-    stop_ours "$listener"
-  elif pid_alive "$pid"; then
-    say "restarting server that failed health"
-    stop_ours "$pid"
-  fi
+  stop_ours server
   say "starting server on ${BIND}"
   start_server
   if ! wait_health; then
-    say "server log:"
-    tail -n 20 "${GROKAGATCHI_STATE}/log/server.log" >&2 || true
     die "server did not become healthy on ${BIND}"
   fi
 }
@@ -456,6 +407,7 @@ ensure_tailscale_bins() {
     rm -rf "$tmp"
     die "tailscale tarball did not contain the binaries"
   fi
+  stop_ours tailscaled
   cp "$bin" "$TAILSCALE_BIN"
   cp "$daemon" "$TAILSCALED_BIN"
   chmod 755 "$TAILSCALE_BIN" "$TAILSCALED_BIN"
@@ -484,7 +436,7 @@ ensure_tailscaled() {
   fi
   if pid_alive "$pid"; then
     say "restarting tailscaled that is not answering"
-    stop_ours "$pid"
+    stop_ours tailscaled
   fi
   say "starting tailscaled (userspace)"
   start_tailscaled
@@ -565,13 +517,11 @@ ensure_watchdog() {
   copy_if_changed "$ROOT/scripts/runtime.sh" "$dest_rt"
   copy_if_changed "$ROOT/scripts/watchdog.sh" "$dest_wd"
   pid=$(read_pid watchdog)
-  if [[ $changed -eq 0 ]] && pid_alive "$pid" && pid_cmdline_has "$pid" "$dest_wd"; then
+  if [[ $changed -eq 0 ]] && managed_pid watchdog "$pid"; then
     say "watchdog already running"
     return 0
   fi
-  if pid_alive "$pid" && pid_cmdline_has "$pid" "$dest_wd"; then
-    stop_ours "$pid"
-  fi
+  stop_ours watchdog
   say "starting watchdog"
   spawn_detached "$(pid_file watchdog)" "${GROKAGATCHI_STATE}/log/watchdog.log" "$dest_wd"
   sleep 0.2
@@ -588,6 +538,7 @@ if [[ $TUNNEL -eq 1 ]]; then
   ensure_tailscaled
   ensure_login_and_serve
 else
+  stop_ours tailscaled
   if [[ $TUNNEL_SET -eq 0 ]]; then
     say "tunnel skipped; pass --tunnel to start Tailscale on a later run"
   else

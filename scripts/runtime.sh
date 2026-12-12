@@ -20,7 +20,7 @@ require_curl() {
 }
 
 require_python() {
-  command -v python3 >/dev/null 2>&1 || die "python3 is required to read tailscale status"
+  python3 -c 'import sys; sys.exit(sys.version_info < (3, 6))' >/dev/null 2>&1 || die "python3 is required (3.6+)"
 }
 
 env_file() {
@@ -34,27 +34,35 @@ install_marker() {
 write_install_marker() {
   local file
   file=$(install_marker)
-  if [[ -f $file ]] && [[ $(tr -d '[:space:]' < "$file") == grokagatchi ]]; then
-    return 0
+  if [[ ! -f $file ]]; then
+    printf 'grokagatchi\n' > "$file"
   fi
-  mkdir -p "$(dirname "$file")"
-  printf 'grokagatchi\n' > "$file"
-  chmod 644 "$file"
+  chmod 600 "$file"
 }
 
-# True only for a directory this installer created. / and $HOME never qualify.
+safe_state_path() {
+  local real path
+  real=$(readlink -f -- "$GROKAGATCHI_STATE") || return 1
+  [[ -n $real && $real != / && $real != *[[:cntrl:]]* && $real != "$(readlink -f -- "$HOME")" ]] || return 1
+  [[ ! -L $GROKAGATCHI_STATE ]] || return 1
+  GROKAGATCHI_STATE=$real
+  for path in env install-marker bin lib run log tailscale; do
+    [[ ! -L $real/$path ]] || return 1
+  done
+  for path in "$real"/{bin,lib,run,log,tailscale}/*; do
+    [[ ! -L $path ]] || return 1
+  done
+}
+
 state_is_ours() {
-  local real home_real marker envf recorded
-  real=$(readlink -f "$GROKAGATCHI_STATE" 2>/dev/null || true)
-  home_real=$(readlink -f "${HOME:-}" 2>/dev/null || true)
-  [[ -n $real && $real != / ]] || return 1
-  [[ -z $home_real || $real != "$home_real" ]] || return 1
+  local marker envf recorded
+  safe_state_path || return 1
   marker=$(install_marker)
   envf=$(env_file)
   [[ -f $marker && -f $envf ]] || return 1
-  [[ $(tr -d '[:space:]' < "$marker") == grokagatchi ]] || return 1
+  printf 'grokagatchi\n' | cmp -s - "$marker" || return 1
   recorded=$(printf '%q' "$GROKAGATCHI_STATE")
-  grep -F -q -- "GROKAGATCHI_STATE=${recorded}" "$envf"
+  grep -Fxq -- "GROKAGATCHI_STATE=${recorded}" "$envf"
 }
 
 pid_file() {
@@ -62,10 +70,13 @@ pid_file() {
 }
 
 read_pid() {
-  local file
+  local file pid
   file=$(pid_file "$1")
-  if [[ -f $file ]]; then
-    tr -cd '0-9' < "$file"
+  if [[ -f $file && ! -L $file ]]; then
+    pid=$(cat "$file")
+    if [[ $pid =~ ^[1-9][0-9]{0,8}$ && $pid != 1 ]]; then
+      printf '%s\n' "$pid"
+    fi
   fi
 }
 
@@ -74,35 +85,24 @@ pid_alive() {
   [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null
 }
 
-pid_cmdline() {
-  local pid=$1
-  [[ -r /proc/$pid/cmdline ]] || return 1
-  tr '\0' ' ' < "/proc/$pid/cmdline"
-}
-
-pid_cmdline_has() {
-  local pid=$1
-  local needle=$2
-  local cmd
-  cmd=$(pid_cmdline "$pid" 2>/dev/null || true)
-  [[ -n $cmd && $cmd == *"$needle"* ]]
-}
-
-# A process belongs to this install when its executable or its command line
-# sits inside "$GROKAGATCHI_STATE/". A sibling such as state2 or
-# ~/.grokagatchi-old must not match.
-pid_under_state() {
-  local pid=$1
-  local state exe cmd
-  state=${GROKAGATCHI_STATE%/}
-  [[ -n $state && -n $pid && -d /proc/$pid ]] || return 1
-  exe=$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)
-  exe=${exe%" (deleted)"}
-  if [[ -n $exe && $exe == "$state/"* ]]; then
-    return 0
-  fi
-  cmd=$(pid_cmdline "$pid" 2>/dev/null || true)
-  [[ -n $cmd && $cmd == *"$state/"* ]]
+# A PID file alone may be stale. Check the precise executable for each role.
+managed_pid() {
+  local role=$1 pid=$2 argv0 script extra
+  [[ -n $pid && $pid == "$(read_pid "$role")" ]] || return 1
+  case "$role" in
+    server) pid_is_exe "$pid" "$SERVER_BIN" ;;
+    tailscaled) pid_is_exe "$pid" "$TAILSCALED_BIN" ;;
+    watchdog)
+      [[ /proc/$pid/exe -ef $BASH ]] || return 1
+      {
+        IFS= read -r -d '' argv0 &&
+        IFS= read -r -d '' script &&
+        [[ $script == "$GROKAGATCHI_STATE/lib/watchdog.sh" ]] &&
+        ! IFS= read -r -d '' extra
+      } < "/proc/$pid/cmdline"
+      ;;
+    *) return 1 ;;
+  esac
 }
 
 pid_is_exe() {
@@ -114,26 +114,55 @@ pid_is_exe() {
   [[ $exe == "$want" || $exe == "$want (deleted)" ]]
 }
 
-listener_pid() {
-  local port=$1
-  [[ -r /proc/net/tcp ]] || return 1
-  local hex inode fd target pid
-  hex=$(printf '%04X' "$port")
-  inode=$(awk -v suffix=":${hex}" 'BEGIN{IGNORECASE=1} $4 == "0A" && toupper($2) ~ suffix"$" {print $10; exit}' /proc/net/tcp /proc/net/tcp6 2>/dev/null || true)
-  [[ -n ${inode:-} && $inode != 0 ]] || return 1
-  shopt -s nullglob
-  for fd in /proc/[0-9]*/fd/*; do
-    target=$(readlink "$fd" 2>/dev/null || true)
-    if [[ $target == "socket:[$inode]" ]]; then
-      pid=${fd#/proc/}
-      pid=${pid%%/*}
-      printf '%s\n' "$pid"
-      shopt -u nullglob
-      return 0
-    fi
-  done
-  shopt -u nullglob
-  return 1
+# Probe before changing an existing installation. Only inspect descriptors of
+# the managed executable, including a healthy instance whose PID file was lost.
+check_port() {
+  local pid
+  pid=$(read_pid server)
+  python3 - "$BIND_PORT" "$pid" "$SERVER_BIN" <<'PYTHON'
+import glob, os, socket, sys
+
+port, recorded, binary = sys.argv[1:]
+with socket.socket() as probe:
+    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        probe.bind(("127.0.0.1", int(port)))
+    except OSError:
+        pass
+    else:
+        sys.exit(0)
+
+address = f"0100007F:{int(port):04X}"
+with open("/proc/net/tcp") as table:
+    sockets = {f"socket:[{row[9]}]" for row in map(str.split, table)
+               if row[1] == address and row[3] == "0A"}
+
+def owns_listener(pid):
+    try:
+        if os.readlink(f"/proc/{pid}/exe") not in (binary, binary + " (deleted)"):
+            return False
+        for fd in glob.glob(f"/proc/{pid}/fd/*"):
+            try:
+                if os.readlink(fd) in sockets:
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+if recorded and owns_listener(recorded):
+    print(recorded)
+elif sockets:
+    for path in glob.glob("/proc/[0-9]*"):
+        if owns_listener(os.path.basename(path)):
+            print(os.path.basename(path))
+            break
+    else:
+        sys.exit(1)
+else:
+    sys.exit(1)
+PYTHON
 }
 
 spawn_detached() {
@@ -158,27 +187,21 @@ spawn_detached() {
   disown "$!" 2>/dev/null || true
 }
 
-stop_pid() {
-  local pid=$1
-  local i
-  pid_alive "$pid" || return 0
-  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+stop_ours() {
+  local role=$1 pid i
+  pid=$(read_pid "$role")
+  managed_pid "$role" "$pid" || return 0
+  kill -TERM "$pid" 2>/dev/null || return 0
   for ((i = 0; i < 10; i++)); do
-    pid_alive "$pid" || return 0
+    managed_pid "$role" "$pid" || return 0
     sleep 0.2
   done
-  kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
-}
-
-stop_ours() {
-  local pid=$1
-  if pid_under_state "$pid"; then
-    stop_pid "$pid"
-  fi
+  managed_pid "$role" "$pid" || return 0
+  kill -KILL "$pid" 2>/dev/null || true
 }
 
 health_body() {
-  curl -fsS --max-time 2 "http://${BIND_HOST:-127.0.0.1}:${BIND_PORT:-8787}/health" 2>/dev/null
+  curl -q -fsS --noproxy "*" --max-time 2 "http://127.0.0.1:${BIND_PORT:?}/health" 2>/dev/null
 }
 
 health_ok() {
@@ -187,23 +210,44 @@ health_ok() {
   [[ $body == *'"ok":true'* ]]
 }
 
+# Derive executable and socket paths locally. Saved settings are data, never shell.
+runtime_paths() {
+  SERVER_BIN="$GROKAGATCHI_STATE/bin/codex-live-server${GROK_BIN_EXT:-}"
+  TAILSCALE_BIN="$GROKAGATCHI_STATE/bin/tailscale"
+  TAILSCALED_BIN="$GROKAGATCHI_STATE/bin/tailscaled"
+  TS_SOCKET="$GROKAGATCHI_STATE/tailscale/tailscaled.sock"
+  TS_STATE="$GROKAGATCHI_STATE/tailscale/tailscaled.state"
+  TS_STATEDIR="$GROKAGATCHI_STATE/tailscale/statedir"
+  SERVE_TARGET="http://127.0.0.1:$BIND_PORT"
+}
+
+normalize_bind() {
+  BIND=${BIND/#localhost:/127.0.0.1:}
+  [[ $BIND =~ ^127\.0\.0\.1:([1-9][0-9]{0,4})$ ]] || return 1
+  BIND_PORT=${BASH_REMATCH[1]}
+  (( BIND_PORT <= 65535 ))
+}
+
 load_env() {
-  local file
-  file=$(env_file)
-  [[ -f $file ]] || return 1
-  set -a
-  # shellcheck disable=SC1090
-  source "$file"
-  set +a
-  BIND_HOST=${BIND%%:*}
-  BIND_PORT=${BIND##*:}
+  local key value
+  state_is_ours || return 1
+  BIND= TUNNEL= HOSTNAME= WORKSPACE= CODEX_HOME=
+  # read removes the backslash escapes produced by printf %q for printable paths.
+  while IFS='=' read key value; do
+    case $key in
+      CODEX_HOME|WORKSPACE|BIND|HOSTNAME|TUNNEL) printf -v "$key" '%s' "$value" ;;
+    esac
+  done < "$(env_file)"
+  normalize_bind || return 1
+  [[ $TUNNEL =~ ^[01]$ && $HOSTNAME =~ ^[a-z0-9-]{1,63}$ && -n $WORKSPACE && -n $CODEX_HOME ]] || return 1
+  runtime_paths
 }
 
 write_env_if_changed() {
   local tmp file
   file=$(env_file)
   mkdir -p "$(dirname "$file")"
-  tmp=$(mktemp)
+  tmp=$(mktemp "$file.XXXXXX")
   {
     printf 'CODEX_HOME=%q\n' "$CODEX_HOME"
     printf 'WORKSPACE=%q\n' "$WORKSPACE"
@@ -221,10 +265,12 @@ write_env_if_changed() {
   } > "$tmp"
   if [[ -f $file ]] && cmp -s "$tmp" "$file"; then
     rm -f "$tmp"
+    chmod 600 "$file"
     return 0
   fi
+  stop_ours watchdog
   mv "$tmp" "$file"
-  chmod 644 "$file"
+  chmod 600 "$file"
 }
 
 copy_if_changed() {
@@ -273,15 +319,15 @@ self = d.get("Self") or {}
 dns = str(self.get("DNSName") or "").rstrip(".")
 online = "true" if self.get("Online") is True else "false"
 auth = str(d.get("AuthURL") or "")
-if not auth.startswith("https://login.tailscale.com/"):
+if not re.fullmatch(r"https://login\.tailscale\.com/a/[A-Za-z0-9_-]+", auth):
     auth = ""
-if dns and not dns.endswith(".ts.net"):
+if not re.fullmatch(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+\.ts\.net", dns) or not clean(dns):
     dns = ""
 profile = profile_for(d.get("User") or {}, self.get("UserID"))
 account = clean(profile.get("LoginName"))
 current = d.get("CurrentTailnet") or {}
 tailnet = clean(current.get("Name")) if isinstance(current, dict) else ""
-sys.stdout.write(str(d.get("BackendState") or "") + "\n")
+sys.stdout.write(clean(d.get("BackendState")) + "\n")
 sys.stdout.write(online + "\n")
 sys.stdout.write(dns + "\n")
 sys.stdout.write(auth + "\n")
@@ -298,7 +344,6 @@ read_tailscale() {
   TS_AUTH=""
   TS_ACCOUNT=""
   TS_TAILNET=""
-  require_python
   [[ -n ${TAILSCALE_BIN:-} && -x $TAILSCALE_BIN ]] || return 1
   if command -v timeout >/dev/null 2>&1; then
     raw=$(timeout 5 "$TAILSCALE_BIN" --socket="$TS_SOCKET" status --json 2>/dev/null) || return 1
@@ -322,15 +367,18 @@ serve_points_at() {
   else
     status=$("$TAILSCALE_BIN" --socket="$TS_SOCKET" serve status 2>/dev/null || true)
   fi
-  printf '%s\n' "$status" | grep -F -q -- "$want"
+  awk -v target="$want" '$NF == target { found=1 } END { exit !found }' <<< "$status"
 }
 
 tighten_tailscale_socket() {
   local mode
-  [[ -S ${TS_SOCKET:-} ]] || return 0
+  if [[ -f ${TS_STATE:-} && ! -L $TS_STATE && $(stat -c %a "$TS_STATE") != 600 ]]; then
+    chmod 600 "$TS_STATE"
+  fi
+  [[ -S ${TS_SOCKET:-} && ! -L $TS_SOCKET ]] || return 0
   mode=$(stat -c %a "$TS_SOCKET" 2>/dev/null || true)
   [[ $mode == 600 ]] && return 0
-  chmod 600 "$TS_SOCKET" 2>/dev/null || true
+  chmod 600 "$TS_SOCKET"
 }
 
 apply_serve() {
@@ -379,10 +427,6 @@ wait_health() {
 print_status() {
   local health=down
   local server_pid watchdog_pid tailscaled_pid
-  if [[ -n ${BIND:-} ]]; then
-    BIND_HOST=${BIND%%:*}
-    BIND_PORT=${BIND##*:}
-  fi
   if health_ok; then
     health=ok
   fi
@@ -414,7 +458,7 @@ print_status() {
     Running)
       if [[ $TS_ONLINE == true ]]; then
         printf 'tunnel=online\n'
-        if [[ -n $TS_DNS ]]; then
+        if [[ -n $TS_DNS ]] && serve_points_at "$SERVE_TARGET"; then
           printf 'RELAY_TO_HUMAN tailnet_url https://%s\n' "$TS_DNS"
         fi
       else
