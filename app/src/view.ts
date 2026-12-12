@@ -4,6 +4,7 @@ import type { Device } from "./machine";
 import { PAGE_ORDER, selectionHint, type ActionContext } from "./machine";
 import { gridFor, pageCount, sheetOf } from "./layout";
 import {
+  bots,
   childrenOf,
   ctWhen,
   displayName,
@@ -11,6 +12,8 @@ import {
   onTask,
   providerOf,
   providerUsage,
+  pullRequestNumber,
+  tokenSplit,
   splitBots,
   type BotView,
   type FeedSnapshot,
@@ -136,7 +139,8 @@ export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInpu
   const settings = settingsIds(snap);
   const selected = input.device.page === "settings" ? settings[input.device.index] ?? "__shell__" : "";
   const lead = snap?.summary?.agents.find((agent) => agent.id === input.device.drill);
-  const rows = botRows(snap, input);
+  const group = lead && snap?.summary ? botAgents(snap.summary, lead.bot) : null;
+  const rows = group ? [...group.agents, ...group.helpers].map((agent) => agent.id) : [];
   return {
     ids,
     awake,
@@ -151,44 +155,38 @@ export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInpu
 }
 
 const AG_ROWS_DEVICE = 3;
-const AG_ROWS_WIDE = 5;
-const HELPERS_WIDE = 3;
+const AG_ROWS_WIDE = 4;
+const HELPER_ROWS = 3;
 
-/** Selectable rows on the bot page: every top-level agent, then (wide only) the lead's helpers. */
-function botRows(snap: FeedSnapshot | undefined, input: ScreenInput): string[] {
-  const id = input.device.drill;
-  if (!id || !snap?.summary) return [];
-  const lead = snap.summary.agents.find((item) => item.id === id);
-  if (!lead) return [];
-  const agents = topAgentsForBot(snap.summary, lead.bot).map((agent) => agent.id);
-  if (!input.wide) return agents;
-  return [...agents, ...childrenOf(snap.summary, lead.id).map((agent) => agent.id)];
+function botAgents(summary: Summary, bot: string) {
+  const agents = bots(summary).find((item) => item.bot === bot)?.sessions ?? [];
+  agents.sort((a, b) => b.last_activity_ms - a.last_activity_ms || a.id.localeCompare(b.id));
+  const helpers = agents.flatMap((agent) => childrenOf(summary, agent.id));
+  return { agents, helpers };
 }
 
 /** The slice of `count` rows a window follows: it keeps `selected` visible. */
 function rowWindow(count: number, selected: number, size: number): { start: number; end: number } {
   if (count <= size) return { start: 0, end: count };
   const at = Math.min(Math.max(selected, 0), count - 1);
-  const start = Math.min(Math.max(at - Math.floor(size / 2), 0), count - size);
-  return { start, end: start + size };
+  const start = Math.floor(at / size) * size;
+  return { start, end: Math.min(count, start + size) };
 }
 
 function rowLabel(snap: FeedSnapshot | undefined, id: string): string {
   const agent = snap?.summary?.agents.find((item) => item.id === id);
   if (!agent) return "";
-  return agent.parent_id ? displayName(agent) : agent.bot;
+  return agent.nickname || agent.parent_id ? displayName(agent) : agent.bot;
 }
 
 const LOG_DEVICE = 10;
 const LOG_SCREEN = 15;
 
 function logPageCount(snap: FeedSnapshot | undefined, input: ScreenInput): number {
-  if (!input.device.log || input.wide) return 1;
+  if (!input.device.log) return 1;
   const agent = snap?.summary?.agents.find((item) => item.id === input.device.log);
   if (!agent) return 1;
-  const doneSteps = (agent.steps ?? []).filter((step) => step.status === "done").length;
-  const reserve = doneSteps >= 3 ? 1 : 0;
-  return Math.max(1, Math.ceil(mappedLog(agent).length / Math.max(1, LOG_DEVICE - reserve)));
+  return logLayout(agent, input.wide).pages;
 }
 
 function alertHtml(agent: Agent, _acked: ReadonlySet<string>): string {
@@ -248,9 +246,9 @@ export function quietClock(now: number, last: number): string {
   return rest ? `${hours}h ${rest}m` : `${hours}h`;
 }
 
-/** Minutes on this run. A finished cloud run keeps its own duration instead of the time since the agent was first created. */
+/** Minutes on this run. A finished run keeps its own duration instead of the time since the agent was first created. */
 function taskMins(agent: Agent, now: number): number | null {
-  if (agent.source === "cloud" && agent.ended_at && agent.state !== "working" && agent.state !== "thinking") {
+  if (agent.ended_at && agent.state !== "working" && agent.state !== "thinking") {
     const start = Date.parse(agent.started_at);
     const end = Date.parse(agent.ended_at);
     if (Number.isFinite(start) && Number.isFinite(end) && end >= start) return Math.max(0, Math.floor((end - start) / 60000));
@@ -316,22 +314,8 @@ const PROVIDER_META: Record<Provider, { label: string; icon: string }> = {
   unknown: { label: "Unknown", icon: codexIcon },
 };
 
-function topAgentsForBot(summary: Summary, bot: string): Agent[] {
-  return summary.agents
-    .filter((agent) => !agent.parent_id && agent.bot === bot)
-    .sort((a, b) => b.last_activity_ms - a.last_activity_ms || a.id.localeCompare(b.id));
-}
-
 function toolIcon(agent: Agent): string {
   return PROVIDER_META[providerOf(agent)]?.icon ?? codexIcon;
-}
-
-function isCloudRun(agent: Agent): boolean {
-  return agent.source === "cloud";
-}
-
-function isCloud(agent: Agent): boolean {
-  return isCloudRun(agent) || (agent.provider as string) === "cursor" || agent.provider === "grok";
 }
 
 function providerTip(row: ProviderUsage): string {
@@ -346,25 +330,24 @@ function providerChip(row: ProviderUsage, tipShift: number): string {
   const meta = PROVIDER_META[row.provider];
   const left = row.leftPercent;
   const known = typeof left === "number";
-  const bare = row.provider === "grok" && !known;
+  const bare = !known;
   const low = known && left < 10;
   const circumference = 62.832;
   const arc = known && left > 0 ? Math.max(1.5, (circumference * left) / 100) : 0;
   const tip = providerTip(row);
   const ringStyle = known ? `--ring:${low ? "#ff3b3b" : "#b6ff3b"};--track:${low ? "#7c2431" : "#2c3240"};--arc:${arc.toFixed(2)};--circ:${circumference};` : "";
   const style = `${ringStyle}--tip-right:-${tipShift}px`;
-  const ring = bare
-    ? ""
-    : known
-      ? `<svg class="u-ring" viewBox="0 0 22 22" aria-hidden="true"><circle class="u-track" cx="11" cy="11" r="10"/><circle class="u-arc" cx="11" cy="11" r="10"/></svg>`
-      : `<svg class="u-ring" viewBox="0 0 22 22" aria-hidden="true"><circle class="u-dot" cx="11" cy="11" r="10"/></svg>`;
+  const ring = bare ? "" : `<svg class="u-ring" viewBox="0 0 22 22" aria-hidden="true"><circle class="u-track" cx="11" cy="11" r="10"/><circle class="u-arc" cx="11" cy="11" r="10"/></svg>`;
   return `<button type="button" class="u-chip${low ? " low" : ""}${known ? "" : " no-limit"}${bare ? " bare" : ""}" style="${style}" aria-label="${esc(tip)}" data-tauri-drag-region="false">${ring}<span class="u-icon">${meta.icon}</span><span class="u-tip">${esc(tip)}</span></button>`;
 }
 
 function usageRings(snap: FeedSnapshot): string {
   if (!snap.summary) return "";
   const rows = providerUsage(snap.summary);
-  const shown = rows.filter((row) => row.leftPercent != null || (row.provider === "grok" && snap.summary!.agents.some((agent) => providerOf(agent) === "grok" && isCloudRun(agent))));
+  const cursor = snap.summary.agents.some((agent) => providerOf(agent) === "grok" && agent.source === "cloud");
+  const shown = rows
+    .filter((row) => row.provider === "grok" ? cursor : row.provider !== "opencode" && row.leftPercent != null)
+    .map((row) => row.provider === "grok" ? { ...row, leftPercent: null } : row);
   if (!shown.length) return "";
   return `<span class="u-cluster">${shown.map((row, index) => providerChip(row, (shown.length - index - 1) * 26)).join("")}</span>`;
 }
@@ -379,7 +362,7 @@ function dots(page: (typeof PAGE_ORDER)[number] | "bot"): string {
 }
 
 function footer(hint: string, page: (typeof PAGE_ORDER)[number] | "bot"): string {
-  return `<div class="v-ft"><div class="v-fl"><p class="hint">${hint ? esc(hint) : ""}</p>${dots(page)}</div></div>`;
+  return `<div class="v-ft"><div class="v-fl"><p class="hint"${page === "bot" ? ' data-act="open"' : ""}>${hint ? esc(hint) : ""}</p>${dots(page)}</div></div>`;
 }
 
 function header(title: string, snap: FeedSnapshot, mid = ""): string {
@@ -508,12 +491,12 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode:
 }
 
 function tokenLine(agent: Agent): string {
-  const tokens = agent.tokens;
-  if (!tokens || tokens.source !== "rollout") return "";
+  const tokens = tokenSplit(agent);
+  if (!tokens) return "";
   const fresh = tokens.new_tokens;
   if (fresh <= 0 && tokens.cached_input <= 0) return "";
-  const head = `<b>${formatCount(fresh)} tokens this run</b>`;
-  const cache = tokens.cached_input > 0 ? `<span class="cache">&nbsp;· ${formatCount(tokens.cached_input)} from cache</span>` : "";
+  const head = `<b>${formatCount(fresh)} new tokens</b>`;
+  const cache = tokens.cached_input > 0 ? `<span class="cache">&nbsp;· ${formatCount(tokens.cached_input)} cached</span>` : "";
   return `<div class="ln tok">${head}${cache}</div>`;
 }
 
@@ -525,16 +508,10 @@ function agentDot(agent: Agent, now: number): string {
   return "done";
 }
 
-/** "#12" from a PR URL, or "" when the feed carries no parseable PR number. */
-function prNumber(agent: Agent): string {
-  const match = (agent.pr_url ?? "").match(/\/pull\/(\d+)\/?$/);
-  return match ? `#${match[1]}` : "";
-}
-
 function cloudDetail(agent: Agent): string {
-  const num = prNumber(agent);
-  const pr = num ? `<div class="ln"><span class="lbl">PR</span><span class="one">${esc(num)} open</span></div>` : "";
-  const tool = (agent.provider as string) === "cursor" || agent.provider === "grok" ? "Cursor cloud" : PROVIDER_META[agent.provider]?.label;
+  const num = pullRequestNumber(agent);
+  const pr = num ? `<div class="ln"><span class="lbl">PR</span><span class="one">#${num}</span></div>` : "";
+  const tool = providerOf(agent) === "grok" ? "Cursor cloud" : PROVIDER_META[agent.provider]?.label;
   const toolLine = tool ? `<div class="ln"><span class="lbl">Tool</span><span class="one">${esc(tool)}</span></div>` : "";
   return `<div class="ln"><span class="lbl">Now</span><span class="one">${esc(phrase(agent) || chip(agent).text)}</span></div>${pr}${toolLine}`;
 }
@@ -604,6 +581,9 @@ function mapLine(kind: string, text: string): Omit<LogLine, "ts"> | null {
       return { cls: "", mark: "", text: verbLine("Searched", body, "Searched") };
     case "deploy":
       return { cls: "", mark: "", text: verbLine("Deployed", body, "Deployed") };
+    case "commit":
+    case "tool":
+      return body ? { cls: "", mark: "", text: body } : null;
     case "plan":
       return { cls: "", mark: "", text: verbLine("Planned", body, "Planned") };
     case "finish":
@@ -618,13 +598,16 @@ function mapLine(kind: string, text: string): Omit<LogLine, "ts"> | null {
   }
 }
 
-function mappedLog(agent: Agent): LogLine[] {
+function logLayout(agent: Agent, wide: boolean) {
   const lines: LogLine[] = [];
+  const doneSteps = agent.steps?.filter((step) => step.status === "done").length ?? 0;
   for (const entry of agent.recent_log ?? []) {
+    if (doneSteps && entry.kind === "plan" && /^(finished|completed)\b/i.test(entry.text ?? "")) continue;
     const line = mapLine(entry.kind, entry.text ?? "");
     if (line) lines.push({ ...line, ts: entry.ts });
   }
-  return lines.reverse();
+  const size = (wide ? LOG_SCREEN : LOG_DEVICE) - (doneSteps ? 1 : 0);
+  return { lines: lines.reverse(), doneSteps, size, pages: Math.max(1, Math.ceil(lines.length / size)) };
 }
 
 function agoLabel(ts: string, now: number): string {
@@ -637,10 +620,9 @@ function agoLabel(ts: string, now: number): string {
 }
 
 function botView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
-  const agents = topAgentsForBot(snap.summary!, agent.bot);
-  const helpersAll = input.wide ? childrenOf(snap.summary!, agent.id) : [];
-  const rowIds = [...agents.map((item) => item.id), ...helpersAll.map((item) => item.id)];
-  const selectedRow = Math.min(Math.max(input.device.row, 0), Math.max(rowIds.length - 1, 0));
+  const { agents, helpers: helpersAll } = botAgents(snap.summary!, agent.bot);
+  const rowCount = agents.length + helpersAll.length;
+  const selectedRow = Math.min(Math.max(input.device.row, 0), Math.max(rowCount - 1, 0));
   const isHelper = selectedRow >= agents.length;
   const active = (isHelper ? helpersAll[selectedRow - agents.length] : agents[selectedRow]) ?? agent;
   const sprite = spriteForAgent(active, input.appearance.characters);
@@ -649,23 +631,19 @@ function botView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
   const status = chip(active);
   const steps = active.steps ?? [];
   const current = steps.findIndex((step) => step.status === "current");
-  const cursor = current >= 0 ? current : Math.max(0, steps.findIndex((step) => step.status !== "done"));
-  const shownSteps = steps.length
-    ? input.wide
-      ? steps.map((_, index) => index)
-      : [cursor, cursor + 1].filter((index) => index >= 0 && index < steps.length)
-    : [];
-  const currentIndex = cursor;
+  const pending = steps.findIndex((step) => step.status !== "done");
+  const cursor = current >= 0 ? current : pending >= 0 ? pending : steps.length - 1;
+  const shownSteps = [cursor, cursor + 1].filter((index) => index >= 0 && index < steps.length);
   const checklist = shownSteps
     .map((index) => {
       const step = steps[index];
-      const kind = index < currentIndex || step.status === "done" ? "done" : index === currentIndex || step.status === "current" ? "cur" : "todo";
+      const kind = step.status === "done" ? "done" : index === cursor || step.status === "current" ? "cur" : "todo";
       const mark = kind === "done" ? "✓" : kind === "cur" ? "▶" : "☐";
       return `<div class="ln ${kind === "cur" ? "" : kind}"><span class="ck">${mark}\u00a0</span><span class="one">${esc(step.label)}</span></div>`;
     })
     .join("");
   const stepHead = steps.length
-    ? `<div class="ln"><span class="lbl">Steps</span>${pips(steps)}<span class="step-count">${Math.min(steps.length, currentIndex + 1)} of ${steps.length}</span></div>${checklist}`
+    ? `<div class="ln"><span class="lbl">Steps</span>${pips(steps)}<span class="step-count">${Math.min(steps.length, cursor + 1)} of ${steps.length}</span></div>${checklist}`
     : "";
   const win = rowWindow(agents.length, Math.min(selectedRow, Math.max(agents.length - 1, 0)), input.wide ? AG_ROWS_WIDE : AG_ROWS_DEVICE);
   const rows = agents
@@ -676,8 +654,11 @@ function botView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
       return `<button type="button" class="ag-row${selectedRow === index ? " sel" : ""}" data-row="${index}" data-id="${esc(rowAgent.id)}" data-tauri-drag-region="false"><span class="ag-ic">${toolIcon(rowAgent)}</span><span class="ag-nk">${esc(displayName(rowAgent))}</span><span class="ag-ac">${esc(activity || chip(rowAgent).text)}</span><i class="ag-dot ${agentDot(rowAgent, input.now)}"></i></button>`;
     })
     .join("");
-  const visibleKids = helpersAll.slice(0, HELPERS_WIDE);
-  const extra = helpersAll.length - visibleKids.length;
+  const kids = rowWindow(helpersAll.length, selectedRow - agents.length, HELPER_ROWS);
+  const visibleKids = helpersAll.slice(kids.start, kids.end);
+  const nav = (rowCount > win.end - win.start)
+    ? `<span class="row-nav"><button data-act="up" aria-label="Previous agent">▲</button>${isHelper ? selectedRow - agents.length + 1 : selectedRow + 1}/${isHelper ? helpersAll.length : agents.length}<button data-act="down" aria-label="Next agent">▼</button></span>`
+    : "";
   const helperRows = visibleKids
     .map((kid) => {
       const index = agents.length + helpersAll.indexOf(kid);
@@ -685,24 +666,24 @@ function botView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
       return `<button type="button" class="hr${selectedRow === index ? " sel" : ""}" data-row="${index}" data-id="${esc(kid.id)}" data-tauri-drag-region="false"><span class="hn"><span class="ht">${esc(displayName(kid))}</span></span><span class="hl2">${esc(phrase(kid))}</span><span class="hs s-${word}"><span class="hs-word">${esc(word)}</span><i class="hs-dot"></i></span></button>`;
     })
     .join("");
-  const helpers = helpersAll.length
-    ? `<div class="bp-sec"><div class="h-t"><span>SUB-AGENTS ${helpersAll.length}</span>${extra > 0 ? `<em>+${extra} more</em>` : ""}</div>${helperRows}</div>`
+  const helpers = helpersAll.length && (input.wide || isHelper)
+    ? `<div class="bp-sec"><div class="h-t"><span>SUB-AGENTS ${helpersAll.length}</span>${isHelper ? nav : ""}</div>${helperRows}</div>`
     : "";
   const tokens = tokenLine(active);
   const nowLine = active.state === "error" || active.attention === "error" ? reasonPlain(active) : phrase(active);
   const now = nowLine ? `<div class="ln" data-k="now"><span class="lbl">Now</span><span class="one">${esc(nowLine)}</span></div>` : "";
-  const detail = isCloud(active) ? cloudDetail(active) : `${now}${stepHead}${tokens}`;
+  const detail = active.source === "cloud" ? cloudDetail(active) : `${now}${stepHead}${tokens}`;
   const body =
     `<div class="bp ag-body" style="--c:${sprite.color}">` +
-    `<button type="button" class="bp-h" data-id="${esc(active.id)}" data-tauri-drag-region="false">` +
+    `<button type="button" class="bp-h" data-act="open" data-tauri-drag-region="false">` +
     `<span class="t-pet">${character(sprite, 28, state, "", false)}${alertHtml(active, input.acked)}</span>` +
     `<div class="bp-copy"><div class="bp-nm one">${esc(agent.bot)}</div>` +
     `<div class="bp-st"><span class="vchip ${status.cls}">${esc(status.text)}</span>` +
     `${task ? `<span class="one">${esc(task)}</span>` : ""}</div></div></button>` +
     `<div class="bp-sec ag-detail">${detail}</div>` +
-    `<div class="bp-sec"><div class="h-t"><span>AGENTS ${agents.length}</span></div>${rows}</div>` +
+    (input.wide || !isHelper ? `<div class="bp-sec"><div class="h-t"><span>AGENTS ${agents.length}</span>${isHelper ? "" : nav}</div>${rows}</div>` : "") +
     `${helpers}</div>`;
-  return { mode: "v bot", sections: { body, foot: footer(hint, "bot") } };
+  return { mode: "v bot", sections: { head: header("BOT", snap, '<button class="bp-back" data-act="back">◀ Main</button>'), body, foot: footer(hint, "bot") } };
 }
 
 function logStatus(agent: Agent, now: number): { text: string; cls: string } {
@@ -757,18 +738,15 @@ function slotMark(mark: string): string {
   return "";
 }
 
-function logView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, _hint: string): { mode: string; sections: Sections } {
+function logView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
   const sprite = spriteForAgent(agent, input.appearance.characters);
   const parent = agent.parent_id ? snap.summary?.agents.find((item) => item.id === agent.parent_id) : undefined;
   const status = logStatus(agent, input.now);
-  const lines = mappedLog(agent);
-  const doneSteps = (agent.steps ?? []).filter((step) => step.status === "done").length;
-  const collapsed = doneSteps >= 3 ? `<div class="lg-sum">✓ ${doneSteps} steps done</div>` : "";
-  const size = input.wide ? LOG_SCREEN : LOG_DEVICE;
-  const reserve = doneSteps >= 3 ? 1 : 0;
-  const pages = input.wide ? 1 : Math.max(1, Math.ceil(lines.length / Math.max(1, LOG_DEVICE - reserve)));
-  const page = input.wide ? 0 : ((input.device.logPage % pages) + pages) % pages;
-  const shown = lines.slice(page * Math.max(1, size - reserve), page * Math.max(1, size - reserve) + Math.max(1, size - reserve));
+  const nextMinute = input.now + 60_000 - ((input.now - agent.last_activity_ms) % 60_000);
+  const { lines, doneSteps, size, pages } = logLayout(agent, input.wide);
+  const collapsed = doneSteps > 0 ? `<div class="lg-sum">✓ ${doneSteps} step${doneSteps === 1 ? "" : "s"} done</div>` : "";
+  const page = ((input.device.logPage % pages) + pages) % pages;
+  const shown = lines.slice(page * size, (page + 1) * size);
   const rows = shown
     .map(
       (line) =>
@@ -776,17 +754,17 @@ function logView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, _hint: st
         `<span class="lg-slot">${slotMark(line.mark)}</span><span class="lg-tx one">${esc(line.text)}</span></div>`,
     )
     .join("");
-  const name = agent.parent_id ? displayName(agent) : goalTitle(agent);
+  const name = agent.nickname || agent.parent_id ? displayName(agent) : goalTitle(agent);
   const title = agent.goal ? name : name.toUpperCase();
   const body =
-    `<div class="lg" style="--c:${sprite.color}">` +
+    `<div class="lg" data-refresh="${nextMinute}" data-act="back" data-agent="${esc(agent.id)}" style="--c:${sprite.color}">` +
     `<div class="lg-h"><span class="t-pet">${character(sprite, 20, visualOf(agent, input.now), "", false)}</span>` +
     `<div class="lg-id"><span class="lg-nm">${esc(title)}</span>` +
-    `${parent ? `<span class="lg-of">${esc(parent.bot)}</span>` : ""}</div></div>` +
+    `${parent ? `<span class="lg-of">${esc(displayName(parent))}</span>` : ""}</div></div>` +
     `<div class="lg-sub${status.cls ? ` ${status.cls}` : ""}">${esc(status.text)}</div>` +
     `<div class="lg-list">${rows}${collapsed}</div></div>`;
   const mid = pages > 1 ? logPager(page, pages) : "";
-  return { mode: "v vlog", sections: { head: header("LOG", snap, mid), body, foot: footer("Enter or click: back to the bot", "bot") } };
+  return { mode: "v vlog", sections: { head: header("LOG", snap, mid), body, foot: footer(hint, "bot") } };
 }
 
 function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode: string; sections: Sections } {

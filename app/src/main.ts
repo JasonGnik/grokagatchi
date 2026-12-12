@@ -338,7 +338,7 @@ document.addEventListener("click", async (event) => {
   if (act === "collapse" || act === "expand") return;
   if (act === "retry") return invoke("retry_now");
   if (act === "quit") return invoke("quit");
-  if (act === "back" || act === "home" || act === "page" || act === "open") return runControl(act);
+  if (act === "up" || act === "down" || act === "back" || act === "home" || act === "page" || act === "open") return runControl(act);
   const sized = target.closest<HTMLElement>("[data-size]")?.dataset.size;
   if (sized) {
     void resizeTo(Number(sized));
@@ -764,7 +764,11 @@ async function start() {
   });
   await fit();
   window.setInterval(() => {
-    if (ticking()) tick();
+    if (!ticking()) return;
+    // A quiet feed may send no delta when the ten-minute warning becomes due.
+    const refresh = ui.log && root.querySelector<HTMLElement>(".lg")?.dataset.refresh;
+    if (refresh && Date.now() >= Number(refresh)) render();
+    else tick();
   }, 1000);
 }
 

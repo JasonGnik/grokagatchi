@@ -224,7 +224,8 @@ function turn(device: Device, ctx: ActionContext): Step {
 }
 
 function openSelection(device: Device, ctx: ActionContext): Step {
-  if (device.notice || device.log) return noop(device);
+  if (device.log) return done(goBack(device));
+  if (device.notice) return noop(device);
   if (device.drill) {
     const rows = ctx.rows.length ? ctx.rows : device.drill ? [device.drill] : [];
     const id = rows[Math.min(device.row, Math.max(rows.length - 1, 0))] ?? "";

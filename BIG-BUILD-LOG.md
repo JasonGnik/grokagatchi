@@ -23,3 +23,9 @@
 - F2c complete. Copied gate real/messy screenshots (run 20261208T171250Z-1499 messy, 20261208T171247Z-751d real) into artifacts/design-review/real-feed/ with a README pairing each build shot to its closest mock (lemon-01/02/03/04, smoke-01). Gate exit=0 on demo/real/messy.
 - F3 complete. Security re-check of the OpenCode source: DB opened read-only (mode=ro + SQLITE_OPEN_READ_ONLY, refused-write test passes); sessions/todos/tools only, title/slug/message text never selected; tool input reduced by safe_input (bash/shell via allowlisted RunLine, other tools file keys only, patch headers only) and basenames validated in phrase.rs, so no prompts/tool args/secrets reach the wire. Secret scan of ac293cc..HEAD (key|token|secret|password plus key-shape patterns) found only identifiers and test placeholders. Passed cargo fmt, clippy -D warnings, cargo test (122), app build.
 F4 complete
+
+## Popup review
+
+- The messy summary has seven top-level sessions and two direct helpers. The old keyboard window already moved beyond row 2. Hover could move the rows under the pointer, and the drive only counted the initially rendered buttons. Added stable pages with clickable arrows and made helpers reachable on the shell. Restored the Bot header and selected log navigation.
+- Switching the bridge into actual screen mode reproduced checklist overlap on rows 0 and 3. Bounded the checklist, separated new and cached counts, restored OpenCode counts, and fixed Cursor PR and commit details. Completed steps now collapse even for short plans. An open log updates at the quiet threshold without a feed delta.
+- Cargo fmt, Clippy with warnings denied, 122 Rust tests (one additional live test ignored), app build and all three geometry fixtures passed.

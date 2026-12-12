@@ -594,7 +594,9 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .tok b { font-weight: 400; }
 #app.v .tok span { color: var(--soft); }
 #app.v .h-t { display: flex; align-items: center; justify-content: space-between; height: 16px; font: 8px/8px "Press Start 2P", monospace; color: var(--soft); white-space: nowrap; overflow: hidden; min-width: 0; }
-#app.v .h-t em { font: 16px/16px "VT323", monospace; }
+#app.v .row-nav { display: flex; align-items: center; gap: 4px; font: 16px/16px "VT323", monospace; }
+#app.v .row-nav button { width: 24px; height: 16px; color: #ffe14a; font: inherit; }
+#app.v .hint[data-act], #app.v .lg[data-act] { cursor: pointer; }
 #app.v .hr { display: flex; align-items: center; gap: 0; height: 16px; min-width: 0; width: 100%; padding-right: 6px; text-align: left; white-space: nowrap; overflow: hidden; }
 #app.v .hr .hn { display: flex; align-items: center; gap: 2px; width: 64px; flex: 0 0 64px; margin-right: 8px; color: var(--c); min-width: 0; overflow: hidden; }
 #app.v .hr .hn .hp { flex: none; width: 16px; height: 16px; }

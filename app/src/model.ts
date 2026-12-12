@@ -61,9 +61,24 @@ export interface ProviderUsage {
 const PROVIDER_ORDER: Provider[] = ["codex", "grok", "claude", "gemini", "opencode"];
 
 /** The feed spells Cursor cloud runs `cursor`; the LCD folds them into the grok chip family. */
-export function providerOf(agent: Agent): Provider {
-  const raw = agent.provider as string;
-  return raw === "cursor" ? "grok" : (agent.provider ?? "unknown");
+export function providerOf(agent: { provider: Provider | "cursor" }): Provider {
+  return agent.provider === "cursor" ? "grok" : agent.provider;
+}
+
+/** Older OpenCode summaries used a separate source for their estimated split. */
+export function tokenSplit(agent: Agent) {
+  const tokens = agent.tokens;
+  const source: string | undefined = tokens?.source;
+  if (source === "rollout") return tokens;
+  if (source === "opencode_estimate" && agent.provider === "opencode") return tokens;
+  return null;
+}
+
+/** A reported pull request number does not establish its current state. */
+export function pullRequestNumber(agent: Agent): string | undefined {
+  const url = agent.pr_url?.match(/\/pull\/(\d+)(?:[/?#]|$)/);
+  if (url) return url[1];
+  return agent.plain_activity?.match(/\bPR #(\d+)\b/i)?.[1];
 }
 
 const byStart = (a: Agent, b: Agent) => a.started_at.localeCompare(b.started_at) || a.id.localeCompare(b.id);
