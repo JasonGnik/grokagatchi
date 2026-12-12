@@ -803,9 +803,7 @@ function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
 }
 
 function friendsView(snap: FeedSnapshot, hint: string): { mode: string; sections: Sections } {
-  const body = FRIENDS_ENABLED
-    ? `<div class="soon"><div class="t1">Friends are disabled until setup is complete.</div></div>`
-    : `<div class="soon"><div class="t1">Friends are coming soon.</div></div>`;
+  const body = `<div class="soon"><div class="t1">Friends are coming soon.</div></div>`;
   return {
     mode: "v friends",
     sections: {
@@ -850,7 +848,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
     })
     .join("");
   const social = input.social;
-  const label = social?.me ? `Sharing ${social.data.sharing ? "ON" : "OFF"} @${social.me}` : "Sign in · GitHub";
+  const label = social?.stopping ? "OFF pending · retry" : social?.me ? `Sharing ${social.data.sharing ? "ON" : "OFF"} @${social.me}` : "Sign in · GitHub";
   const sharing = social ? `<button class="adv${ids[index] === "__sharing__" ? " sel" : ""}" data-go="__sharing__"><span class="one">${label}</span></button>` : "";
   const advancedOn = ids[index] === "__advanced__";
   return {

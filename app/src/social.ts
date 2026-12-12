@@ -15,6 +15,7 @@ export class Social {
   private nextPush = 0;
   private pending = false;
   private selected = "";
+  stopping = false;
   private inbox: NonNullable<Snapshot["poke"]>[] = [];
   mode: ScreenMode = { page: "list", index: 0 };
   data = empty();
@@ -34,7 +35,9 @@ export class Social {
       this.pending = false;
       void this.action(async () => {
         this.me = await this.api.finish(payload);
-        await this.refresh();
+        // A failed opt-out must survive a restart, even with a fresh PKCE session.
+        if (localStorage.getItem(this.stopKey)) await this.stop();
+        else await this.refresh();
       });
     });
     window.setInterval(() => void this.sync(), 30000);
@@ -63,17 +66,21 @@ export class Social {
     const data = await this.api.snapshot();
     if (generation !== this.generation) return;
     this.data = data;
-    if (!data.sharing) this.inbox = [];
+    if (!data.sharing) { this.inbox = []; this.list(); }
     if (data.poke) this.inbox.push(data.poke);
     if ("handle" in this.mode && this.mode.page !== "add") {
       const handle = this.mode.handle;
       if (!this.friends.some(p => p.handle === handle)) this.list();
     }
     if (this.mode.page === "list") this.mode.index %= this.rows.length;
+    if (this.mode.page === "ranks" && this.mode.offset >= data.people.length) this.mode.offset = 0;
+    if (this.mode.page === "visit" && this.mode.offset >= (this.target?.pets.length ?? 0)) this.mode.offset = 0;
   }
 
   private async sync() {
-    if (!this.data.sharing || this.busy || this.syncing) return;
+    if (this.busy || this.syncing) return;
+    if (this.stopping) return this.action(() => this.stop());
+    if (!this.data.sharing) return;
     this.syncing = true;
     const generation = this.generation;
     try {
@@ -95,6 +102,27 @@ export class Social {
     }
   }
 
+  private get stopKey() { return "friends-stop:" + this.me; }
+
+  private async stop(signOut = false) {
+    // Immediately cancel publication and hide the cache. Only the server can
+    // confirm deletion. Never turn a retry into a toggle back to ON.
+    this.stopping = true;
+    this.data = empty();
+    this.inbox = [];
+    this.list();
+    const logout = signOut || localStorage.getItem(this.stopKey) === "logout";
+    localStorage.setItem(this.stopKey, logout ? "logout" : "pending");
+    this.render();
+    await this.api.share(false);
+    localStorage.removeItem(this.stopKey);
+    this.stopping = false;
+    if (logout) {
+      this.me = "";
+      await this.api.logout();
+    }
+  }
+
   toggle(signOut = false) {
     void this.action(async () => {
       if (!this.me) {
@@ -104,15 +132,10 @@ export class Social {
         return;
       }
       this.generation++;
-      const enabled = !signOut && !this.data.sharing;
-      await this.api.share(enabled);
-      this.data = empty();
-      this.inbox = [];
-      this.list();
-      if (signOut) {
-        this.me = "";
-        await this.api.logout();
-      } else if (enabled) {
+      if (signOut || this.data.sharing || this.stopping) {
+        await this.stop(signOut);
+      } else {
+        await this.api.share(true);
         this.data.sharing = true;
         this.nextPush = 0;
         window.setTimeout(() => void this.sync(), 0);
@@ -152,9 +175,11 @@ export class Social {
   // Returns false for normal page navigation.
   press(button: Button) {
     if (this.received) { this.inbox.shift(); return true; }
+    if (this.busy && button !== "c") return true;
     const mode = this.mode;
     if (!this.busy && configured) this.message = "";
     if (!this.data.sharing) {
+      if (!this.me && (button === "a" || button === "c")) this.pending = false;
       if (button === "b") this.toggle();
       return button !== "c" && !(button === "a" && !this.me);
     }
@@ -212,6 +237,7 @@ export class Social {
   }
 
   click(action: string) {
+    if (this.busy) return;
     const mode = this.mode;
     if (action === "ranks") this.mode = { page: "ranks", period: "today", offset: 0 };
     else if (action === "list") this.list();

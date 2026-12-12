@@ -84,7 +84,7 @@ export function socialView(s: Social) {
     return {
       head: `<div class="v-hd sf-head"><span class="one">${title}</span><span class="one">${right}</span></div>`,
       body: `<div class="sf-body">${body}</div>`,
-      hint: s.message || hint,
+      hint: received ? hint : s.message || hint,
     };
   }
   if (received) {
@@ -92,7 +92,7 @@ export function socialView(s: Social) {
     const label = labels[received.kind];
     return screen("POKE", `<div class="sf-center" role="alert" aria-label="${label} from @${received.handle}">
       <div class="sf-bubble">${icon(received.kind, 32)}</div><div class="sf-hop">${sprite(face(me), 40)}</div>
-      <strong class="sf-in one">@${received.handle} sent you a ${label}</strong>
+      <strong class="sf-in one">@${received.handle}</strong><span>sent you a ${label}</span>
       <span>${from ? characterLabel(face(from)) + " · " + shellLabel(from.shell) : ""}</span></div>`, "Any button dismisses", "for you");
   }
   if (!s.me) return screen("SIGN IN", `<div class="sf-center">
@@ -100,6 +100,7 @@ export function socialView(s: Social) {
     <span>Your public name will be<br>your GitHub handle.</span>
     <button class="sf-login" data-social="login" aria-label="Sign in with GitHub">${icon("github", 16)} Sign in with GitHub</button>
     <strong>IDENTITY ONLY</strong><span>No repo access. Only your pet activity<br>and scores are shared when you opt in.</span></div>`, "B sign in · A not now", "GitHub");
+  if (s.stopping) return screen("FRIENDS", `<div class="sf-center">${icon("lock", 36)}<strong>Uploads paused</strong><span>Waiting for the server to hide<br>your last shared scorecard.</span>${btn("share", "B · Retry turning off", "sf-go")}</div>`, "B retry · C next page", "@" + s.me);
   if (!s.data.sharing) return screen("FRIENDS", `<div class="sf-center">${icon("lock", 36)}<strong>Sharing is off</strong><span>Friends can't see your pets,<br>and you won't see theirs.<br>Your pets still work as usual.</span>${btn("share", "B · Turn sharing on", "sf-go")}</div>`, "B turn on · C next page", "@" + s.me);
   if (mode.page === "add") return screen("ADD FRIEND", `<div class="sf-center"><div class="sf-dialog" role="dialog" aria-label="Add a friend">
     <strong>GitHub username</strong><div class="sf-input">@${esc(mode.handle)}<i></i></div>

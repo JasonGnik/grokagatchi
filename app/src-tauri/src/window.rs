@@ -515,7 +515,11 @@ mod tests {
             ..WindowChrome::default()
         };
         screen.note_resize(400.0, 500.0);
-        assert!(screen.screen_scale.get() < 1.5, "{}", screen.screen_scale.get());
+        assert!(
+            screen.screen_scale.get() < 1.5,
+            "{}",
+            screen.screen_scale.get()
+        );
         assert!(screen.screen_scale.get() >= SCREEN_SCALE_MIN);
         screen.note_resize(100.0, 400.0);
         assert_eq!(screen.screen_scale, 0.7);

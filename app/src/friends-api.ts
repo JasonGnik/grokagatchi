@@ -32,6 +32,7 @@ export class FriendsApi {
   private verifier = "";
   private session?: z.infer<typeof Session>;
   private expires = 0;
+  private renewing?: Promise<void>;
   private counts?: { day: string; until: number; today: number; week: number };
 
   async signIn() {
@@ -59,7 +60,11 @@ export class FriendsApi {
 
   private async post(path: string, body: unknown) {
     if (!configured || !this.session) throw new Error("Signed out");
-    if (Date.now() + 60000 > this.expires) await this.token("refresh_token", { refresh_token: this.session.refresh_token });
+    if (Date.now() + 60000 > this.expires) {
+      this.renewing ??= this.token("refresh_token", { refresh_token: this.session.refresh_token })
+        .finally(() => { this.renewing = undefined; });
+      await this.renewing;
+    }
     return request(project + path, {
       method: "POST", body: JSON.stringify(body),
       headers: { apikey: key, Authorization: "Bearer " + this.session.access_token, "Content-Type": "application/json" },
