@@ -14,6 +14,7 @@ begin
   assert (select count(*)=5 from pg_class where relnamespace='grok_private'::regnamespace
     and relkind='r' and relrowsecurity);
   assert not has_schema_privilege('authenticated','grok_private','usage');
+  assert not has_function_privilege('anon','public.friend_publish(text,int,int,int,int,int,int,int,jsonb)','execute');
   assert not has_function_privilege('anon','public.friend_snapshot()','execute');
 end $$;
 
@@ -34,13 +35,13 @@ begin
     assert public.friend_register()='cl9test'||i;
     assert public.friend_snapshot()->>'sharing'='false';
     perform public.friend_share(true);
-    perform public.friend_publish('bubble',1,i,7,5,4,sample);
+    perform public.friend_publish('bubble',1,i,7,i+4,60,5,4,sample);
     assert jsonb_array_length(public.friend_snapshot()->'people')=1;
   end loop;
   perform set_config('request.jwt.claim.sub',prefix||1,true);
-  begin perform public.friend_publish('bubble',1,0,0,0,0,'[{"face":"path","line":"tests","minutes":9}]');
+  begin perform public.friend_publish('bubble',1,0,0,0,0,0,0,'[{"face":"path","line":"tests","minutes":9}]');
     raise exception 'free text accepted'; exception when check_violation then null; end;
-  begin perform public.friend_publish('bubble',1,0,0,0,0,'[{"face":"kc","line":"tests","minutes":9,"extra":"bad"}]');
+  begin perform public.friend_publish('bubble',1,0,0,0,0,0,0,'[{"face":"kc","line":"tests","minutes":9,"extra":"bad"}]');
     raise exception 'extra key accepted'; exception when raise_exception then assert sqlerrm='invalid pet'; end;
   perform public.friend_connect('CL9test2');
   perform public.friend_connect('cl9test2');
@@ -53,7 +54,14 @@ begin
   perform public.friend_connect('cl9test1');
   data:=public.friend_snapshot();
   assert jsonb_array_length(data->'people')=2 and data#>'{people,0,pets}'=sample;
-  assert data#>>'{people,0,score,today}'='1' and data#>>'{people,1,score,today}'='2';
+  assert data#>>'{people,0,score,prs_today}'='1' and data#>>'{people,1,score,prs_today}'='2';
+  assert data#>'{people,0,score}' @> '{"prs_week":7,"commits_today":5,"commits_week":60}';
+  begin perform public.friend_publish('bubble',1,1,7,-1,2,5,4,sample);
+    raise exception 'negative commits'; exception when check_violation then null; end;
+  begin perform public.friend_publish('bubble',1,1,7,5,4,5,4,sample);
+    raise exception 'inverted commits'; exception when check_violation then null; end;
+  begin perform public.friend_publish('bubble',1,1,100000,5,6,5,4,sample);
+    raise exception 'unbounded PRs'; exception when check_violation then null; end;
   begin perform public.friend_poke('cl9test1','hello'); raise exception 'free text poke';
     exception when invalid_text_representation then null; end;
   perform public.friend_poke('cl9test1','wave');
@@ -67,7 +75,7 @@ begin
     exception when raise_exception then assert sqlerrm='cooldown'; end;
   perform public.friend_share(false);
   assert public.friend_snapshot()->'people'='[]';
-  begin perform public.friend_publish('bubble',1,1,7,5,4,sample); raise exception 'published while off';
+  begin perform public.friend_publish('bubble',1,1,7,3,9,5,4,sample); raise exception 'published while off';
     exception when raise_exception then assert sqlerrm='sharing disabled'; end;
   perform set_config('request.jwt.claim.sub',prefix||1,true);
   assert jsonb_array_length(public.friend_snapshot()->'people')=1;

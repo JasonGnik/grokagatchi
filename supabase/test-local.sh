@@ -25,4 +25,4 @@ $$;
 -- Model a project that grants new public functions to API roles by default.
 alter default privileges in schema public grant execute on functions to anon, authenticated;
 SQL
-"${db[@]}" -f migrations/20261206_friends.sql -f policy-tests.sql
+"${db[@]}" -f migrations/20261206_friends.sql -f migrations/20261211_github_metrics.sql -f policy-tests.sql
