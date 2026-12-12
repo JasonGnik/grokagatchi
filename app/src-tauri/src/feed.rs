@@ -127,7 +127,7 @@ pub type Shared = Arc<Mutex<FeedSnapshot>>;
 
 /// One request, five seconds. A miss is a sentence with no address in it.
 pub async fn probe(url: &str) -> String {
-    let client = match reqwest::Client::builder()
+    let client = match crate::urls::feed_client()
         .timeout(Duration::from_secs(5))
         .build()
     {
@@ -594,7 +594,7 @@ pub async fn run(
         let wake = retry.clone();
         tokio::spawn(async move { watch_clock(wake).await });
     }
-    let client = reqwest::Client::builder()
+    let client = crate::urls::feed_client()
         .connect_timeout(Duration::from_secs(10))
         // The server sends a keepalive every 15 s; three missed means the link is dead.
         .read_timeout(Duration::from_secs(45))

@@ -7,6 +7,7 @@ mod config;
 mod desktop;
 mod feed;
 mod settings;
+mod urls;
 mod window;
 
 use config::Config;
@@ -462,13 +463,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = _event {
                 for url in urls {
-                    if url.scheme() == "grokagatchi"
-                        && url.host_str() == Some("auth")
-                        && url.path() == "/callback"
-                    {
-                        if let Some((_, code)) = url.query_pairs().find(|(k, _)| k == "code") {
-                            let _ = _app.emit_to("main", "friends-code", code.to_string());
-                        }
+                    if let Some(code) = urls::callback_code(&url) {
+                        let _ = _app.emit_to("main", "friends-code", code);
                     }
                 }
             }

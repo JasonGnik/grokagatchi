@@ -141,25 +141,7 @@ fn write(path: &Path, config: &Config) -> std::io::Result<()> {
     std::fs::write(path, json + "\n")
 }
 
-/// Trims, drops blanks and duplicates, and requires absolute http(s) URLs.
-pub fn normalize(servers: Vec<String>) -> Result<Vec<String>, String> {
-    let mut out: Vec<String> = Vec::new();
-    for s in servers {
-        let s = s.trim().trim_end_matches('/').to_string();
-        if s.is_empty() || out.contains(&s) {
-            continue;
-        }
-        let u = url::Url::parse(&s).map_err(|e| format!("{s}: {e}"))?;
-        if !matches!(u.scheme(), "http" | "https") || u.host().is_none() {
-            return Err(format!("{s}: must be an http:// or https:// URL"));
-        }
-        out.push(s);
-    }
-    if out.is_empty() {
-        return Err("add at least one server URL".into());
-    }
-    Ok(out)
-}
+pub use crate::urls::normalize;
 
 #[cfg(test)]
 mod tests {
