@@ -1,6 +1,6 @@
 //! Grokagatchi widget. A frameless transparent window, shown on launch, with a menu-bar
 //! tray as a second way to show, hide, and quit. The webview only renders the
-//! [`feed::FeedSnapshot`] it is sent; all networking is in `feed.rs`. Window and login
+//! [`feed::FeedSnapshot`] it is sent; feed networking is in `feed.rs`. Window and login
 //! calls stay in [`desktop`]. The crate name stays `codex-live-app`.
 
 mod config;
@@ -288,6 +288,44 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+#[tauri::command]
+fn friends_authorize(project: String, challenge: String) -> Result<(), String> {
+    let host = project
+        .strip_prefix("https://")
+        .and_then(|v| v.strip_suffix(".supabase.co"))
+        .ok_or("Invalid project")?;
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        || challenge.len() != 43
+        || !challenge
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return Err("Invalid authorization parameters".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut url =
+            url::Url::parse(&format!("{project}/auth/v1/authorize")).map_err(|_| "Invalid URL")?;
+        url.query_pairs_mut()
+            .append_pair("provider", "github")
+            .append_pair("scopes", "read:user")
+            .append_pair("redirect_to", "grokagatchi://auth/callback")
+            .append_pair("code_challenge_method", "s256")
+            .append_pair("code_challenge", &challenge);
+        if std::process::Command::new("/usr/bin/open")
+            .arg(url.as_str())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return Ok(());
+        }
+    }
+    Err("Open GitHub sign-in on macOS".into())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -319,7 +357,8 @@ pub fn run() {
             set_scale,
             set_screen,
             prepare_resize,
-            open_advanced
+            open_advanced,
+            friends_authorize
         ])
         .setup(|app| {
             let config = config::load(app.handle());
@@ -417,8 +456,23 @@ pub fn run() {
             }
             _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Grokagatchi");
+        .build(tauri::generate_context!())
+        .expect("error while building Grokagatchi")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                for url in urls {
+                    if url.scheme() == "grokagatchi"
+                        && url.host_str() == Some("auth")
+                        && url.path() == "/callback"
+                    {
+                        if let Some((_, code)) = url.query_pairs().find(|(k, _)| k == "code") {
+                            let _ = _app.emit_to("main", "friends-code", code.to_string());
+                        }
+                    }
+                }
+            }
+        });
 }
 
 #[cfg(test)]
