@@ -41,7 +41,14 @@ fn literal(token: &str) -> Option<String> {
     Some(value)
 }
 
-pub(super) fn summary(input: &str) -> String {
+#[cfg(test)]
+fn summary(input: &str) -> String {
+    observe(input, &mut Default::default())
+}
+
+pub(super) fn observe(input: &str, obs: &mut crate::phrase::Observation) -> String {
+    use codex_live_types::Provider;
+    obs.note_tool(Provider::Codex, "exec", &serde_json::Value::Null);
     let mut tokens = JS
         .find_iter(input)
         .map(|m| m.as_str())
@@ -58,11 +65,13 @@ pub(super) fn summary(input: &str) -> String {
         } else if token.starts_with("eval") || (object_depth == 1 && token.starts_with("cmd")) {
             if let Some(script) = tokens.next().and_then(literal) {
                 if let Some(command) = runline::first_command(&script) {
+                    obs.note_command(Provider::Codex, "exec_command", &script);
                     return format!("shell: {command}");
                 }
             }
         } else if token.starts_with("tools.apply_patch") {
             if let Some(patch) = tokens.next().and_then(literal) {
+                obs.note_patch(Provider::Codex, "apply_patch", &patch);
                 let files = patch_files(&patch).filter_map(basename).collect::<Vec<_>>();
                 return tool_text("apply_patch", &files.join(", "));
             }

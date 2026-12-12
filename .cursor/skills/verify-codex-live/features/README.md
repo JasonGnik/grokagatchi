@@ -10,7 +10,7 @@ The surfaces are the read-only feed (`GET /health`, `GET /summary`, `GET /events
 - `node .cursor/skills/verify-codex-live/verify.mjs launch` starts one server, one feed bridge, and the popup webview. It refuses to start a second instance while the first is alive.
 - Ports are chosen at launch and printed by `doctor`. Do not assume port 8787.
 - Binary launches copy `fixtures/` into a scratch directory, pin `NOW_MS=1796421000000`, and set `EVENTS_INTERVAL_MS=400` and `EVENTS_KEEPALIVE_SECS=2`. Those two interval variables are the server's own knobs.
-- The popup webview is `app/` served by Vite. The skill's bridge subscribes to `/events?delta=true` (the full 24-hour window) so the nap zone can list sleepers. `GET /summary?active=true` is still the server's active filter. The bridge publishes the same `FeedSnapshot` the Tauri shell would. It does not invent summary bodies.
+- The popup webview is `app/` served by Vite. The skill's bridge subscribes to `/events?delta=true&schema=6` (the full 24-hour window) so the nap zone can list sleepers. `GET /summary?active=true` is still the server's active filter. The bridge publishes the same `FeedSnapshot` the Tauri shell would. It does not invent summary bodies.
 - Never point a launch at a public URL. Every process binds `127.0.0.1`.
 
 ## Driving conventions
@@ -40,7 +40,7 @@ Each feature file starts with an H1 and one paragraph of user-visible behavior, 
 
 - [Feed](./feed.md) covers health, both committed sample shapes, SSE, keepalive, delta, the token split, privacy, the weekly window, cwd bot names, and provider / nickname / model / liveness.
 - [Playground](./playground.md) covers the five states, 12×12 sprites, sub-agent nicknames, the weekly limit, and a live `/events` update.
-- [Drill-in](./drill-in.md) covers the activity tooltip, the live log, the model on the token line, and the cached / fresh / output / reasoning bars.
+- [Drill-in](./drill-in.md) covers the Home counts, live tree, History, Agent, redacted log and Stats breakdown.
 - [Offline](./offline.md) covers the unreachable server screen and Retry.
 - [Settings](./settings.md) covers the server URL list.
 - [Reduced motion](./motion.md) covers `prefers-reduced-motion`.

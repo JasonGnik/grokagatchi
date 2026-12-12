@@ -278,6 +278,12 @@ pub struct Agent {
     pub worktree: Option<String>,
     pub reasoning_effort: Option<String>,
     pub git_branch: Option<String>,
+    /// Short branch or worktree name for a top-level session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_label: Option<String>,
+    /// Human-readable leaf of a spawned agent's path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_task: Option<String>,
     /// Pull request URL from a cloud run. Local sessions leave this unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,

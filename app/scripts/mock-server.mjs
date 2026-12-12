@@ -61,7 +61,7 @@ createServer((req, res) => {
     req.on("end", () => {
       const payload = JSON.parse(Buffer.concat(chunks).toString() || "{}");
       hold = true;
-      summary = payload.layout === "stress"
+      summary = payload.layout === "overview" ? overviewSummary(payload.poll) : payload.layout === "stress"
         ? stressSummary(payload.attention === "error" ? "error" : "needs_you", payload.reason !== false, payload.activity)
         : castSummary(Number(payload.count));
       push();
@@ -282,7 +282,7 @@ function demo(step) {
   const reset = { epoch: Math.floor(now / 1000) + 2 * 86400 + 17 * 3600, iso: "" };
   reset.iso = new Date(reset.epoch * 1000).toISOString();
   return {
-    schema_version: 5, updated_at: iso(now), updated_at_ms: now,
+    schema_version: 6, updated_at: iso(now), updated_at_ms: now,
     weekly_limit_percent: 62, weekly_reset_at: reset,
     rate_limits: [{ provider: "codex", plan_type: "pro", observed_at: iso(now), weekly: { used_percent: 62, window_minutes: 10080, resets_at: reset }, five_hour: null, credits: null }],
     counts: { agents: agents.length, threads_total: agents.length, live: agents.filter((a) => a.liveness === "live").length, recent: 0, by_state: { working: by("working"), thinking: by("thinking"), idle: by("idle"), done: by("done"), error: by("error") } },
@@ -402,10 +402,48 @@ function laptop() {
     last_activity_at: iso(now - 4000), last_activity_ms: now - 4000,
   };
   return {
-    schema_version: 5, updated_at: iso(now), updated_at_ms: now,
+    schema_version: 6, updated_at: iso(now), updated_at_ms: now,
     weekly_limit_percent: null, weekly_reset_at: null, rate_limits: [],
     counts: { agents: 1, threads_total: 1, live: 1, recent: 0, by_state: { working: 0, thinking: 1, idle: 0, done: 0, error: 0 } },
     bots: [{ bot: "Field Kit", agents: 1, live: 1 }], processes: [], agents: [agent],
     sources: [{ provider: "claude", ok: true, process_scan: true, error: null }],
   };
+}
+// A frozen clock keeps identities and start order unchanged across simulated polls.
+const overviewClock = Date.now();
+function overviewSummary(poll) {
+  const base = demo(0);
+  const seed = base.agents.find(agent => agent.id === "demo-dyson");
+  const now = overviewClock;
+  const labels = ["arch-evals-research", "finder-scoring", "multiuser-api", "release", "old-task"];
+  const names = ["Hilbert", "Franklin", "Kant", "Volta", "Peirce", "Ampere"];
+  const tasks = ["Providers", "Drafts", "Forms", "Scores", "Reports", "CLI"];
+  const agents = [];
+  let child = 0;
+  for (const [index, label] of labels.entries()) {
+    const id = "session-" + index;
+    const finished = index === 4;
+    const run = {
+      ...seed, id, bot: "Career Agent", display_label: label, git_branch: "astra/" + label,
+      started_at: new Date(now - (5 - index) * 60000).toISOString(),
+      last_activity_ms: now - (index === poll ? 0 : 30000),
+      state: finished ? "done" : "thinking", status: finished ? "done" : "thinking",
+      plain_activity: finished ? "Finished" : index === poll ? "Reviewing changes" : "Running tests",
+      children: [], steps: [], liveness: finished ? "recent" : "live",
+      ended_at: finished ? new Date(now).toISOString() : null,
+    };
+    agents.push(run);
+    for (let j = 0; j < [3, 2, 1, 0, 0][index]; j++, child++) {
+      const sub = { ...run, id: "sidekick-" + child, parent_id: id, depth: 1,
+        nickname: names[child], agent_task: tasks[child], agent_path: "/root/" + tasks[child].toLowerCase(),
+        display_label: null, children: [] };
+      run.children.push(sub.id);
+      agents.push(sub);
+    }
+  }
+  agents.push({ ...agents[1], id: "finished-child", nickname: "Galileo", state: "done", status: "done",
+    agent_task: "Checks", liveness: "recent", ended_at: new Date(now).toISOString() });
+  agents[0].children.push("finished-child");
+  base.agents = poll ? agents.reverse() : agents;
+  return base;
 }

@@ -1,35 +1,26 @@
 # Drill-in
 
-Drill-in is the screen behind one character: what it is doing, and the token split for that session. The log is not a page. The message line stays on the summary. B back leaves the drill.
+Home counts every live session and its working descendants. Bot shows the live tree. Agent shows one session with its sidekicks and recent actions. History and Stats are secondary screens.
 
 ## Sub-features
 
-- `drill-activity` shows the current tool, ellipsizes the argument, and puts the full argument on the tooltip.
-- `drill-log` keeps the log closed on the bot page and shows a mapped earlier line, such as Edited alloc.rs. A raw kind stays off that page.
-- `drill-model` puts the model and reasoning effort on the TOKENS line.
-- `drill-tokens` shows one compact line for this run (`243k`, `2.1M`), with cache in its own clause and never inside the headline. The headline is uncached plus output, not the cumulative total. A database-total session hides the line.
+- `overview-home` checks the hero, one miniature per session, live counts, branch, action and absence of finished counts and tokens.
+- `overview-tree` checks live-only nesting, two sidekicks and the overflow count, stable ID selection across a poll, and scrolling to the fourth session.
+- `overview-history` checks the full window including finished sessions and BACK to Bot.
+- `overview-agent` checks the full branch, all sidekicks including a finished one, timestamped scrollable log, Stats and return.
+- `drill-activity` checks the VT323 action line, minimum 16px type, ellipsis and absence of raw commands.
+- `drill-log` keeps the expanded log closed on Bot and shows a mapped earlier line on Agent without raw event kinds.
+- `drill-model` keeps the model ID off the LCD and shows run usage on Stats.
+- `drill-tokens` checks uncached input plus output, cache shown separately, compact formatting, and omission of invented splits for database totals.
 
 ## How to get to it (user POV)
 
-- On the playground, choose a bot's name.
-- Choose Night Owl for a session that only has a database total.
-- Press Escape to return to the playground.
+Choose a pet. Use arrows or the wheel to move through sessions. NEXT opens History. Enter on a session opens Agent. Scroll for earlier events, select a sidekick for its own log, press Enter for the full log or NEXT for Stats. BACK returns one level. HOME returns to the pets.
 
 ## Driving it with verify-codex-live
 
-Preconditions:
-
-- `node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample demo`
-- `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports bridge status `live`.
-- IBM Plex Mono has loaded. The activity check fails if it has not, because a fallback font can hide the ellipsis.
-
-- **Activity.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive drill-in`. Choose DYSON SWARM. The NOW line's tool name and argument come from that agent's `current_activity`. The argument's `title` is the full text, `text-overflow` is `ellipsis`, and the element is wider than its box. Evidence gains `drill.png` and `drill.txt`.
-- **Log.** DYSON SWARM's bot page shows an earlier line mapped from the feed, such as Edited alloc.rs. The LOG heading stays closed until B opens it. The page has no raw tool name.
-- **Model.** The TOKENS heading contains the agent's model and reasoning effort.
-- **Bars.** The four rows are uncached in, output, reasoning, and cached, with the counts from the summary. The note says counts only, no prices, and that cached input is not fresh spend. B back, then C, then NIGHT OWL: the note says DB total only and Counts only, no prices.
+Launch the mock demo, run doctor, then run `node .cursor/skills/verify-codex-live/verify.mjs drive drill-in`. The drive posts a synthetic multi-session cast to the mock, reverses its feed order, and restores the demo after each check. Inspect `overview-{home,tree,history,agent}.png` and `drill.png` with the corresponding text snapshots.
 
 ## Gotchas
 
-- CSS ellipsis does not change the element's text. Assert the tooltip, the overflow style, and that `scrollWidth` exceeds `clientWidth`.
-- A short activity such as `waiting on model` does not ellipsize. The demo lead of Dyson Swarm is the activity this check uses.
-- Night Owl is the database-total session. Do not expect four bars there.
+The four active sessions have six live children and one finished child. The fifth session only appears in History. Night Owl has a database total only. The visible action can ellipsize without changing the underlying text.

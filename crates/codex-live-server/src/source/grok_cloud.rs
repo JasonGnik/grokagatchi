@@ -1054,6 +1054,8 @@ fn map_one(
         pid: None,
         cwd: String::new(),
         reasoning_effort: None,
+        display_label: None,
+        agent_task: None,
         git_branch: run.and_then(|r| r.branch.clone()),
         pr_url: run.and_then(|r| r.pr_url.clone()),
         goal,

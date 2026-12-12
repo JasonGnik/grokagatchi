@@ -46,6 +46,13 @@
             "null"
           ]
         },
+        "agent_task": {
+          "description": "Human-readable leaf of a spawned agent's path.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "attention": {
           "description": "Finished, failed, or waiting on a person. `none` otherwise.",
           "default": "none",
@@ -83,6 +90,13 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0.0
+        },
+        "display_label": {
+          "description": "Short branch or worktree name for a top-level session.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "ended_at": {
           "description": "ISO-8601 UTC of the last activity; null while live.",

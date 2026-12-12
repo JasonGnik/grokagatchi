@@ -148,6 +148,10 @@ export interface Summary {
 export interface Agent {
   agent_path?: string | null;
   /**
+   * Human-readable leaf of a spawned agent's path.
+   */
+  agent_task?: string | null;
+  /**
    * Finished, failed, or waiting on a person. `none` otherwise.
    */
   attention?: Attention & string;
@@ -166,6 +170,10 @@ export interface Agent {
   current_activity: string;
   cwd: string;
   depth: number;
+  /**
+   * Short branch or worktree name for a top-level session.
+   */
+  display_label?: string | null;
   /**
    * ISO-8601 UTC of the last activity; null while live.
    */

@@ -172,6 +172,21 @@ fn describe_command(command: &str, run: RunLine) -> String {
     {
         return run.display();
     }
+    // Test harness filters after -- may contain private inline data.
+    let args = if program == "cargo" {
+        args.split_once(" -- ").map_or(
+            args,
+            |(before, tail)| {
+                if tail.starts_with('-') {
+                    args
+                } else {
+                    before
+                }
+            },
+        )
+    } else {
+        args
+    };
     let safe = redact(args);
     let args = ROOT.replace_all(&safe, "");
     // Short uppercase access codes can be positional. Keep ordinary hex revisions.

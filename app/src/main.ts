@@ -110,6 +110,21 @@ function render() {
   if (ui.page === "log" && snap.summary && !snap.summary.agents.some(a => a.id === ui.log)) {
     ui = { ...ui, log: snap.summary.agents[0]?.id ?? null, logPage: 0 };
   }
+  if (ui.drill && snap.summary) {
+    if (!snap.summary.agents.some(a => a.bot === ui.bot && !a.parent_id)) ui = fresh();
+    else {
+      const ctx = controlContext(snap, screen());
+      const anchored = ctx.rows.indexOf(ui.selected ?? "");
+      const row = anchored >= 0 ? anchored : Math.min(ui.row, Math.max(0, ctx.rows.length - 1));
+      ui = { ...ui, row, selected: ctx.rows[row], offset: Math.min(ui.offset ?? 0, ctx.maxOffset) };
+      if (!ctx.rows.length && (ui.panel === "agent" || ui.panel === "stats")) {
+        ui = { ...ui, panel: "history", row: 0, selected: undefined, helper: undefined };
+        ui.selected = controlContext(snap, screen()).rows[0];
+      }
+      if (ui.helper && !ctx.helpers.includes(ui.helper)) ui.helper = undefined;
+      if (ui.log && !snap.summary.agents.some(a => a.id === ui.log)) ui.log = null;
+    }
+  }
   noteConnection(snap);
   const offline = snap.status === "offline" || !snap.summary;
   if (offline && !social?.received && ui.page !== "settings" && ui.page !== "friends") patch("v empty", offlineView(snap, stalled && snap.status !== "offline"));
@@ -449,12 +464,17 @@ document.addEventListener("click", async (event) => {
     render();
     return;
   }
+  const child = target.closest<HTMLElement>("[data-child]")?.dataset.child;
+  if (child) {
+    ui = { ...ui, log: child, logPage: 0 };
+    return render();
+  }
   const rowPick = target.closest<HTMLElement>("[data-row]")?.dataset.row;
   if (rowPick != null && ui.drill && !ui.log) {
     const row = Number(rowPick);
-    if (ui.row === row) runControl("open");
+    if (ui.row === row && !ui.helper) runControl("open");
     else {
-      ui = selectRow(ui, row);
+      ui = selectRow(ui, row, controlContext(snap, screen()).rows);
       render();
       runControl("open");
     }
@@ -489,7 +509,9 @@ document.addEventListener("click", async (event) => {
   if (id && ui.page !== "settings" && snap?.summary) {
     const ids = idsFor(snap, ui.drill ? { ...ui, drill: null } : ui, appearance);
     const index = Math.max(0, ids.indexOf(id));
-    ui = openBot(ui, id, index);
+    const run = snap.summary.agents.find(a => a.id === id);
+    if (!run) return;
+    ui = openBot(ui, id, index, run.bot);
     render();
   }
 });
@@ -511,14 +533,34 @@ document.addEventListener("keydown", (event) => {
   runControl(control);
 });
 
-document.addEventListener("pointerover", (event) => {
+let lastWheel = 0;
+root.addEventListener("wheel", (event) => {
+  if (!ui.drill || !event.deltaY) return;
+  event.preventDefault();
+  if (event.timeStamp - lastWheel < 80) return;
+  lastWheel = event.timeStamp;
+  runControl(event.deltaY > 0 ? "down" : "up");
+}, { passive: false });
+
+document.addEventListener("pointermove", (event) => {
   const target = event.target as HTMLElement;
   if (!target.closest) return;
+  const child = target.closest<HTMLElement>("[data-child]");
+  const helper = child?.dataset.child;
+  const parent = child?.closest<HTMLElement>(".ag-row");
+  if (parent && Number(parent.dataset.row) !== ui.row) {
+    ui = selectRow(ui, Number(parent.dataset.row), controlContext(snap, screen()).rows);
+  }
+  if (ui.drill && !ui.log && helper !== ui.helper) {
+    ui = { ...ui, helper };
+    render();
+  }
+  if (helper) return;
   const row = target.closest<HTMLElement>("[data-row]");
-  if (row && ui.drill && !ui.log) {
+  if (row && ui.drill && !ui.log && ui.panel !== "agent" && ui.panel !== "stats") {
     const next = Number(row.dataset.row);
     if (Number.isFinite(next) && ui.row !== next) {
-      ui = selectRow(ui, next);
+      ui = selectRow(ui, next, controlContext(snap, screen()).rows);
       render();
     }
     return;
@@ -671,6 +713,7 @@ document.addEventListener("dblclick", (event) => {
   event.preventDefault();
   const enabled = document.body.dataset.surface !== "screen";
   void invoke<WindowState>("set_screen", { enabled }).then(async (state) => {
+    ui = { ...ui, logPage: 0 };
     chrome = state;
     applyChrome(chrome);
     render();
@@ -794,12 +837,15 @@ async function start() {
   if (!snap) snap = await invoke<FeedSnapshot>("feed_snapshot");
   render();
   await fit();
+  let minute = Math.floor(Date.now() / 60_000);
   window.setInterval(() => {
     if (!ticking()) return;
     // A quiet feed may send no delta when the ten-minute warning becomes due.
-    const refresh = ui.log && root.querySelector<HTMLElement>(".lg")?.dataset.refresh;
-    if (refresh && Date.now() >= Number(refresh)) render();
+    const refresh = root.querySelector<HTMLElement>("[data-refresh]")?.dataset.refresh;
+    const now = Math.floor(Date.now() / 60_000);
+    if (now !== minute || (refresh && Date.now() >= Number(refresh))) render();
     else tick();
+    minute = now;
   }, 1000);
 }
 

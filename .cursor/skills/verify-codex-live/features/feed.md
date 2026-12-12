@@ -7,7 +7,7 @@ The feed is the read-only JSON and SSE API. A person can `curl` it, and the popu
 - `feed-health` reports that the database, the sessions directory, and the process scan are readable.
 - `feed-summary-fixtures` matches `samples/summary.fixtures.json` with the clock pinned and no live process.
 - `feed-summary-live` matches `samples/summary.fixtures-live.json` when a codex process holds the Career session open.
-- `feed-sse` sends one full `summary` event first, on `/events` and on `/events?delta=true`.
+- `feed-sse` sends one full `summary` event first, on `/events` and on `/events?delta=true&schema=6`.
 - `feed-keepalive` sends a `: keepalive` comment while the summary is not changing.
 - `feed-tokens` keeps cached input, fresh input, output, and reasoning as separate counts, with reasoning inside output.
 - `feed-new-tokens` sets `new_tokens` to uncached input plus output, and leaves it at zero when the source is not a rollout.
@@ -25,7 +25,7 @@ The feed is the read-only JSON and SSE API. A person can `curl` it, and the popu
 - `GET /health`
 - `GET /summary`
 - `GET /events`
-- `GET /events?delta=true`
+- `GET /events?delta=true&schema=6`
 
 The popup does not show these URLs. It shows the playground once the summary arrives, and it changes when a later event does.
 
@@ -45,7 +45,7 @@ Preconditions:
 
 ## Gotchas
 
-- `app/scripts/mock-server.mjs` answers `/events?delta=true` with full `summary` events. It never emits `event: delta`. Do not treat a demo PASS as delta coverage.
+- `app/scripts/mock-server.mjs` answers `/events?delta=true&schema=6` with full `summary` events. It never emits `event: delta`. Do not treat a demo PASS as delta coverage.
 - The mock keepalive comment is on a 15s timer. The binary launch shortens `EVENTS_KEEPALIVE_SECS` to 2 so the comment is visible in this drive. The production default remains 15.
 - Delta appends one shell tool-call line to the scratch copy of a rollout. It does not modify `fixtures/sessions`.
 - Sample equality includes every field. A mismatch prints the first differing path and writes the actual body next to the evidence.

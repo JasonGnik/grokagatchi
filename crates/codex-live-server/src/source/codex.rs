@@ -7,7 +7,7 @@ use crate::phrase::describe;
 use crate::procfs::{self, ProcScan};
 use crate::redact::clean;
 use crate::rollout::{self, RolloutSummary};
-use crate::state::{current_activity, derive_state, LastEvent, StateInput};
+use crate::state::{current_activity, turn_state, LastEvent, StateInput, TurnState};
 use crate::time::iso_from_ms;
 use codex_live_types::{
     Agent, Liveness, ProcessInfo, Provider, SessionOrigin, SourceStatus, TokenSource, Tokens,
@@ -156,8 +156,6 @@ struct Candidate<'a> {
     row: &'a ThreadRow,
     parent_id: Option<String>,
     rollout: Option<RolloutSummary>,
-    /// Rollout mtime, ignored when later than `now` (clock skew / fresh checkout).
-    mtime_ms: Option<i64>,
     last_activity_ms: i64,
     live: bool,
     pid: Option<u32>,
@@ -221,15 +219,20 @@ pub fn assemble(
                 .unwrap_or(row.created_ms);
             let fd_pid = procs.live_threads.get(&row.id).copied();
             let quiet_ms = now - last_activity_ms;
-            let live = fd_pid.is_some() || (!procs.available && quiet_ms <= req.subagent_live_ms);
+            let child = parent_of.contains_key(row.id.as_str());
+            let turn = rollout.as_ref().map_or(TurnState::Unknown, |r| r.turn);
+            let live = if child {
+                child_live(turn, fd_pid.is_some(), false, quiet_ms)
+            } else {
+                fd_pid.is_some() || (!procs.available && quiet_ms <= req.subagent_live_ms)
+            };
             Candidate {
                 row,
                 parent_id: parent_of.get(row.id.as_str()).cloned(),
                 rollout,
-                mtime_ms,
                 last_activity_ms,
                 live,
-                pid: fd_pid,
+                pid: fd_pid.filter(|_| live),
             }
         })
         .collect();
@@ -302,7 +305,7 @@ fn apply_pid_file_hints(cands: &mut [Candidate], procs: &ProcScan, req: &Snapsho
     for (pid, cwd) in &procs.pid_file_cwds {
         let best = cands
             .iter_mut()
-            .filter(|c| !c.row.is_subagent && &c.row.cwd == cwd)
+            .filter(|c| c.parent_id.is_none() && !c.row.is_subagent && &c.row.cwd == cwd)
             .max_by_key(|c| c.last_activity_ms);
         if let Some(c) = best {
             if !c.live && req.now_ms - c.last_activity_ms <= req.recent_ms {
@@ -313,7 +316,16 @@ fn apply_pid_file_hints(cands: &mut [Candidate], procs: &ProcScan, req: &Snapsho
     }
 }
 
-/// Spec rule (b): a sub-agent is live if its parent is live and its rollout changed recently.
+// A shared process can retain a finished child's file descriptor. Old
+// rollouts without task markers still get the normal process idle timeout.
+fn child_live(turn: TurnState, held: bool, parent_live: bool, quiet_ms: i64) -> bool {
+    match turn {
+        TurnState::NotStarted | TurnState::Finished => false,
+        TurnState::Open => held || (parent_live && quiet_ms <= 300_000),
+        TurnState::Unknown => held,
+    }
+}
+
 fn propagate_subagent_liveness(cands: &mut [Candidate], req: &SnapshotRequest) {
     loop {
         let live: HashMap<String, Option<u32>> = cands
@@ -326,9 +338,8 @@ fn propagate_subagent_liveness(cands: &mut [Candidate], req: &SnapshotRequest) {
             let Some(parent_pid) = c.parent_id.as_ref().and_then(|p| live.get(p)) else {
                 continue;
             };
-            if c.mtime_ms
-                .is_some_and(|m| req.now_ms - m <= req.subagent_live_ms)
-            {
+            let turn = c.rollout.as_ref().map_or(TurnState::Unknown, |r| r.turn);
+            if child_live(turn, false, true, req.now_ms - c.last_activity_ms) {
                 c.live = true;
                 c.pid = *parent_pid;
                 changed = true;
@@ -351,12 +362,15 @@ fn to_agent(
     let names = bots.resolve(&row.cwd, workspace);
     let quiet_secs = (req.now_ms - c.last_activity_ms).max(0) / 1000;
     let last_event = c.rollout.as_ref().map_or(LastEvent::None, |r| r.last_event);
-    let state = derive_state(StateInput {
-        live: c.live,
-        last_event,
-        quiet_secs,
-        idle_after_secs: req.idle_after_secs,
-    });
+    let state = turn_state(
+        StateInput {
+            live: c.live,
+            last_event,
+            quiet_secs,
+            idle_after_secs: req.idle_after_secs,
+        },
+        c.rollout.as_ref().map_or(TurnState::Unknown, |r| r.turn),
+    );
     let last_text = c.rollout.as_ref().and_then(|r| r.last_text.as_deref());
     let liveness = if c.live {
         Liveness::Live
@@ -385,6 +399,23 @@ fn to_agent(
         .unwrap_or_default();
     let (plain_activity, steps, attention) = describe(Provider::Codex, &observation, state);
 
+    let agent_path = row
+        .agent_path
+        .as_deref()
+        .or_else(|| spawn.and_then(|s| s.agent_path.as_deref()))
+        .map(clean);
+    let git_branch = row.git_branch.as_deref().map(clean);
+    let (display_label, agent_task) = if c.parent_id.is_some() {
+        (
+            None,
+            agent_path.as_deref().and_then(crate::task::agent_task),
+        )
+    } else {
+        (
+            crate::task::session_label(git_branch.as_deref(), names.worktree.as_deref()),
+            None,
+        )
+    };
     Agent {
         id: row.id.clone(),
         parent_id: c.parent_id.clone(),
@@ -422,13 +453,12 @@ fn to_agent(
             .reasoning_effort
             .clone()
             .or_else(|| c.rollout.as_ref().and_then(|r| r.effort.clone())),
-        git_branch: row.git_branch.clone(),
+        git_branch,
+        display_label,
+        agent_task,
         pr_url: None,
         goal: None,
-        agent_path: row
-            .agent_path
-            .clone()
-            .or_else(|| spawn.and_then(|s| s.agent_path.clone())),
+        agent_path,
         depth,
         children,
         last_activity_at: iso_from_ms(c.last_activity_ms),
@@ -467,4 +497,27 @@ fn tokens(row: &ThreadRow, rollout: Option<&RolloutSummary>) -> Tokens {
         }
         .finish(),
     }
+}
+
+#[test]
+fn child_turn_outweighs_shared_fd_and_uses_parent_grace() {
+    use TurnState::*;
+    assert!(!child_live(NotStarted, true, true, 0));
+    assert!(!child_live(Finished, true, true, 0));
+    assert!(child_live(Open, true, false, 900_000));
+    assert!(child_live(Open, false, true, 300_000));
+    assert!(!child_live(Open, false, true, 300_001));
+    assert!(!child_live(Open, false, false, 0));
+    assert_eq!(
+        turn_state(
+            StateInput {
+                live: true,
+                last_event: LastEvent::Reasoning,
+                quiet_secs: 900,
+                idle_after_secs: 120
+            },
+            Open
+        ),
+        codex_live_types::AgentState::Thinking
+    );
 }

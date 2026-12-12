@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+fixture-http = []
+
 [dependencies]
 codex-live-types = { path = "../codex-live-types" }
 serde.workspace = true

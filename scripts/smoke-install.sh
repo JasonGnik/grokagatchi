@@ -458,5 +458,5 @@ if curl -fsS --max-time 2 "http://127.0.0.1:${server_port}/health" >/dev/null 2>
   exit 1
 fi
 
-printf 'smoke: health + summary v5, rerun, status, tunnel flags, permissions, occupied port, bind + checksum refusals, guarded uninstall passed\n'
+printf 'smoke: health + summary v6, rerun, status, tunnel flags, permissions, occupied port, bind + checksum refusals, guarded uninstall passed\n'
 rm -rf "$HOME"

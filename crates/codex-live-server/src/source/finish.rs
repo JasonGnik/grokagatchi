@@ -190,6 +190,8 @@ fn to_agent(
         cwd: row.cwd,
         worktree: names.worktree,
         reasoning_effort: None,
+        display_label: None,
+        agent_task: None,
         git_branch: row.git_branch,
         pr_url: None,
         goal: None,
