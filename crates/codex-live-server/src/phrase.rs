@@ -263,7 +263,7 @@ fn command_from(input: &Value) -> Option<RunLine> {
     runline::parse(&runline::command_blob(input)?)
 }
 
-fn files_from(input: &Value) -> Vec<String> {
+pub(crate) fn files_from(input: &Value) -> Vec<String> {
     let mut out = Vec::new();
     let Some(map) = object(input) else {
         return out;
@@ -319,7 +319,13 @@ fn basename(raw: &str) -> Option<String> {
     {
         return None;
     }
-    if base.starts_with('.') || !base.contains('.') {
+    if base.starts_with('.')
+        || (!base.contains('.')
+            && !matches!(
+                base.as_str(),
+                "Dockerfile" | "Makefile" | "Justfile" | "README"
+            ))
+    {
         return None;
     }
     Some(base)
@@ -436,8 +442,29 @@ fn map_activity(kind: LogKind, text: &str) -> Option<(LogKind, String)> {
         LogKind::Turn if is_ask(text) => Some((LogKind::Ask, "approve".into())),
         LogKind::Tool => map_tool(text),
         LogKind::ToolResult => map_result(text),
-        LogKind::Reasoning | LogKind::Message | LogKind::Tokens | LogKind::Turn => None,
+        LogKind::Message => assistant_step(text).map(|note| (LogKind::Message, note.into())),
+        LogKind::Reasoning | LogKind::Tokens | LogKind::Turn => None,
     }
+}
+
+// A reply may quote a prompt, patch or secret. Emit only recognized actions.
+fn assistant_step(text: &str) -> Option<&'static str> {
+    let text = text.to_ascii_lowercase();
+    let note = [
+        ("tests pass", "Tests passed"),
+        ("tests fail", "Tests failed"),
+        ("running tests", "Running tests"),
+        ("run the tests", "Running tests"),
+        ("checking the diff", "Checking the diff"),
+        ("reviewing", "Reviewing changes"),
+        ("building", "Building the project"),
+        ("verifying", "Verifying changes"),
+        ("investigating", "Investigating the issue"),
+        ("updating", "Updating the implementation"),
+    ];
+    note.iter()
+        .find(|(key, _)| text.contains(key))
+        .map(|(_, label)| *label)
 }
 
 fn is_ask(text: &str) -> bool {
@@ -480,6 +507,11 @@ fn map_tool(text: &str) -> Option<(LogKind, String)> {
     let body = match kind {
         LogKind::Spawn if detail.is_empty() => "a helper".to_string(),
         LogKind::Run => short_command(detail),
+        LogKind::Edit if tool == "apply_patch" => detail
+            .split(", ")
+            .filter_map(basename)
+            .collect::<Vec<_>>()
+            .join(", "),
         _ => detail.to_string(),
     };
     Some((kind, body))

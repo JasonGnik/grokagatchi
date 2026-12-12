@@ -19,7 +19,6 @@ pub const LOG_CAP: usize = 20;
 const DEDUPE_WINDOW_MS: i64 = 5_000;
 const WEEKLY_MINUTES: u64 = 10_080;
 const FIVE_HOUR_MINUTES: u64 = 300;
-const SAFE_ARG_KEYS: &[&str] = &["path", "file_path", "pattern", "query", "url", "workdir"];
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TokenUsage {
@@ -321,7 +320,11 @@ impl Accumulator {
                 let args = str_at(p, &["arguments"]).unwrap_or_default();
                 let parsed = serde_json::from_str::<Value>(args).unwrap_or(Value::Null);
                 self.observation.note_tool(Provider::Codex, name, &parsed);
-                let text = tool_text(name, &function_args_summary(args));
+                let text = if crate::runline::is_shell_tool(name) {
+                    shell_line(&crate::runline::command_blob(&parsed).unwrap_or_default())
+                } else {
+                    clean(&crate::runline::tool_line(name, &parsed))
+                };
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
             }
@@ -500,29 +503,6 @@ fn command_text(cmd: Option<&Value>) -> String {
         }
         _ => String::new(),
     }
-}
-
-/// Only command-like or path-like argument keys are shown; free text such as `prompt`,
-/// `message` or `input` (which can carry prompts for sub-agents) is never included.
-fn function_args_summary(args: &str) -> String {
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(args) else {
-        return String::new();
-    };
-    for key in ["command", "cmd"] {
-        let cmd = command_text(map.get(key));
-        if !cmd.is_empty() {
-            return cmd;
-        }
-    }
-    SAFE_ARG_KEYS
-        .iter()
-        .filter_map(|k| {
-            map.get(*k)
-                .and_then(Value::as_str)
-                .map(|v| format!("{k}={v}"))
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// For apply_patch-style inputs, list touched files only.

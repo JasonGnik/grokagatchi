@@ -10,6 +10,19 @@ use codex_live_types::{
 };
 use std::collections::{BTreeMap, HashSet};
 
+fn scratch(cwd: &str) -> bool {
+    [
+        "/tmp",
+        "/var/tmp",
+        "/private/tmp",
+        "/private/var/tmp",
+        "/var/folders",
+        "/private/var/folders",
+    ]
+    .iter()
+    .any(|root| std::path::Path::new(cwd).starts_with(root))
+}
+
 pub fn build_summary(
     sources: &[Box<dyn SessionSource>],
     req: &SnapshotRequest,
@@ -38,6 +51,24 @@ pub fn build_summary(
     limits.sort_by_key(|a| std::cmp::Reverse(a.0));
     if let Some((at, limit)) = limits.first() {
         rate = Some((*at, limit.clone()));
+    }
+    agents.retain(|a| a.source == SessionOrigin::Cloud || !scratch(&a.cwd));
+    let ids: HashSet<_> = agents.iter().map(|a| a.id.clone()).collect();
+    for agent in &mut agents {
+        agent.children.retain(|id| ids.contains(id));
+        if agent.parent_id.as_ref().is_some_and(|id| !ids.contains(id)) {
+            agent.parent_id = None;
+            agent.depth = 0;
+        }
+        // Final common boundary for local and cloud sources, including SSE.
+        for line in &mut agent.recent_log {
+            let limit = if agent.source == SessionOrigin::Cloud {
+                220
+            } else {
+                crate::redact::MAX_TEXT_CHARS
+            };
+            line.text = crate::redact::truncate(&crate::redact::redact(&line.text), limit);
+        }
     }
     agents.sort_by(|a, b| {
         b.last_activity_ms
@@ -255,6 +286,16 @@ mod tests {
             children: vec![],
             last_activity_at: iso_from_ms(ms),
             last_activity_ms: ms,
+        }
+    }
+
+    #[test]
+    fn scratch_roots_are_component_bounded() {
+        for path in ["/tmp", "/var/tmp/agent", "/private/tmp/x"] {
+            assert!(scratch(path));
+        }
+        for path in ["/tmp-project", "/workspace/tmp", "/workspace/design-studio"] {
+            assert!(!scratch(path));
         }
     }
 

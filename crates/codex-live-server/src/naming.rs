@@ -14,6 +14,7 @@ struct BotStyle {
 }
 
 const BOT_NAMES: &[(&str, &str)] = &[
+    ("design-studio", "Design Studio"),
     ("career-agent", "Career Agent"),
     ("redwood-rag", "Redwood RAG"),
     ("redwood-rag-work", "Redwood RAG"),
@@ -123,10 +124,11 @@ impl BotMap {
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| cwd.to_string());
+        let style = self.folders.get(&bot);
         BotName {
-            bot,
+            bot: style.map_or(bot, |s| s.name.clone()),
             worktree: None,
-            color: None,
+            color: style.and_then(|s| s.color.clone()),
         }
     }
 

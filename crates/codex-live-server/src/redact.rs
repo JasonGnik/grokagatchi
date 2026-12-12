@@ -9,7 +9,11 @@ pub const MAX_TEXT_CHARS: usize = 80;
 
 static RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     [
-        (r"(?i)\bBearer\s+[A-Za-z0-9._~+/=\-]+", "Bearer [REDACTED]"),
+        (r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*", "[REDACTED]"),
+        (r"(?i)\S*(?:auth\.json|oauth_creds\.json|google_accounts\.json|\.codex[/\\]auth|\.aws[/\\]credentials|\.env(?:\.\w+)?\b|\.netrc|\.npmrc|\.ssh[/\\]|credentials\.json|id_rsa|id_ed25519|\.pem\b)\S*", "[REDACTED]"),
+        (r#"(?is)\b(?:api[-_ ]?key|password|passwd|private[-_ ]?key|secret|access[-_ ]?token|refresh[-_ ]?token|credentials?)["']?\s*(?:[:=]|\bis\b|\s)\s*.*"#, "[REDACTED]"),
+        (r"(?m)\b[A-Z][A-Z0-9_]{2,}\s*=\s*.+", "[REDACTED]"),
+        (r"(?i)\bBearer\s+\S+", "Bearer [REDACTED]"),
         (
             r#"(?i)\bauthorization\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+(?:\s+\S+)?)"#,
             "Authorization: [REDACTED]",
@@ -54,6 +58,7 @@ static RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
             r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@",
             "${1}",
         ),
+        (r"(?i)\btoken\s+(?:is\s+)?[a-z0-9_.+/=\-]+(?:\s|$)", "token [REDACTED] "),
         (r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", "[EMAIL]"),
     ]
     .into_iter()

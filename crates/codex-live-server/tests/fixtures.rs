@@ -481,3 +481,61 @@ fn committed_samples_are_current() {
         );
     }
 }
+
+#[tokio::test]
+async fn summary_shows_actions_without_arguments_outputs_or_credentials() {
+    use serde_json::json;
+    let sessions = tempfile::tempdir().unwrap();
+    let name = format!("rollout-2026-12-04T15-41-43-{PARENT}.jsonl");
+    let mut body = fs::read_to_string(repo().join("fixtures/sessions").join(&name)).unwrap();
+    let shell = |cmd: &str| json!({"type":"function_call","name":"exec_command","arguments":json!({"cmd":cmd}).to_string()});
+    for payload in [
+        shell("cd app && npm run build -- --password HIDDEN1"),
+        shell("API_KEY=HIDDEN2 git -C /workspace status"),
+        shell("cargo test -- --token HIDDEN3"),
+        json!({"type":"function_call_output","output":"Bearer HIDDEN4"}),
+        json!({"type":"custom_tool_call","name":"apply_patch","input":"*** Update File: src/panel.ts\n+HIDDEN5"}),
+        json!({"type":"function_call","name":"read_file","arguments":json!({"path":"/tmp/.codex/auth.json"}).to_string()}),
+        json!({"type":"message","role":"user","content":[{"type":"text","text":"HIDDEN6"}]}),
+        json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"Tests passed. password: HIDDEN7"}]}),
+    ] {
+        body.push_str(&json!({"timestamp":"2026-12-04T21:49:58.000Z","type":"response_item","payload":payload}).to_string());
+        body.push('\n');
+    }
+    for message in [
+        "Bearer HIDDEN8",
+        "password='HIDDEN9 with spaces'",
+        "-----BEGIN PRIVATE KEY-----\nHIDDEN10",
+        "MY_SECRET=HIDDEN11",
+        "sk-proj-HIDDEN12",
+        "ghp_HIDDEN13",
+        "/tmp/.env.local",
+    ] {
+        body.push_str(&json!({"timestamp":"2026-12-04T21:49:59.000Z","type":"event_msg","payload":{"type":"stream_error","message":message}}).to_string());
+        body.push('\n');
+    }
+    fs::write(sessions.path().join(name), body).unwrap();
+    let mut cfg = Config::parse_from(["codex-live-server"]);
+    cfg.now_ms = Some(NOW_MS);
+    let proc = empty_proc();
+    let src = source(Some(proc.path().into()), Some(sessions.path().into()));
+    let (status, _, wire) = get(AppState::new(cfg, vec![Box::new(src)]), "/summary").await;
+    assert_eq!(status, 200);
+    let summary: Summary = serde_json::from_str(&wire).unwrap();
+    let log = &agent(&summary, PARENT).recent_log;
+    for action in [
+        "Ran npm run build",
+        "Ran git status",
+        "Ran cargo test",
+        "panel.ts",
+        "Tests passed",
+    ] {
+        assert!(
+            log.iter().any(|line| line.text.contains(action)),
+            "missing {action}: {log:?}"
+        );
+    }
+    for forbidden in ["HIDDEN", "auth.json", ".env.local", "PRIVATE KEY"] {
+        assert!(!wire.contains(forbidden), "leaked {forbidden}");
+    }
+}

@@ -1,7 +1,7 @@
 //! Shell-command boundary.
 //!
 //! A command line is free text. The only value that may leave this module for the feed is a
-//! [`RunLine`]: an allowlisted program and, optionally, one allowlisted subcommand. Both words
+//! [`RunLine`]: an allowlisted program and, optionally, an allowlisted action. Both parts
 //! are `'static` copies from the tables below. Argument text is never copied.
 //!
 //! [`feed_text`] is the only function that turns a command string into feed text. Callers that
@@ -29,7 +29,7 @@ pub struct RunLine {
 }
 
 impl RunLine {
-    /// `Ran curl` or `Ran git test`. Both words are allowlist literals.
+    /// `Ran curl` or `Ran git test`. Both parts are allowlist literals.
     pub fn display(self) -> String {
         match self.sub {
             Some(sub) => format!("Ran {} {}", self.program.as_str(), sub.as_str()),
@@ -75,6 +75,13 @@ const PROGRAMS: &[(&str, &[&str])] = &[
             "clone",
             "init",
             "rev-parse",
+            "ls-files",
+            "grep",
+            "restore",
+            "worktree",
+            "reset",
+            "tag",
+            "remote",
             "test",
         ],
     ),
@@ -86,6 +93,30 @@ const PROGRAMS: &[(&str, &[&str])] = &[
     ("node", &["test"]),
     ("make", &["test", "check", "build"]),
     ("curl", &[]),
+    ("ls", &[]),
+    ("rg", &[]),
+    ("grep", &[]),
+    ("find", &[]),
+    ("cat", &[]),
+    ("sed", &[]),
+    ("head", &[]),
+    ("tail", &[]),
+    ("awk", &[]),
+    ("wc", &[]),
+    ("pwd", &[]),
+    ("diff", &[]),
+    ("mkdir", &[]),
+    ("cp", &[]),
+    ("mv", &[]),
+    ("rustup", &["show"]),
+    ("tsc", &[]),
+    ("eslint", &[]),
+    ("vite", &["build"]),
+    ("uv", &["run", "sync"]),
+    ("ruff", &["check", "format"]),
+    ("cmake", &[]),
+    ("bash", &[]),
+    ("sh", &[]),
     ("go", &["test", "build", "vet", "fmt"]),
     ("vitest", &[]),
     ("jest", &[]),
@@ -108,6 +139,12 @@ pub fn parse(command: &str) -> Option<RunLine> {
     let peeled = peel_wrappers(command);
     let tokens = split_tokens(&peeled);
     let tokens = skip_assignments(&tokens);
+    let tokens =
+        if tokens.first().is_some_and(|s| s == "cd") && tokens.get(2).is_some_and(|s| s == "&&") {
+            skip_assignments(&tokens[3..])
+        } else {
+            tokens
+        };
     interpret(tokens)
 }
 
@@ -136,8 +173,8 @@ pub fn feed_text(raw: &str) -> String {
         .unwrap_or_else(|| "Ran a command".to_string())
 }
 
-/// Log text for a tool call. Shell commands go through [`feed_text`]. Other tools keep the
-/// tool name and drop the argument object.
+/// Log text for a tool call. Shell commands go through [`feed_text`]. Other tools keep only
+/// their name and validated file basenames.
 pub fn tool_line(name: &str, input: &Value) -> String {
     if is_shell_tool(name) {
         if let Some(cmd) = command_blob(input) {
@@ -146,7 +183,12 @@ pub fn tool_line(name: &str, input: &Value) -> String {
             }
         }
     }
-    name.to_string()
+    let files = crate::phrase::files_from(input);
+    if files.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}: {}", files.join(", "))
+    }
 }
 
 pub fn is_shell_tool(name: &str) -> bool {
@@ -204,8 +246,22 @@ fn interpret(tokens: &[String]) -> Option<RunLine> {
         }
     }
     let program = lookup_program(&key)?;
-    let sub = tokens
-        .get(1)
+    let args = &tokens[1..];
+    let args = if key == "git" && args.first().is_some_and(|s| s == "-C") {
+        args.get(2..).unwrap_or_default()
+    } else {
+        args
+    };
+    if args.first().is_some_and(|s| s == "run") {
+        if let Some(task) = args.get(1).and_then(|task| script(program, task)) {
+            return Some(RunLine {
+                program,
+                sub: Some(task),
+            });
+        }
+    }
+    let sub = args
+        .first()
         .and_then(|token| lookup_sub(program, &program_key(token)));
     Some(RunLine { program, sub })
 }
@@ -216,13 +272,12 @@ fn accept_ran_line(text: &str) -> Option<RunLine> {
         return None;
     }
     let program = lookup_program(parts.next()?)?;
-    let sub = match parts.next() {
-        Some(token) => Some(lookup_sub(program, token)?),
-        None => None,
+    let sub = match (parts.next(), parts.next()) {
+        (None, None) => None,
+        (Some(token), None) => Some(lookup_sub(program, token)?),
+        (Some("run"), Some(task)) if parts.next().is_none() => Some(script(program, task)?),
+        _ => return None,
     };
-    if parts.next().is_some() {
-        return None;
-    }
     Some(RunLine { program, sub })
 }
 
@@ -231,6 +286,23 @@ fn lookup_program(name: &str) -> Option<SafeWord> {
         .iter()
         .find(|(program, _)| program.eq_ignore_ascii_case(name))
         .map(|(program, _)| SafeWord(program))
+}
+
+fn script(program: SafeWord, task: &str) -> Option<SafeWord> {
+    if !matches!(program.as_str(), "npm" | "pnpm" | "bun" | "yarn") {
+        return None;
+    }
+    [
+        "run build",
+        "run test",
+        "run lint",
+        "run typecheck",
+        "run dev",
+        "run check",
+    ]
+    .into_iter()
+    .find(|name| name.strip_prefix("run ") == Some(task))
+    .map(SafeWord)
 }
 
 fn lookup_sub(program: SafeWord, token: &str) -> Option<SafeWord> {

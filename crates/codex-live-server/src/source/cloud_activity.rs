@@ -283,142 +283,19 @@ fn command_from(args: Option<&Value>) -> Option<String> {
 
 /// Allowlisted program and one allowlisted subcommand. Argument text is not copied.
 fn ran_line(command: &str) -> String {
-    let peeled = peel_shell(command);
-    let tokens = split_tokens(&peeled);
-    let tokens = skip_assignments(&tokens);
-    let Some(program_token) = tokens.first() else {
-        return "Ran a command".to_string();
+    let Some(run) = crate::runline::parse(command) else {
+        return "Ran a command".into();
     };
-    let Some(program) = lookup_program(&program_key(program_token)) else {
-        return "Ran a command".to_string();
-    };
-    let sub = tokens
-        .get(1)
-        .and_then(|token| lookup_sub(program, &program_key(token)));
-    if is_test(program, sub) {
-        return "Running tests".to_string();
+    let program = run.program.as_str();
+    let sub = run.sub.map(|word| word.as_str());
+    if matches!(program, "pytest" | "vitest" | "jest") || matches!(sub, Some("test" | "nextest")) {
+        return "Running tests".into();
     }
-    if program == "cargo" && sub == Some("build") {
-        return "Running cargo build".to_string();
+    match (program, sub) {
+        ("cargo", Some("build")) => "Running cargo build".into(),
+        ("cargo", Some("check")) => "Running cargo check".into(),
+        _ => run.display(),
     }
-    if program == "cargo" && sub == Some("check") {
-        return "Running cargo check".to_string();
-    }
-    match sub {
-        Some(sub) => format!("Ran {program} {sub}"),
-        None => format!("Ran {program}"),
-    }
-}
-
-fn is_test(program: &str, sub: Option<&str>) -> bool {
-    matches!(program, "pytest" | "vitest" | "jest")
-        || matches!(
-            (program, sub),
-            ("cargo", Some("test" | "nextest"))
-                | ("npm" | "pnpm" | "yarn" | "bun" | "go", Some("test"))
-        )
-}
-
-const PROGRAMS: &[(&str, &[&str])] = &[
-    (
-        "cargo",
-        &["test", "nextest", "check", "build", "clippy", "fmt", "run"],
-    ),
-    ("npm", &["test", "run", "ci", "install"]),
-    ("pnpm", &["test", "run", "install"]),
-    ("yarn", &["test", "run"]),
-    ("bun", &["test", "run"]),
-    ("git", &["status", "diff", "add", "commit", "push"]),
-    ("pytest", &[]),
-    ("go", &["test", "build"]),
-    ("vitest", &[]),
-    ("jest", &[]),
-    ("node", &[]),
-    ("python", &[]),
-    ("python3", &[]),
-];
-
-fn lookup_program(name: &str) -> Option<&'static str> {
-    PROGRAMS
-        .iter()
-        .find(|(program, _)| program.eq_ignore_ascii_case(name))
-        .map(|(program, _)| *program)
-}
-
-fn lookup_sub(program: &str, token: &str) -> Option<&'static str> {
-    PROGRAMS
-        .iter()
-        .find(|(name, _)| *name == program)
-        .and_then(|(_, subs)| {
-            subs.iter()
-                .find(|sub| sub.eq_ignore_ascii_case(token))
-                .copied()
-        })
-}
-
-fn program_key(token: &str) -> String {
-    let token = token.trim().trim_matches(['"', '\'']);
-    let base = token.rsplit(['/', '\\']).next().unwrap_or(token);
-    base.strip_suffix(".exe")
-        .unwrap_or(base)
-        .to_ascii_lowercase()
-}
-
-fn peel_shell(input: &str) -> String {
-    let tokens = split_tokens(input.trim());
-    let Some(first) = tokens.first() else {
-        return input.to_string();
-    };
-    if !matches!(program_key(first).as_str(), "bash" | "sh" | "zsh" | "dash") {
-        return input.trim().to_string();
-    }
-    let Some(idx) = tokens
-        .iter()
-        .position(|token| matches!(token.as_str(), "-c" | "-lc" | "-ic"))
-    else {
-        return input.trim().to_string();
-    };
-    let script = tokens[idx + 1..].join(" ");
-    if script.trim().is_empty() {
-        input.trim().to_string()
-    } else {
-        script
-    }
-}
-
-fn skip_assignments(tokens: &[String]) -> &[String] {
-    let mut i = 0;
-    while i < tokens.len() && tokens[i].contains('=') && !tokens[i].starts_with('-') {
-        let name = tokens[i].split('=').next().unwrap_or("");
-        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            break;
-        }
-        i += 1;
-    }
-    &tokens[i..]
-}
-
-fn split_tokens(input: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut buf = String::new();
-    let mut quote = None;
-    for c in input.chars() {
-        match quote {
-            Some(q) if c == q => quote = None,
-            Some(_) => buf.push(c),
-            None if c == '"' || c == '\'' => quote = Some(c),
-            None if c.is_whitespace() => {
-                if !buf.is_empty() {
-                    out.push(std::mem::take(&mut buf));
-                }
-            }
-            None => buf.push(c),
-        }
-    }
-    if !buf.is_empty() {
-        out.push(buf);
-    }
-    out
 }
 
 /// Commit subjects from a GitHub commits payload. The message body is dropped.
@@ -470,6 +347,9 @@ pub fn pr_title(body: &Value) -> Option<String> {
 fn safe_line(text: &str, max: usize) -> Option<String> {
     let line = text.lines().next().unwrap_or("").trim();
     if line.is_empty() || line.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    if crate::redact::redact(line) != line {
         return None;
     }
     let lower = line.to_ascii_lowercase();
@@ -658,7 +538,7 @@ mod tests {
         assert_eq!(build, "Running cargo build");
         assert!(!build.contains(LEAK));
         let npm = ran_line("npm run build -- PROMPT_LEAK");
-        assert_eq!(npm, "Ran npm run");
+        assert_eq!(npm, "Ran npm run build");
         assert!(!npm.contains(LEAK));
     }
 
