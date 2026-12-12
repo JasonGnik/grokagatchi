@@ -397,7 +397,7 @@ fn to_agent(
         state,
         status: state.as_status().to_string(),
         current_activity: current_activity(state, last_event, last_text, quiet_secs),
-        task_summary: None,
+        task_summary: row.task_summary.clone(),
         plain_activity,
         steps,
         attention,

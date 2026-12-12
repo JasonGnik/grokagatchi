@@ -81,7 +81,7 @@ pub fn current_activity(
     }
 }
 
-/// Shell lines are a [`crate::runline::RunLine`] display. Other tool labels stay
+/// Shell lines keep their redacted command. Other tool labels stay
 /// `running {label}` and still pass through [`crate::redact::clean`].
 fn working_line(text: &str) -> String {
     let body = text.trim();

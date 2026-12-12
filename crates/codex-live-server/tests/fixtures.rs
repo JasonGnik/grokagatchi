@@ -227,13 +227,13 @@ fn pending_tool_call_makes_agent_working_end_to_end() {
     ));
     let p = agent(&s, PARENT);
     assert_eq!(p.state, AgentState::Working);
-    assert_eq!(p.current_activity, "Ran cargo test");
+    assert_eq!(p.current_activity, "Ran cargo test --workspace");
     assert_eq!(p.plain_activity, "Running tests");
     assert!(p.steps.is_empty());
     assert_eq!(p.attention, codex_live_types::Attention::None);
     let last = p.recent_log.last().unwrap();
     assert_eq!(last.kind, codex_live_types::LogKind::Run);
-    assert_eq!(last.text, "Ran cargo test");
+    assert_eq!(last.text, "Ran cargo test --workspace");
     assert!(!last.text.contains("shell:"));
     assert!(!last.text.contains("GITHUB"));
     assert!(!serde_json::to_string(&s).unwrap().contains("abc123"));
@@ -483,7 +483,7 @@ fn committed_samples_are_current() {
 }
 
 #[tokio::test]
-async fn summary_shows_actions_without_arguments_outputs_or_credentials() {
+async fn summary_shows_actions_without_outputs_or_credentials() {
     use serde_json::json;
     let sessions = tempfile::tempdir().unwrap();
     let name = format!("rollout-2026-12-04T15-41-43-{PARENT}.jsonl");
@@ -525,7 +525,7 @@ async fn summary_shows_actions_without_arguments_outputs_or_credentials() {
     let log = &agent(&summary, PARENT).recent_log;
     for action in [
         "Ran npm run build",
-        "Ran git status",
+        "Ran git -C /workspace status",
         "Ran cargo test",
         "panel.ts",
         "Tests passed",
@@ -541,7 +541,7 @@ async fn summary_shows_actions_without_arguments_outputs_or_credentials() {
 }
 
 #[test]
-fn thread_titles_cannot_affect_task_summaries() {
+fn only_sanitized_thread_goals_enter_task_summaries() {
     let proc = empty_proc();
     let tmp = tempfile::tempdir().unwrap();
     let mut src = source(Some(proc.path().into()), None);
@@ -550,7 +550,7 @@ fn thread_titles_cannot_affect_task_summaries() {
     src.db_path = db.clone();
     let conn = rusqlite::Connection::open(db).unwrap();
     let hostile = [
-        "PRIVATE_PROSE_CANARY",
+        "You are implementing task CL-19 (sessions pass) in /workspace/codex-big-build. PRIVATE_PROSE_CANARY",
         "API_KEY=HIDDEN_VALUE",
         "Bearer HIDDEN_TOKEN",
         "ghp_HIDDEN_ACCOUNT",
@@ -562,12 +562,16 @@ fn thread_titles_cannot_affect_task_summaries() {
         .unwrap();
     drop(conn);
     let changed = summarize(src);
-    let baseline = summarize(source(Some(proc.path().into()), None));
+    let wire = serde_json::to_string(&changed).unwrap();
     assert!(!changed.agents.is_empty());
-    assert!(changed == baseline);
+    assert!(
+        !wire.contains("PRIVATE_PROSE_CANARY")
+            && !wire.contains("HIDDEN")
+            && !wire.contains("auth.json")
+    );
     for run in changed.agents {
         let label = run.task_summary.unwrap();
-        assert!(!label.is_empty() && label.chars().count() <= 80 && !label.contains('\n'));
+        assert_eq!(label, "task CL-19 (sessions pass)");
     }
 }
 
@@ -584,4 +588,71 @@ async fn delta_stream_supports_legacy_and_current_desktops() {
         assert_eq!(s.schema_version, version);
         assert!(s.agents.iter().all(|a| a.task_summary.is_some()));
     }
+}
+
+#[test]
+fn untitled_subagent_uses_its_latest_concrete_action() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let mut src = source(None, Some(dir.path().into()));
+    let db = dir.path().join("threads.sqlite");
+    fs::copy(&src.db_path, &db).unwrap();
+    src.db_path = db.clone();
+    let name = format!("rollout-2026-12-04T15-41-43-{EPICURUS}.jsonl");
+    let conn = rusqlite::Connection::open(db).unwrap();
+    conn.execute(
+        "UPDATE threads SET title = '', rollout_path = ?1 WHERE id = ?2",
+        [&name, EPICURUS],
+    )
+    .unwrap();
+    drop(conn);
+    let mut events = String::new();
+    for (name, args) in [
+        (
+            "shell",
+            json!({"command":["bash","-lc","cd /workspace/project && cargo test -p codex-live-server"]}),
+        ),
+        (
+            "exec_command",
+            json!({"cmd":"git push origin codex/big-build"}),
+        ),
+        ("read_file", json!({"path":"src/summary.rs"})),
+        (
+            "grep",
+            json!({"pattern":"friends_authorize","path":"/workspace/project/app/src"}),
+        ),
+        (
+            "spawn_agent",
+            json!({"nickname":"Ada","message":"PRIVATE_PROMPT"}),
+        ),
+        ("edit", json!({"files":["src/rollout.rs","src/phrase.rs"]})),
+    ] {
+        events.push_str(&json!({"timestamp":"2026-12-04T21:49:58.000Z","type":"response_item","payload":{"type":"function_call","name":name,"arguments":args.to_string()}}).to_string());
+        events.push('\n');
+    }
+    fs::write(dir.path().join(name), events).unwrap();
+    let summary = summarize(src);
+    let child = agent(&summary, EPICURUS);
+    assert_eq!(
+        child.task_summary.as_deref(),
+        Some("Edited rollout.rs, phrase.rs")
+    );
+    assert_eq!(
+        child
+            .recent_log
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Ran cargo test -p codex-live-server",
+            "Ran git push origin codex/big-build",
+            "Read summary.rs",
+            "Searched \"friends_authorize\" in app/src",
+            "Spawned Ada",
+            "Edited rollout.rs, phrase.rs",
+        ]
+    );
+    assert!(!serde_json::to_string(child)
+        .unwrap()
+        .contains("PRIVATE_PROMPT"));
 }

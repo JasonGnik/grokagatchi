@@ -325,7 +325,7 @@ impl Accumulator {
                 let text = if crate::runline::is_shell_tool(name) {
                     shell_line(&crate::runline::command_blob(&parsed).unwrap_or_default())
                 } else {
-                    clean(&crate::runline::tool_line(name, &parsed))
+                    crate::redact::log_line(&crate::runline::tool_line(name, &parsed))
                 };
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
@@ -337,7 +337,13 @@ impl Accumulator {
                 let text = if name == "exec" {
                     exec::summary(input)
                 } else {
-                    tool_text(name, &patch_files(input).collect::<Vec<_>>().join(", "))
+                    tool_text(
+                        name,
+                        &patch_files(input)
+                            .filter_map(crate::phrase::basename)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    )
                 };
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
@@ -482,7 +488,7 @@ fn parse_rate_limits(rl: &Value, observed_at: &str) -> RateLimits {
 }
 
 fn shell_line(command: &str) -> String {
-    clean(&format!("shell: {}", crate::runline::feed_text(command)))
+    format!("shell: {}", crate::runline::feed_text(command))
 }
 
 fn tool_text(name: &str, detail: &str) -> String {
@@ -500,13 +506,7 @@ fn tool_text(name: &str, detail: &str) -> String {
 fn command_text(cmd: Option<&Value>) -> String {
     match cmd {
         Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(parts)) => {
-            let parts: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
-            match parts.as_slice() {
-                [_, flag, script] if matches!(*flag, "-c" | "-lc" | "-ic") => script.to_string(),
-                _ => parts.join(" "),
-            }
-        }
+        Some(Value::Array(parts)) => crate::runline::flatten_argv(parts),
         _ => String::new(),
     }
 }
@@ -656,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_exec_reaches_recent_activity_without_arguments() {
+    fn custom_exec_shows_flags_and_file_names() {
         let inputs = [
             "await eval(load(''))(`cargo test --workspace`)",
             "text(await tools.apply_patch(`*** Begin Patch\n*** Update File: backend/src/x.py\n+FAKESECRET\n*** Add File: src/y.rs\n*** End Patch`))",
@@ -676,8 +676,8 @@ mod tests {
                 .map(|e| (e.kind, e.text.as_str()))
                 .collect::<Vec<_>>(),
             [
-                (LogKind::Run, "Ran cargo test"),
-                (LogKind::Edit, "x.py, y.rs"),
+                (LogKind::Run, "Ran cargo test --workspace"),
+                (LogKind::Edit, "Edited x.py, y.rs"),
                 (LogKind::Run, "Checked a running command"),
                 (LogKind::Read, "Viewed an image"),
             ]
@@ -715,9 +715,7 @@ mod tests {
         let entry = s.log.last().unwrap();
         assert_eq!(entry.kind, LogKind::Message);
         assert!(entry.text.chars().count() <= 80);
-        assert!(entry
-            .text
-            .starts_with("Done. Pushed with token gh_[REDACTED]"));
+        assert!(entry.text.starts_with("Done. Pushed with [REDACTED]"));
         assert_eq!(s.last_event, LastEvent::AssistantMessage);
     }
 
@@ -813,7 +811,7 @@ mod tests {
             "response_item",
             json!({"type": "custom_tool_call", "name": "apply_patch", "call_id": "p", "input": "*** Begin Patch\n*** Update File: src/main.rs\n+let key = \"sk-secret\";\n*** Add File: README.md\n*** End Patch"}),
         )]);
-        assert_eq!(s.log[0].text, "apply_patch: src/main.rs, README.md");
+        assert_eq!(s.log[0].text, "apply_patch: main.rs, README.md");
     }
 
     #[test]

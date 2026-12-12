@@ -208,7 +208,7 @@ con.commit()
         summary
             .agents
             .iter()
-            .any(|agent| agent.current_activity == "Ran git test"),
+            .any(|agent| agent.current_activity == "Ran git test -- [REDACTED]"),
         "current_activity did not reduce to the run line"
     );
 }

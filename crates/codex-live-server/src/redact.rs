@@ -1,76 +1,68 @@
-//! Second layer for free text. Shell commands are reduced to a [`crate::runline::RunLine`]
-//! before they get here. Every other free-text string that leaves the server goes through
-//! [`clean`], and a run line is passed through `clean` again on the way out.
-
+//! Shared boundary for activity text. Match secrets before shortening or clipping text.
 use regex::Regex;
 use std::sync::LazyLock;
 
 pub const MAX_TEXT_CHARS: usize = 80;
+pub const LOG_LIMIT: usize = 116;
 
-static RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+static RULES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
-        (r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*", "[REDACTED]"),
-        (r"(?i)\S*(?:auth\.json|oauth_creds\.json|google_accounts\.json|\.codex[/\\]auth|\.aws[/\\]credentials|\.env(?:\.\w+)?\b|\.netrc|\.npmrc|\.ssh[/\\]|credentials\.json|id_rsa|id_ed25519|\.pem\b)\S*", "[REDACTED]"),
-        (r#"(?is)\b(?:api[-_ ]?key|password|passwd|private[-_ ]?key|secret|access[-_ ]?token|refresh[-_ ]?token|credentials?)["']?\s*(?:[:=]|\bis\b|\s)\s*.*"#, "[REDACTED]"),
-        (r"(?m)\b[A-Z][A-Z0-9_]{2,}\s*=\s*.+", "[REDACTED]"),
-        (r"(?i)\bBearer\s+\S+", "Bearer [REDACTED]"),
-        (
-            r#"(?i)\bauthorization\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+(?:\s+\S+)?)"#,
-            "Authorization: [REDACTED]",
-        ),
-        (r"\bsk-[A-Za-z0-9_\-]{6,}", "sk-[REDACTED]"),
-        (r"\bsk_(?:live|test)_[A-Za-z0-9]{6,}", "sk_[REDACTED]"),
-        (r"(?i)\bxai-[A-Za-z0-9_\-]{8,}", "xai-[REDACTED]"),
-        (r"\bAIza[0-9A-Za-z_\-]{16,}", "AIza[REDACTED]"),
-        (r"\bhf_[A-Za-z0-9]{8,}", "hf_[REDACTED]"),
-        (r"\bglpat-[A-Za-z0-9_\-]{8,}", "glpat-[REDACTED]"),
-        (
-            r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
-            "[JWT]",
-        ),
-        (r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{6,}", "gh_[REDACTED]"),
-        (r"\bgithub_pat_[A-Za-z0-9_]{6,}", "github_pat_[REDACTED]"),
-        (r"\bxox[abprs]-[A-Za-z0-9\-]{6,}", "xox-[REDACTED]"),
-        (r"\bAKIA[0-9A-Z]{16}\b", "AKIA[REDACTED]"),
-        (
-            r"(?i)\b(X-Amz-(?:Signature|Credential|Security-Token))=[^&\s]+",
-            "${1}=[REDACTED]",
-        ),
-        (
-            r#"(?i)\b([A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PAT|AUTH|SIGNATURE|CREDENTIAL))("?)\s*([=:])\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
-            "${1}${2}${3}[REDACTED]",
-        ),
-        (r"(?i)\b(--?(?:password|token|api-key|key|secret))[ =]\S+", "${1} [REDACTED]"),
-        (r"(?i)(-u\s*)(\S*:\S+)", "${1}[REDACTED]"),
-        (
-            r"(?i)\bmysql(?:dump)?\b[^\n]*?-p(?:\S+|\s+\S+)?",
-            "mysql -p [REDACTED]",
-        ),
-        (
-            r"(?i)\bdocker\s+login\b[^\n]*",
-            "docker login [REDACTED]",
-        ),
-        (
-            r"(?i)\bsshpass\s+-p(?:\S+|\s+\S+)",
-            "sshpass -p [REDACTED]",
-        ),
-        (
-            r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@",
-            "${1}",
-        ),
-        (r"(?i)\btoken\s+(?:is\s+)?[a-z0-9_.+/=\-]+(?:\s|$)", "token [REDACTED] "),
-        (r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", "[EMAIL]"),
-    ]
-    .into_iter()
-    .map(|(re, rep)| (Regex::new(re).expect("valid redaction regex"), rep))
-    .collect()
+        // Consume whole credentials before matching smaller shapes inside them.
+        r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*",
+        r#"(?i)\bauthorization["']?\s*[:=]\s*.*"#,
+        r#"(?i)\b(?:docker\s+login|mysql(?:dump)?|sshpass)\b[^\n]*"#,
+        r#"(?i)(?:-u|--user)\s*(?:"[^"]*:[^"]*"|'[^']*:[^']*'|\S*:\S+)"#,
+        r#"(?i)(?:\b[a-z][a-z0-9+.-]*://[^\s"'<>]*[@?]|\S+:[^\s/]+@|[?&](?:token|access_token|sig|signature|x-(?:amz|goog)-[\w-]+)=)[^\s"'<>]*"#,
+        r#"(?ix)--?(?:password|token|api[-_]key|key|secret|access-token)(?:\s+|=)\s*(?:bearer\s+)?
+          (?:"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)|(?:\\.|[^\s])+)"#,
+        r#"(?ix)
+          (?:
+            \b(?:[\w-]*(?:key|token|secret|password|passwd|pat|auth|signature|credentials?)|private\skey|api\skey)["']?\s*[:=]
+            | \b(?-i:[A-Z_][A-Z0-9_]*)\s*=
+            | \b(?:bearer|password|passwd|api[-_\s]?key|secret|(?:access[-_\s]?|refresh[-_\s]?)?token|private[-_\s]?key|credentials?)\s+(?:is\s+)?
+          )\s*(?:bearer\s+)?
+          (?:"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)|(?:\\.|[^\s])+)"#,
+        r"(?i)\S*(?:auth\.json|oauth_creds\.json|google_accounts\.json|\.codex[/\\]auth|\.env[\w.-]*|\.netrc|\.npmrc|\.ssh\b|[/\\]credentials\b|\bcredentials(?:\.json|[/\\])|id_rsa|id_ed25519|\.pem\b)\S*",
+        r"eyJ[\w-]*\.[\w-]+\.[\w.-]+",
+    ].into_iter().map(|s| Regex::new(s).expect("valid secret pattern")).collect()
 });
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?x)
+          \b(?:sk-|sk_(?:live|test)_|gh[pousr]_|github_pat_|AIza|xox\w*-|
+               xai-|hf_|glpat-|AKIA|sb_(?:secret|publishable)_)[A-Za-z0-9_+/=-]+
+          | [a-fA-F0-9]{32,}",
+    )
+    .unwrap()
+});
+static EMAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}").unwrap());
+static OPAQUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[a-zA-Z0-9_+/-]{32,}=*").unwrap());
 
-/// Removes known secret shapes from `text`.
 pub fn redact(text: &str) -> String {
-    RULES.iter().fold(text.to_string(), |acc, (re, rep)| {
-        re.replace_all(&acc, *rep).into_owned()
-    })
+    let mut out = text.to_string();
+    for rule in RULES.iter() {
+        if let std::borrow::Cow::Owned(masked) = rule.replace_all(&out, "[REDACTED]") {
+            out = masked;
+        }
+    }
+    let out = EMAIL.replace_all(&out, "[EMAIL]");
+    let out = OPAQUE.replace_all(&out, |caps: &regex::Captures| {
+        let s = &caps[0];
+        if s.bytes().any(|b| b.is_ascii_uppercase())
+            && s.bytes().any(|b| b.is_ascii_lowercase())
+            && s.bytes().any(|b| b.is_ascii_digit())
+        {
+            "[REDACTED]".to_owned()
+        } else {
+            s.to_owned()
+        }
+    });
+    TOKEN.replace_all(&out, "[REDACTED]").into_owned()
+}
+
+pub fn log_line(text: &str) -> String {
+    truncate(&redact(text), LOG_LIMIT)
 }
 
 /// Collapses whitespace and truncates to `max` chars, appending `…` when cut.
@@ -80,6 +72,13 @@ pub fn truncate(text: &str, max: usize) -> String {
         return flat;
     }
     let mut out: String = flat.chars().take(max.saturating_sub(1)).collect();
+    if let Some((at, suffix)) = out.rsplit_once('[') {
+        if !suffix.ends_with(']')
+            && ("REDACTED]".starts_with(suffix) || "EMAIL]".starts_with(suffix))
+        {
+            out.truncate(at.trim_end().len());
+        }
+    }
     out.push('…');
     out
 }
@@ -97,7 +96,7 @@ mod tests {
     fn redacts_openai_keys() {
         let out = redact("curl -H x sk-proj-abcDEF1234567890 done");
         assert!(!out.contains("abcDEF1234567890"), "{out}");
-        assert!(out.contains("sk-[REDACTED]"));
+        assert!(out.contains("[REDACTED]"));
     }
 
     #[test]
@@ -165,6 +164,18 @@ mod tests {
         let out = redact("git config user.email jason@example.com");
         assert!(!out.contains("jason@example.com"));
         assert!(out.contains("[EMAIL]"));
+    }
+
+    #[test]
+    fn redacts_overlapping_labels_and_quoted_values() {
+        for raw in [
+            "secret --password hunter2",
+            "--token 'hunter2 two'",
+            "KEY=Bearer hunter2",
+            "Authorization:\nBearer hunter2",
+        ] {
+            assert!(!redact(raw).contains("hunter2"));
+        }
     }
 
     #[test]

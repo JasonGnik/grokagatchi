@@ -9,8 +9,7 @@
 //! inputs into typed data; core (`state`, `naming`, `source::codex::assemble`, `source::finish`,
 //! `summary`) works only on typed data.
 //!
-//! Shell free text leaves through [`runline::feed_text`] as a [`runline::RunLine`]. Every other
-//! free-text string leaves through [`redact::clean`]. [`host`] decides which `Host` may connect.
+//! Shell details pass through [`runline::feed_text`]. Activity is redacted again at the feed boundary.
 
 pub mod api;
 pub mod config;
@@ -26,4 +25,5 @@ pub mod runline;
 pub mod source;
 pub mod state;
 pub mod summary;
+mod task;
 pub mod time;

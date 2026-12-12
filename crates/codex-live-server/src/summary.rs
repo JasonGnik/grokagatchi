@@ -10,11 +10,34 @@ use codex_live_types::{
 };
 use std::collections::{BTreeMap, HashSet};
 
-/// No text from the thread, command, path, or message enters this vocabulary.
+/// Prefer the latest concrete action over generic activity categories.
 fn task_summary(log: &[codex_live_types::LogEntry]) -> String {
     use codex_live_types::LogKind;
     let mut actions = Vec::new();
     for entry in log.iter().rev() {
+        let text = entry.text.trim();
+        if matches!(
+            entry.kind,
+            LogKind::Edit
+                | LogKind::Write
+                | LogKind::Read
+                | LogKind::Search
+                | LogKind::Run
+                | LogKind::Spawn
+        ) && !matches!(
+            text,
+            "Ran a command"
+                | "Checked a running command"
+                | "Viewed an image"
+                | "Spawned a helper"
+                | "Edited"
+                | "Wrote"
+                | "Read"
+                | "Searched"
+        ) && crate::task::meaningful(text)
+        {
+            return crate::task::short(text);
+        }
         let label = match entry.kind {
             LogKind::Edit | LogKind::Write => "Editing files",
             LogKind::Read => "Reading files",
@@ -28,11 +51,8 @@ fn task_summary(log: &[codex_live_types::LogEntry]) -> String {
             LogKind::Plan => "Planning work",
             _ => continue,
         };
-        if !actions.contains(&label) {
+        if actions.len() < 2 && !actions.contains(&label) {
             actions.push(label);
-            if actions.len() == 2 {
-                break;
-            }
         }
     }
     if actions.is_empty() {
@@ -87,16 +107,18 @@ pub fn build_summary(
     let ids: HashSet<_> = agents.iter().map(|a| a.id.clone()).collect();
     for agent in &mut agents {
         agent.children.retain(|id| ids.contains(id));
-        agent.task_summary = Some(task_summary(&agent.recent_log));
         // Final common boundary for local and cloud sources, including SSE.
         for line in &mut agent.recent_log {
-            let limit = if agent.source == SessionOrigin::Cloud {
-                220
-            } else {
-                crate::redact::MAX_TEXT_CHARS
-            };
-            line.text = crate::redact::truncate(&crate::redact::redact(&line.text), limit);
+            line.text = crate::redact::log_line(&line.text);
         }
+        agent.task_summary = Some(
+            agent
+                .task_summary
+                .as_deref()
+                .map(crate::task::short)
+                .filter(|s| crate::task::meaningful(s))
+                .unwrap_or_else(|| task_summary(&agent.recent_log)),
+        );
     }
     agents.sort_by(|a, b| {
         b.last_activity_ms
@@ -319,12 +341,17 @@ mod tests {
     }
 
     #[test]
-    fn task_labels_ignore_all_activity_text() {
+    fn task_labels_ignore_messages_and_use_concrete_actions() {
         use codex_live_types::{LogEntry, LogKind};
         let line = |kind| LogEntry {
             ts: String::new(),
             kind,
-            text: "PRIVATE_CANARY".into(),
+            text: if kind == LogKind::Message {
+                "PRIVATE_CANARY"
+            } else {
+                "Ran cargo test -p codex-live-server"
+            }
+            .into(),
         };
         assert_eq!(task_summary(&[line(LogKind::Message)]), "Coding task");
         assert_eq!(
@@ -334,7 +361,7 @@ mod tests {
                 line(LogKind::Run),
                 line(LogKind::Finish)
             ]),
-            "Running commands · Editing files"
+            "Ran cargo test -p codex-live-server"
         );
     }
 

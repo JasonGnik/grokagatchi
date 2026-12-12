@@ -1,5 +1,5 @@
 //! SQLite boundary. Opens the Codex thread DB read-only, selects an explicit allowlist of
-//! columns, and returns typed rows. Prompt-bearing and PII columns are never selected.
+//! columns, and returns typed rows. Only a redacted goal is retained from title.
 
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
@@ -9,7 +9,6 @@ use std::time::Duration;
 
 /// Columns that must never appear in a query.
 pub const FORBIDDEN_COLUMNS: &[&str] = &[
-    "title",
     "first_user_message",
     "preview",
     "name",
@@ -19,6 +18,7 @@ pub const FORBIDDEN_COLUMNS: &[&str] = &[
 
 const REQUIRED_COLUMNS: &[&str] = &["id", "rollout_path", "created_at", "updated_at", "cwd"];
 const OPTIONAL_COLUMNS: &[&str] = &[
+    "title",
     "created_at_ms",
     "updated_at_ms",
     "source",
@@ -42,6 +42,7 @@ pub struct SpawnInfo {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThreadRow {
+    pub task_summary: Option<String>,
     pub id: String,
     pub rollout_path: String,
     pub created_ms: i64,
@@ -244,6 +245,11 @@ fn query(conn: &Connection) -> Result<DbSnapshot, DbError> {
             let thread_source: Option<String> = r.get("thread_source")?;
             let spawn = source.as_deref().and_then(parse_spawn);
             Ok(ThreadRow {
+                task_summary: r
+                    .get_ref("title")?
+                    .as_str()
+                    .ok()
+                    .and_then(crate::task::title),
                 id: r.get("id")?,
                 rollout_path: r.get("rollout_path")?,
                 created_ms: r
@@ -327,6 +333,7 @@ mod tests {
             .split(", ")
             .map(|c| c.rsplit(' ').next().unwrap())
             .collect();
+        assert!(selected.contains(&"title"));
         for bad in FORBIDDEN_COLUMNS {
             assert!(!selected.contains(bad), "{bad} selected in {sql}");
         }

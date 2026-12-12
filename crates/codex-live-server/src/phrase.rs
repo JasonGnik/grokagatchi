@@ -304,7 +304,8 @@ fn collect_files(value: &Value, out: &mut Vec<String>) {
 }
 
 pub(crate) fn basename(raw: &str) -> Option<String> {
-    let raw = raw.trim();
+    let safe = crate::redact::redact(raw);
+    let raw = safe.trim();
     if raw.is_empty() {
         return None;
     }
@@ -383,18 +384,16 @@ fn object(input: &Value) -> Option<serde_json::Map<String, Value>> {
 }
 
 const ACTIVITY_CAP: usize = 20;
-const ACTIVITY_TEXT: usize = 80;
 
 /// The lines the device is allowed to show. Anything without a vocabulary entry is dropped,
-/// including raw tool names, token dumps, and reasoning. Text is the short object (`feed.rs`,
-/// `cargo test`), never the sentence prefix and never more than 80 characters.
+/// including raw tool names, token dumps, and reasoning.
 pub fn activity_log(entries: Vec<LogEntry>) -> Vec<LogEntry> {
     let mut out = Vec::new();
     for entry in entries {
         let Some((kind, text)) = map_activity(entry.kind, &entry.text) else {
             continue;
         };
-        let text = clip_chars(&clean(&text), ACTIVITY_TEXT);
+        let text = crate::redact::log_line(&text);
         if is_filler(&text) {
             continue;
         }
@@ -521,7 +520,15 @@ fn map_tool(text: &str) -> Option<(LogKind, String)> {
             .join(", "),
         _ => detail.to_string(),
     };
-    Some((kind, body))
+    let verb = match kind {
+        LogKind::Edit => "Edited",
+        LogKind::Write => "Wrote",
+        LogKind::Read => "Read",
+        LogKind::Search => "Searched",
+        LogKind::Spawn => "Spawned",
+        _ => return Some((kind, body)),
+    };
+    Some((kind, format!("{verb} {body}")))
 }
 
 fn short_command(command: &str) -> String {
@@ -752,7 +759,7 @@ mod tests {
             LogEntry {
                 ts: "t9".into(),
                 kind: LogKind::Tool,
-                text: format!("write: {}", "weekly-notes-".repeat(8)),
+                text: format!("write: {}", "weekly-notes-".repeat(12)),
             },
         ];
         let log = activity_log(entries);
@@ -768,17 +775,17 @@ mod tests {
             assert!(!dumped.contains(raw), "{raw} in {dumped}");
         }
         assert_eq!(log[0].kind, LogKind::Edit);
-        assert_eq!(log[0].text, "feed.rs");
+        assert_eq!(log[0].text, "Edited feed.rs");
         assert_eq!(log[1].kind, LogKind::Run);
-        assert_eq!(log[1].text, "Ran cargo test");
+        assert_eq!(log[1].text, "Ran cargo test -p jobs");
         assert_eq!(log[2].kind, LogKind::Spawn);
-        assert_eq!(log[2].text, "a helper");
+        assert_eq!(log[2].text, "Spawned a helper");
         assert_eq!(log[3].kind, LogKind::Error);
         assert_eq!(log[4].kind, LogKind::Ask);
         let last = log.last().unwrap();
         assert_eq!(last.kind, LogKind::Write);
-        assert_eq!(last.text.chars().count(), 80);
-        assert!(last.text.starts_with("weekly-notes-"));
+        assert_eq!(last.text.chars().count(), crate::redact::LOG_LIMIT);
+        assert!(last.text.starts_with("Wrote weekly-notes-"));
     }
 
     #[test]
