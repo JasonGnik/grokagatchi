@@ -303,7 +303,7 @@ fn collect_files(value: &Value, out: &mut Vec<String>) {
     }
 }
 
-fn basename(raw: &str) -> Option<String> {
+pub(crate) fn basename(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
@@ -484,6 +484,13 @@ fn map_result(text: &str) -> Option<(LogKind, String)> {
 }
 
 fn map_tool(text: &str) -> Option<(LogKind, String)> {
+    match text {
+        "Checked a running command" => {
+            return Some((LogKind::Run, "Checked a running command".into()))
+        }
+        "Viewed an image" => return Some((LogKind::Read, "Viewed an image".into())),
+        _ => {}
+    }
     let (name, detail) = text.split_once(": ").unwrap_or((text, ""));
     let tool = name.trim().to_ascii_lowercase().replace('-', "_");
     let detail = detail.trim();

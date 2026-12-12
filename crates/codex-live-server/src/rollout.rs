@@ -2,6 +2,8 @@
 //! types into typed data. User/developer/system messages, instructions and tool output text
 //! are never extracted; every emitted string passes through [`redact::clean`].
 
+mod exec;
+
 use crate::phrase::Observation;
 use crate::redact::clean;
 use crate::state::LastEvent;
@@ -332,7 +334,11 @@ impl Accumulator {
                 let name = str_at(p, &["name"]).unwrap_or("tool");
                 let input = str_at(p, &["input"]).unwrap_or_default();
                 self.observation.note_patch(Provider::Codex, name, input);
-                let text = tool_text(name, &patch_files(input));
+                let text = if name == "exec" {
+                    exec::summary(input)
+                } else {
+                    tool_text(name, &patch_files(input).collect::<Vec<_>>().join(", "))
+                };
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
             }
@@ -506,16 +512,12 @@ fn command_text(cmd: Option<&Value>) -> String {
 }
 
 /// For apply_patch-style inputs, list touched files only.
-fn patch_files(input: &str) -> String {
-    input
-        .lines()
-        .filter_map(|l| {
-            ["*** Add File: ", "*** Update File: ", "*** Delete File: "]
-                .iter()
-                .find_map(|p| l.strip_prefix(p))
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+fn patch_files(input: &str) -> impl Iterator<Item = &str> {
+    input.lines().filter_map(|l| {
+        ["*** Add File: ", "*** Update File: ", "*** Delete File: "]
+            .iter()
+            .find_map(|p| l.strip_prefix(p))
+    })
 }
 
 static EXIT_RE: LazyLock<Regex> =
@@ -651,6 +653,35 @@ mod tests {
             .log
             .iter()
             .any(|l| l.kind == LogKind::Tool && l.text == "spawn_agent"));
+    }
+
+    #[test]
+    fn custom_exec_reaches_recent_activity_without_arguments() {
+        let inputs = [
+            "await eval(load(''))(`cargo test --workspace`)",
+            "text(await tools.apply_patch(`*** Begin Patch\n*** Update File: backend/src/x.py\n+FAKESECRET\n*** Add File: src/y.rs\n*** End Patch`))",
+            "text(await tools.write_stdin({session_id:20477,chars:'FAKESECRET'}))",
+            "for(const w of [1])image(await tools.view_image({path:`/tmp/FAKESECRET.png`}))",
+        ];
+        let lines = inputs.iter().enumerate().map(|(i,input)| line(
+            &format!("2026-12-04T10:00:0{i}.000Z"), "response_item",
+            json!({"type":"custom_tool_call","name":"exec","input":input,"call_id":format!("c{i}")}),
+        )).collect::<Vec<_>>();
+        let s = parse(&lines);
+        assert_eq!(s.log[1].text, "apply_patch: x.py, y.rs");
+        let recent = crate::phrase::activity_log(s.log);
+        assert_eq!(
+            recent
+                .iter()
+                .map(|e| (e.kind, e.text.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (LogKind::Run, "Ran cargo test"),
+                (LogKind::Edit, "x.py, y.rs"),
+                (LogKind::Run, "Checked a running command"),
+                (LogKind::Read, "Viewed an image"),
+            ]
+        );
     }
 
     #[test]
