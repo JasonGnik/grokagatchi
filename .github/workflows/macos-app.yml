@@ -1,0 +1,41 @@
+name: macOS app
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+      - name: Install frontend dependencies
+        working-directory: app
+        run: npm ci
+      - name: Test the feed client
+        working-directory: app/src-tauri
+        run: cargo test
+      - name: Build unsigned Apple Silicon app and dmg
+        working-directory: app
+        run: npm run tauri build -- --target aarch64-apple-darwin --bundles app,dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grokagatchi-macos-aarch64
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            app/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            app/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app

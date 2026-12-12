@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/codex-live-types", "crates/codex-live-server"]
+# The Tauri app has its own lockfile and CI job (macOS); keep it out of the server workspace.
+exclude = ["app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

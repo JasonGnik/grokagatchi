@@ -1,0 +1,17 @@
+{
+  "id": "run-done",
+  "agentId": "bc-done",
+  "status": "FINISHED",
+  "createdAt": "2026-12-04T21:35:50.000Z",
+  "updatedAt": "2026-12-04T21:49:50.000Z",
+  "durationMs": 840000,
+  "result": "This result text must never be copied",
+  "git": {
+    "branches": [
+      {
+        "branch": "cursor/done-work",
+        "prUrl": "https://github.com/example/grokagatchi/pull/7"
+      }
+    ]
+  }
+}

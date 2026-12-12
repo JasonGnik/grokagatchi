@@ -1,0 +1,41 @@
+{
+  "items": [
+    {
+      "id": "bc-working",
+      "name": "Do not copy this name",
+      "status": "ACTIVE",
+      "createdAt": "2026-12-04T09:50:00.000Z",
+      "updatedAt": "2026-12-04T21:35:00.000Z",
+      "latestRunId": "run-working"
+    },
+    {
+      "id": "bc-done",
+      "name": "Do not copy this name",
+      "status": "IDLE",
+      "createdAt": "2026-12-04T18:00:00.000Z",
+      "updatedAt": "2026-12-04T21:49:50.000Z",
+      "latestRunId": "run-done"
+    },
+    {
+      "id": "bc-error",
+      "name": "Runner",
+      "status": "IDLE",
+      "createdAt": "2026-12-04T18:00:00.000Z",
+      "updatedAt": "2026-12-04T21:49:40.000Z",
+      "latestRunId": "run-error"
+    },
+    {
+      "id": "bc-archived",
+      "status": "ARCHIVED",
+      "createdAt": "2026-12-04T12:00:00.000Z",
+      "updatedAt": "2026-12-04T12:30:00.000Z"
+    },
+    {
+      "id": "bc-stale",
+      "status": "IDLE",
+      "createdAt": "2026-12-03T15:50:00.000Z",
+      "updatedAt": "2026-12-03T15:50:00.000Z",
+      "latestRunId": "run-stale"
+    }
+  ]
+}

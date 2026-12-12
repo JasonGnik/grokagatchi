@@ -1,0 +1,9 @@
+{
+  "totalUsage": {
+    "inputTokens": 12480,
+    "outputTokens": 3110,
+    "cacheWriteTokens": 18200,
+    "cacheReadTokens": 42600,
+    "totalTokens": 76390
+  }
+}

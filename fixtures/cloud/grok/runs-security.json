@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "id": "run-55f458e9",
+      "status": "FINISHED",
+      "createdAt": "2026-12-05T16:49:38.206Z",
+      "updatedAt": "2026-12-05T17:07:40.295Z",
+      "durationMs": 1081572,
+      "result": "This result text must never be copied",
+      "git": {
+        "branches": [
+          {
+            "branch": "cursor/security-feed-boundary-401e",
+            "prUrl": "https://github.com/example/grokagatchi/pull/11"
+          }
+        ]
+      }
+    }
+  ]
+}

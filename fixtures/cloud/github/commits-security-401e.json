@@ -1,0 +1,242 @@
+[
+  {
+    "sha": "eda0a44604d1",
+    "commit": {
+      "message": "Reduce every shell command to an allowlisted RunLine before it reaches the feed.\n",
+      "author": {
+        "date": "2026-12-05T17:06:57Z"
+      },
+      "committer": {
+        "date": "2026-12-05T17:06:57Z"
+      }
+    }
+  },
+  {
+    "sha": "bbbd016ff82d",
+    "commit": {
+      "message": "Check the cloud run clock on the device.\n",
+      "author": {
+        "date": "2026-12-05T16:49:40Z"
+      },
+      "committer": {
+        "date": "2026-12-05T16:49:40Z"
+      }
+    }
+  },
+  {
+    "sha": "b2a7f9ff37be",
+    "commit": {
+      "message": "Show Grok Build and Codex cloud agents on the device grid.\n",
+      "author": {
+        "date": "2026-12-05T16:47:01Z"
+      },
+      "committer": {
+        "date": "2026-12-05T16:47:04Z"
+      }
+    }
+  },
+  {
+    "sha": "ffd81d05d20f",
+    "commit": {
+      "message": "Start with no server until someone pastes one.\n",
+      "author": {
+        "date": "2026-12-05T16:41:48Z"
+      },
+      "committer": {
+        "date": "2026-12-05T16:41:48Z"
+      }
+    }
+  },
+  {
+    "sha": "db938a6e6b75",
+    "commit": {
+      "message": "Keep the NSPanel aspect on the real window type.\n",
+      "author": {
+        "date": "2026-12-05T16:37:20Z"
+      },
+      "committer": {
+        "date": "2026-12-05T16:37:20Z"
+      }
+    }
+  },
+  {
+    "sha": "070e6662ba28",
+    "commit": {
+      "message": "Keep a dropped feed on the last screen, and make the egg resize.\n",
+      "author": {
+        "date": "2026-12-05T16:35:16Z"
+      },
+      "committer": {
+        "date": "2026-12-05T16:35:16Z"
+      }
+    }
+  },
+  {
+    "sha": "168e544e9201",
+    "commit": {
+      "message": "Show the error reason, and keep hints and helper rows from crowding.\n",
+      "author": {
+        "date": "2026-12-05T07:47:06Z"
+      },
+      "committer": {
+        "date": "2026-12-05T07:47:06Z"
+      }
+    }
+  },
+  {
+    "sha": "af334ed22ef6",
+    "commit": {
+      "message": "Keep the back control and the C hint clear of badges and long names.\n",
+      "author": {
+        "date": "2026-12-05T07:28:29Z"
+      },
+      "committer": {
+        "date": "2026-12-05T07:28:29Z"
+      }
+    }
+  },
+  {
+    "sha": "0be9fa0e9642",
+    "commit": {
+      "message": "Open a per-agent activity log under the bot page.\n",
+      "author": {
+        "date": "2026-12-05T06:57:28Z"
+      },
+      "committer": {
+        "date": "2026-12-05T06:57:28Z"
+      }
+    }
+  },
+  {
+    "sha": "dfe3860848b2",
+    "commit": {
+      "message": "Build the v2 device from one button table and one layout model.\n",
+      "author": {
+        "date": "2026-12-05T06:11:07Z"
+      },
+      "committer": {
+        "date": "2026-12-05T06:11:07Z"
+      }
+    }
+  },
+  {
+    "sha": "11b62b1eff58",
+    "commit": {
+      "message": "Expose per-run tokens and remember the window scale.\n",
+      "author": {
+        "date": "2026-12-05T05:41:01Z"
+      },
+      "committer": {
+        "date": "2026-12-05T05:41:01Z"
+      }
+    }
+  },
+  {
+    "sha": "14b2cd40dae4",
+    "commit": {
+      "message": "Build the Grokagatchi device on the floating shell.\n",
+      "author": {
+        "date": "2026-12-05T04:56:02Z"
+      },
+      "committer": {
+        "date": "2026-12-05T04:56:02Z"
+      }
+    }
+  },
+  {
+    "sha": "a70088a8e007",
+    "commit": {
+      "message": "Bring the panel macro's AppKit traits into scope on macOS.\n",
+      "author": {
+        "date": "2026-12-05T03:39:31Z"
+      },
+      "committer": {
+        "date": "2026-12-05T03:39:31Z"
+      }
+    }
+  },
+  {
+    "sha": "d8e881098c88",
+    "commit": {
+      "message": "Import NSObjectProtocol so the macOS panel macro compiles.\n",
+      "author": {
+        "date": "2026-12-05T03:34:22Z"
+      },
+      "committer": {
+        "date": "2026-12-05T03:34:22Z"
+      }
+    }
+  },
+  {
+    "sha": "62f54594a426",
+    "commit": {
+      "message": "Open Codex Live as a floating egg instead of a tray popup.\n",
+      "author": {
+        "date": "2026-12-05T03:29:21Z"
+      },
+      "committer": {
+        "date": "2026-12-05T03:29:21Z"
+      }
+    }
+  },
+  {
+    "sha": "75ccd9b7dd8b",
+    "commit": {
+      "message": "Show only bots that are working right now.\n",
+      "author": {
+        "date": "2026-12-05T01:38:44Z"
+      },
+      "committer": {
+        "date": "2026-12-05T01:38:44Z"
+      }
+    }
+  },
+  {
+    "sha": "c017a6ced1b2",
+    "commit": {
+      "message": "Make fixture checks stable on Windows and macOS.\n",
+      "author": {
+        "date": "2026-12-05T01:20:20Z"
+      },
+      "committer": {
+        "date": "2026-12-05T01:20:20Z"
+      }
+    }
+  },
+  {
+    "sha": "45d501bd2cb2",
+    "commit": {
+      "message": "Cfg-gate Unix fixture helpers so Windows clippy stays clean.\n",
+      "author": {
+        "date": "2026-12-05T01:16:07Z"
+      },
+      "committer": {
+        "date": "2026-12-05T01:16:07Z"
+      }
+    }
+  },
+  {
+    "sha": "1c763142f573",
+    "commit": {
+      "message": "Sort newest rate limits with sort_by_key.\n",
+      "author": {
+        "date": "2026-12-05T01:13:07Z"
+      },
+      "committer": {
+        "date": "2026-12-05T01:13:07Z"
+      }
+    }
+  },
+  {
+    "sha": "0fa8d14b8690",
+    "commit": {
+      "message": "Add Claude, Gemini, and Grok sources to the one live view.\n",
+      "author": {
+        "date": "2026-12-05T01:09:58Z"
+      },
+      "committer": {
+        "date": "2026-12-05T01:10:15Z"
+      }
+    }
+  }
+]

@@ -1,14 +1,17 @@
 //! Codex CLI source: `state_5.sqlite` threads + rollout tails + `/proc` liveness.
 
-use super::{SessionSource, SnapshotRequest, SourceHealth, SourceSnapshot};
+use super::{absent, SessionSource, SnapshotRequest, SourceHealth, SourceSnapshot};
 use crate::db::{self, DbSnapshot, ThreadRow};
-use crate::naming::bot_name;
+use crate::naming::BotMap;
+use crate::phrase::describe;
 use crate::procfs::{self, ProcScan};
 use crate::redact::clean;
 use crate::rollout::{self, RolloutSummary};
 use crate::state::{current_activity, derive_state, LastEvent, StateInput};
 use crate::time::iso_from_ms;
-use codex_live_types::{Agent, Liveness, ProcessInfo, Provider, SourceStatus, TokenSource, Tokens};
+use codex_live_types::{
+    Agent, Liveness, ProcessInfo, Provider, SessionOrigin, SourceStatus, TokenSource, Tokens,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -20,22 +23,35 @@ pub struct CodexSource {
     pub runs_dir: PathBuf,
     /// `None` disables the process scan (treated like a non-Linux host).
     pub proc_root: Option<PathBuf>,
+    pub bots: BotMap,
 }
 
 impl CodexSource {
-    /// Maps a DB `rollout_path` to a readable file: the path itself, else the same
-    /// `YYYY/MM/DD/<file>` under `sessions_dir`, else `<sessions_dir>/<file>`.
+    /// Maps a DB path to a rollout beneath the configured sessions directory.
     pub fn resolve_rollout(&self, rollout_path: &str) -> Option<PathBuf> {
         let original = Path::new(rollout_path);
         if !rollout::is_rollout_file(original) {
             return None;
         }
-        let mut candidates = vec![original.to_path_buf()];
-        if let Some((_, rel)) = rollout_path.rsplit_once("/sessions/") {
-            candidates.push(self.sessions_dir.join(rel));
+        let mut candidates = Vec::new();
+        if let Ok(relative) = original.strip_prefix(&self.sessions_dir) {
+            candidates.push(self.sessions_dir.join(relative));
+        }
+        if let Some((_, relative)) = rollout_path.rsplit_once("/sessions/") {
+            let relative = Path::new(relative);
+            if relative
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            {
+                candidates.push(self.sessions_dir.join(relative));
+            }
         }
         candidates.push(self.sessions_dir.join(original.file_name()?));
-        candidates.into_iter().find(|p| p.is_file())
+        let root = self.sessions_dir.canonicalize().ok()?;
+        candidates.into_iter().find_map(|candidate| {
+            let path = candidate.canonicalize().ok()?;
+            (path.starts_with(&root) && path.is_file()).then_some(path)
+        })
     }
 
     fn scan_processes(&self) -> ProcScan {
@@ -52,19 +68,45 @@ impl SessionSource for CodexSource {
     }
 
     fn snapshot(&self, req: &SnapshotRequest) -> SourceSnapshot {
+        if !self.installed() {
+            return absent(Provider::Codex);
+        }
         let procs = self.scan_processes();
         match db::read_snapshot(&self.db_path) {
-            Ok(db) => assemble(&db, &procs, req, &self.workspace, &|row: &ThreadRow| {
-                self.resolve_rollout(&row.rollout_path)
-                    .and_then(|p| rollout::read_rollout(&p).ok())
-            }),
-            Err(e) => SourceSnapshot {
+            Ok(db) => assemble(
+                &db,
+                &procs,
+                req,
+                &self.workspace,
+                &self.bots,
+                &|row: &ThreadRow| {
+                    self.resolve_rollout(&row.rollout_path)
+                        .and_then(|p| rollout::read_rollout(&p).ok())
+                },
+            ),
+            Err(_) if !self.db_path.exists() => SourceSnapshot {
+                present: true,
                 agents: Vec::new(),
                 threads_total: 0,
                 rate_limits: None,
                 processes: process_infos(&procs),
                 status: SourceStatus {
                     provider: Provider::Codex,
+                    source: codex_live_types::SessionOrigin::Cli,
+                    ok: true,
+                    process_scan: procs.available,
+                    error: None,
+                },
+            },
+            Err(e) => SourceSnapshot {
+                present: true,
+                agents: Vec::new(),
+                threads_total: 0,
+                rate_limits: None,
+                processes: process_infos(&procs),
+                status: SourceStatus {
+                    provider: Provider::Codex,
+                    source: codex_live_types::SessionOrigin::Cli,
                     ok: false,
                     process_scan: procs.available,
                     error: Some(clean(&e.to_string())),
@@ -74,14 +116,26 @@ impl SessionSource for CodexSource {
     }
 
     fn health(&self) -> SourceHealth {
+        let present = self.installed();
         SourceHealth {
-            store_readable: db::is_readable(&self.db_path),
+            present,
+            store_readable: !self.db_path.exists() || db::is_readable(&self.db_path),
             sessions_dir: self.sessions_dir.is_dir(),
             process_scan: self
                 .proc_root
                 .as_deref()
-                .is_some_and(|r| r.join("self").exists() || r.join("1").exists()),
+                .is_some_and(crate::procfs::proc_readable),
+            warning: None,
         }
+    }
+}
+
+impl CodexSource {
+    fn installed(&self) -> bool {
+        self.db_path.is_file()
+            || self.sessions_dir.is_dir()
+            || self.db_path.parent().is_some_and(|p| p.is_dir())
+            || self.sessions_dir.parent().is_some_and(|p| p.is_dir())
     }
 }
 
@@ -115,6 +169,7 @@ pub fn assemble(
     procs: &ProcScan,
     req: &SnapshotRequest,
     workspace: &Path,
+    bots: &BotMap,
     read_rollout: &dyn Fn(&ThreadRow) -> Option<RolloutSummary>,
 ) -> SourceSnapshot {
     let now = req.now_ms;
@@ -179,6 +234,11 @@ pub fn assemble(
         })
         .collect();
 
+    // A missing parent must never turn a spawned thread into a standalone session.
+    cands.retain(|c| match &c.parent_id {
+        Some(parent) => parent != &c.row.id && included.contains(parent.as_str()),
+        None => !c.row.is_subagent,
+    });
     apply_pid_file_hints(&mut cands, procs, req);
     propagate_subagent_liveness(&mut cands, req);
 
@@ -203,6 +263,7 @@ pub fn assemble(
                 c,
                 req,
                 workspace,
+                bots,
                 children.remove(&c.row.id).unwrap_or_default(),
             )
         })
@@ -220,12 +281,14 @@ pub fn assemble(
         .map(|r| (r.at_ms, r.limits.clone()));
 
     SourceSnapshot {
+        present: true,
         agents,
         threads_total: db.threads.len() as u32,
         rate_limits,
         processes: process_infos(procs),
         status: SourceStatus {
             provider: Provider::Codex,
+            source: codex_live_types::SessionOrigin::Cli,
             ok: true,
             process_scan: procs.available,
             error: None,
@@ -281,10 +344,11 @@ fn to_agent(
     c: &Candidate,
     req: &SnapshotRequest,
     workspace: &Path,
+    bots: &BotMap,
     children: Vec<String>,
 ) -> Agent {
     let row = c.row;
-    let names = bot_name(&row.cwd, workspace);
+    let names = bots.resolve(&row.cwd, workspace);
     let quiet_secs = (req.now_ms - c.last_activity_ms).max(0) / 1000;
     let last_event = c.rollout.as_ref().map_or(LastEvent::None, |r| r.last_event);
     let state = derive_state(StateInput {
@@ -314,20 +378,35 @@ fn to_agent(
     let depth = spawn
         .and_then(|s| s.depth)
         .unwrap_or(u32::from(c.parent_id.is_some()));
+    let observation = c
+        .rollout
+        .as_ref()
+        .map(|r| r.observation.clone())
+        .unwrap_or_default();
+    let (plain_activity, steps, attention) = describe(Provider::Codex, &observation, state);
 
     Agent {
         id: row.id.clone(),
         parent_id: c.parent_id.clone(),
         provider: Provider::Codex,
+        source: SessionOrigin::Cli,
+        color: names.color,
+        server: None,
         bot: names.bot,
         nickname,
         state,
+        status: state.as_status().to_string(),
         current_activity: current_activity(state, last_event, last_text, quiet_secs),
-        recent_log: c
-            .rollout
-            .as_ref()
-            .map(|r| r.log.clone())
-            .unwrap_or_default(),
+        task_summary: row.task_summary.clone(),
+        plain_activity,
+        steps,
+        attention,
+        recent_log: crate::phrase::activity_log(
+            c.rollout
+                .as_ref()
+                .map(|r| r.log.clone())
+                .unwrap_or_default(),
+        ),
         tokens: tokens(row, c.rollout.as_ref()),
         model: row
             .model
@@ -344,6 +423,8 @@ fn to_agent(
             .clone()
             .or_else(|| c.rollout.as_ref().and_then(|r| r.effort.clone())),
         git_branch: row.git_branch.clone(),
+        pr_url: None,
+        goal: None,
         agent_path: row
             .agent_path
             .clone()
@@ -366,7 +447,9 @@ fn tokens(row: &ThreadRow, rollout: Option<&RolloutSummary>) -> Tokens {
             context_window: u.context_window,
             last_turn_input: u.last_turn_input,
             source: TokenSource::Rollout,
-        },
+            new_tokens: 0,
+        }
+        .finish(),
         None => Tokens {
             cached_input: 0,
             uncached_input: 0,
@@ -380,6 +463,8 @@ fn tokens(row: &ThreadRow, rollout: Option<&RolloutSummary>) -> Tokens {
             } else {
                 TokenSource::None
             },
-        },
+            new_tokens: 0,
+        }
+        .finish(),
     }
 }

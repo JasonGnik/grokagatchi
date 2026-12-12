@@ -2,6 +2,9 @@
 //! types into typed data. User/developer/system messages, instructions and tool output text
 //! are never extracted; every emitted string passes through [`redact::clean`].
 
+mod exec;
+
+use crate::phrase::Observation;
 use crate::redact::clean;
 use crate::state::LastEvent;
 use crate::time::{iso_from_ms, parse_iso_ms, timestamp_from_epoch};
@@ -9,7 +12,6 @@ use codex_live_types::{Credits, LogEntry, LogKind, Provider, RateLimits, RateWin
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -19,7 +21,6 @@ pub const LOG_CAP: usize = 20;
 const DEDUPE_WINDOW_MS: i64 = 5_000;
 const WEEKLY_MINUTES: u64 = 10_080;
 const FIVE_HOUR_MINUTES: u64 = 300;
-const SAFE_ARG_KEYS: &[&str] = &["path", "file_path", "pattern", "query", "url", "workdir"];
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TokenUsage {
@@ -50,6 +51,8 @@ pub struct RolloutSummary {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mtime_ms: Option<i64>,
+    /// Latest event, reduced to a tool name, a command, and file basenames.
+    pub observation: Observation,
 }
 
 /// True for `rollout-*.jsonl` file names; anything else is refused before opening.
@@ -66,7 +69,7 @@ pub fn read_rollout(path: &Path) -> std::io::Result<RolloutSummary> {
             "not a rollout-*.jsonl file",
         ));
     }
-    let mut file = File::open(path)?;
+    let mut file = crate::source::read::regular_file(path)?;
     let meta = file.metadata()?;
     let mtime_ms = meta
         .modified()
@@ -77,7 +80,7 @@ pub fn read_rollout(path: &Path) -> std::io::Result<RolloutSummary> {
     let start = len.saturating_sub(TAIL_BYTES);
     file.seek(SeekFrom::Start(start))?;
     let mut buf = Vec::with_capacity((len - start) as usize);
-    file.read_to_end(&mut buf)?;
+    file.take(len - start).read_to_end(&mut buf)?;
     let text = String::from_utf8_lossy(&buf);
     let body = if start > 0 {
         text.split_once('\n').map(|(_, rest)| rest).unwrap_or("")
@@ -132,6 +135,7 @@ struct Accumulator {
     rate: Option<RateObservation>,
     model: Option<String>,
     effort: Option<String>,
+    observation: Observation,
 }
 
 enum Step {
@@ -219,10 +223,12 @@ impl Accumulator {
                 Step::Log(LogKind::Turn, "task started".into())
             }
             "task_complete" => {
+                self.observation.note_settled();
                 self.mark(e, LastEvent::TurnComplete, None);
                 Step::Log(LogKind::Complete, "task complete".into())
             }
             "turn_aborted" => {
+                self.observation.note_settled();
                 let reason = str_at(p, &["reason"]).map(clean);
                 let text = match reason {
                     Some(r) => format!("turn aborted: {r}"),
@@ -232,6 +238,7 @@ impl Accumulator {
                 Step::Log(LogKind::Aborted, text)
             }
             "error" => {
+                self.observation.note_settled();
                 let text = str_at(p, &["message"])
                     .map(clean)
                     .unwrap_or_else(|| "error".into());
@@ -245,17 +252,32 @@ impl Accumulator {
             "agent_message" => match str_at(p, &["message"]) {
                 Some(m) => {
                     let text = clean(m);
+                    self.observation.note_thinking();
                     self.mark(e, LastEvent::AssistantMessage, Some(text.clone()));
                     Step::Log(LogKind::Message, text)
                 }
                 None => Step::Ignore,
             },
             "agent_reasoning" | "agent_reasoning_raw_content" => {
+                self.observation.note_thinking();
                 self.mark(e, LastEvent::Reasoning, None);
                 Step::Log(LogKind::Reasoning, "reasoning".into())
             }
+            "exec_approval_request" | "apply_patch_approval_request" | "request_user_input" => {
+                self.observation
+                    .note_tool(Provider::Codex, ptype, &Value::Null);
+                self.mark(
+                    e,
+                    LastEvent::AwaitingModel,
+                    Some("waiting for approval".into()),
+                );
+                Step::Log(LogKind::Turn, "waiting for approval".into())
+            }
             "exec_command_begin" => {
-                let text = clean(&format!("shell: {}", command_text(p.get("command"))));
+                let cmd = command_text(p.get("command"));
+                self.observation
+                    .note_command(Provider::Codex, "exec_command", &cmd);
+                let text = shell_line(&cmd);
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
             }
@@ -286,29 +308,50 @@ impl Accumulator {
                 if text.is_empty() {
                     return Step::Ignore;
                 }
+                self.observation.note_thinking();
                 self.mark(e, LastEvent::AssistantMessage, Some(text.clone()));
                 Step::Log(LogKind::Message, text)
             }
             "reasoning" => {
+                self.observation.note_thinking();
                 self.mark(e, LastEvent::Reasoning, None);
                 Step::Log(LogKind::Reasoning, "reasoning".into())
             }
             "function_call" => {
                 let name = str_at(p, &["name"]).unwrap_or("tool");
                 let args = str_at(p, &["arguments"]).unwrap_or_default();
-                let text = tool_text(name, &function_args_summary(args));
+                let parsed = serde_json::from_str::<Value>(args).unwrap_or(Value::Null);
+                self.observation.note_tool(Provider::Codex, name, &parsed);
+                let text = if crate::runline::is_shell_tool(name) {
+                    shell_line(&crate::runline::command_blob(&parsed).unwrap_or_default())
+                } else {
+                    crate::redact::log_line(&crate::runline::tool_line(name, &parsed))
+                };
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
             }
             "custom_tool_call" => {
                 let name = str_at(p, &["name"]).unwrap_or("tool");
                 let input = str_at(p, &["input"]).unwrap_or_default();
-                let text = tool_text(name, &patch_files(input));
+                self.observation.note_patch(Provider::Codex, name, input);
+                let text = if name == "exec" {
+                    exec::summary(input)
+                } else {
+                    tool_text(
+                        name,
+                        &patch_files(input)
+                            .filter_map(crate::phrase::basename)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    )
+                };
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
             }
             "local_shell_call" => {
                 let cmd = command_text(p.get("action").and_then(|a| a.get("command")));
+                self.observation
+                    .note_command(Provider::Codex, "shell", &cmd);
                 let text = tool_text("shell", &cmd);
                 self.tool_started(e, str_at(p, &["call_id"]), &text);
                 Step::Log(LogKind::Tool, text)
@@ -396,6 +439,7 @@ impl Accumulator {
             model: self.model,
             effort: self.effort,
             mtime_ms: None,
+            observation: self.observation,
         }
     }
 }
@@ -443,7 +487,14 @@ fn parse_rate_limits(rl: &Value, observed_at: &str) -> RateLimits {
     }
 }
 
+fn shell_line(command: &str) -> String {
+    format!("shell: {}", crate::runline::feed_text(command))
+}
+
 fn tool_text(name: &str, detail: &str) -> String {
+    if crate::runline::is_shell_tool(name) {
+        return shell_line(detail);
+    }
     if detail.is_empty() {
         clean(name)
     } else {
@@ -455,51 +506,18 @@ fn tool_text(name: &str, detail: &str) -> String {
 fn command_text(cmd: Option<&Value>) -> String {
     match cmd {
         Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(parts)) => {
-            let parts: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
-            match parts.as_slice() {
-                [_, flag, script] if matches!(*flag, "-c" | "-lc" | "-ic") => script.to_string(),
-                _ => parts.join(" "),
-            }
-        }
+        Some(Value::Array(parts)) => crate::runline::flatten_argv(parts),
         _ => String::new(),
     }
 }
 
-/// Only command-like or path-like argument keys are shown; free text such as `prompt`,
-/// `message` or `input` (which can carry prompts for sub-agents) is never included.
-fn function_args_summary(args: &str) -> String {
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(args) else {
-        return String::new();
-    };
-    for key in ["command", "cmd"] {
-        let cmd = command_text(map.get(key));
-        if !cmd.is_empty() {
-            return cmd;
-        }
-    }
-    SAFE_ARG_KEYS
-        .iter()
-        .filter_map(|k| {
-            map.get(*k)
-                .and_then(Value::as_str)
-                .map(|v| format!("{k}={v}"))
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// For apply_patch-style inputs, list touched files only.
-fn patch_files(input: &str) -> String {
-    input
-        .lines()
-        .filter_map(|l| {
-            ["*** Add File: ", "*** Update File: ", "*** Delete File: "]
-                .iter()
-                .find_map(|p| l.strip_prefix(p))
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+fn patch_files(input: &str) -> impl Iterator<Item = &str> {
+    input.lines().filter_map(|l| {
+        ["*** Add File: ", "*** Update File: ", "*** Delete File: "]
+            .iter()
+            .find_map(|p| l.strip_prefix(p))
+    })
 }
 
 static EXIT_RE: LazyLock<Regex> =
@@ -638,6 +656,35 @@ mod tests {
     }
 
     #[test]
+    fn custom_exec_shows_flags_and_file_names() {
+        let inputs = [
+            "await eval(load(''))(`cargo test --workspace`)",
+            "text(await tools.apply_patch(`*** Begin Patch\n*** Update File: backend/src/x.py\n+FAKESECRET\n*** Add File: src/y.rs\n*** End Patch`))",
+            "text(await tools.write_stdin({session_id:20477,chars:'FAKESECRET'}))",
+            "for(const w of [1])image(await tools.view_image({path:`/tmp/FAKESECRET.png`}))",
+        ];
+        let lines = inputs.iter().enumerate().map(|(i,input)| line(
+            &format!("2026-12-04T10:00:0{i}.000Z"), "response_item",
+            json!({"type":"custom_tool_call","name":"exec","input":input,"call_id":format!("c{i}")}),
+        )).collect::<Vec<_>>();
+        let s = parse(&lines);
+        assert_eq!(s.log[1].text, "apply_patch: x.py, y.rs");
+        let recent = crate::phrase::activity_log(s.log);
+        assert_eq!(
+            recent
+                .iter()
+                .map(|e| (e.kind, e.text.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (LogKind::Run, "Ran cargo test --workspace"),
+                (LogKind::Edit, "Edited x.py, y.rs"),
+                (LogKind::Run, "Checked a running command"),
+                (LogKind::Read, "Viewed an image"),
+            ]
+        );
+    }
+
+    #[test]
     fn tool_calls_show_name_and_redacted_truncated_command() {
         let args = json!({"command": ["bash", "-lc", format!("OPENAI_API_KEY=sk-live1234567890 curl -H 'Authorization: Bearer abc.def' https://api.example.com/{}", "p".repeat(100))]}).to_string();
         let s = parse(&[line(
@@ -647,14 +694,9 @@ mod tests {
         )]);
         let entry = s.log.last().unwrap();
         assert_eq!(entry.kind, LogKind::Tool);
-        assert!(
-            entry
-                .text
-                .starts_with("shell: OPENAI_API_KEY=[REDACTED] curl"),
-            "{}",
-            entry.text
-        );
+        assert_eq!(entry.text, "shell: Ran curl");
         assert!(!entry.text.contains("sk-live"));
+        assert!(!entry.text.contains("OPENAI"));
         assert!(entry.text.chars().count() <= 80);
         assert_eq!(s.last_event, LastEvent::ToolRunning);
     }
@@ -673,9 +715,7 @@ mod tests {
         let entry = s.log.last().unwrap();
         assert_eq!(entry.kind, LogKind::Message);
         assert!(entry.text.chars().count() <= 80);
-        assert!(entry
-            .text
-            .starts_with("Done. Pushed with token gh_[REDACTED]"));
+        assert!(entry.text.starts_with("Done. Pushed with [REDACTED]"));
         assert_eq!(s.last_event, LastEvent::AssistantMessage);
     }
 
@@ -694,7 +734,7 @@ mod tests {
         );
         let running = parse(&[call.clone(), tc.clone()]);
         assert_eq!(running.last_event, LastEvent::ToolRunning);
-        assert_eq!(running.last_text.as_deref(), Some("shell: cargo test"));
+        assert_eq!(running.last_text.as_deref(), Some("shell: Ran cargo test"));
         let finished = parse(&[call, tc, out]);
         assert_eq!(finished.last_event, LastEvent::ToolFinished);
         assert_eq!(finished.log.last().unwrap().text, "exit 101");
@@ -771,7 +811,7 @@ mod tests {
             "response_item",
             json!({"type": "custom_tool_call", "name": "apply_patch", "call_id": "p", "input": "*** Begin Patch\n*** Update File: src/main.rs\n+let key = \"sk-secret\";\n*** Add File: README.md\n*** End Patch"}),
         )]);
-        assert_eq!(s.log[0].text, "apply_patch: src/main.rs, README.md");
+        assert_eq!(s.log[0].text, "apply_patch: main.rs, README.md");
     }
 
     #[test]

@@ -144,10 +144,26 @@ def walk_keys(obj, path: Path, where: str = "$") -> None:
             walk_keys(v, path, f"{where}[{i}]")
 
 
+def provider_transcript(path: Path) -> bool:
+    return bool({"claude", "gemini", "grok"} & set(path.parts))
+
+
+def scan_provider_transcript(path: Path, data: bytes) -> None:
+    """Provider fixtures are not Codex rollouts. Still reject prompt text and prices."""
+    for marker in PROMPT_MARKERS:
+        if marker in data:
+            report(path, f"prompt-bearing marker {marker.decode()}")
+    for marker in (b"costUsd", b"cost_usd", b'"price"'):
+        if marker in data:
+            report(path, f"price field {marker.decode()}")
+
+
 def scan_file(path: Path) -> None:
     data = path.read_bytes()
     scan_bytes(path, data)
-    if path.suffix == ".jsonl":
+    if path.suffix == ".jsonl" and provider_transcript(path):
+        scan_provider_transcript(path, data)
+    elif path.suffix == ".jsonl":
         scan_rollout(path, data)
     elif path.suffix in {".sqlite", ".db"}:
         scan_sqlite(path)

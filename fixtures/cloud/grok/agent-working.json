@@ -1,0 +1,13 @@
+{
+  "id": "bc-working",
+  "name": "Do not copy this name",
+  "status": "ACTIVE",
+  "repos": [
+    {
+      "url": "https://github.com/example/grokagatchi"
+    }
+  ],
+  "createdAt": "2026-12-04T18:00:00.000Z",
+  "updatedAt": "2026-12-04T18:00:00.000Z",
+  "latestRunId": "run-working"
+}

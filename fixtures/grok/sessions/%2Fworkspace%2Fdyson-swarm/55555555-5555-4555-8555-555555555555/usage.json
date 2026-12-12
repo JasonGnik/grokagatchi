@@ -1,0 +1,5 @@
+{
+  "sessionId": "55555555-5555-4555-8555-555555555555",
+  "updatedAt": "2026-12-04T21:48:00Z",
+  "session": { "inputTokens": 1200, "outputTokens": 300, "totalTokens": 1500, "costUsdTicks": 12345 }
+}

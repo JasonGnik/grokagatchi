@@ -1,0 +1,9 @@
+{
+  "provider": "codex",
+  "state": "working",
+  "tool": "apply_patch",
+  "input": {
+    "path": "crates/codex-live-server/src/feed.rs",
+    "prompt": "do-not-read"
+  }
+}

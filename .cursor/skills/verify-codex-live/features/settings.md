@@ -1,0 +1,40 @@
+# Settings
+
+The server URL lives in the Advanced window, never on the LCD. Every URL is merged into one playground. Blank lines and duplicates are dropped, a trailing slash is removed, and a non-http URL is refused without leaving Advanced.
+
+## Sub-features
+
+- `settings-reject` keeps the editor open and shows the error for an empty list and for `ftp://files.example`.
+- `settings-quit` shows QUIT GROKAGATCHI on its own row under Save. The drive does not press it.
+- `settings-save` saves a trimmed, de-duplicated list. The LIVE badge names the first URL. The drive then restores the original list.
+- `settings-setup` starts from a fresh config with no server. The LCD says "Paste the server address your bot gave you" and Advanced is where you paste and Test. No host is baked in. Saving the launched URL brings the grid back.
+- `settings-upgrade` loads a previous build's files into the current server list. An unversioned `servers` array, the same file under `dev.jasongnik.codexlive`, or a `window.json` / `settings.json` left by a build that connected without saving a URL, all come back as that address. A directory with none of those stays empty, so Setup still shows.
+- `settings-connect` pastes a URL into Advanced from the empty state. Test answers within 5 seconds, Save starts the poller, and the device leaves Setup for Main.
+
+## How to get to it (user POV)
+
+- Choose the gear at the top of the popup.
+- Edit the URLs, one per line, and choose SAVE.
+- Choose QUIT GROKAGATCHI only when you mean to exit the app.
+
+## Driving it with verify-codex-live
+
+Preconditions:
+
+- `node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample demo`
+- `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports bridge status `live`.
+- The list starts as the single URL printed for the server.
+
+- **Reject.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive settings`. Open the gear. Save a blank list. The error reads `add at least one server URL`. Save `ftp://files.example`. The error reads `ftp://files.example: must be an http:// or https:// URL`, and the textarea still contains that value. Evidence gains `settings-error.png`.
+- **Quit.** QUIT GROKAGATCHI is visible. Leave it unpressed. The bridge still reports that quit was not requested.
+- **Save.** Enter the current URL with a trailing slash and a duplicate line, plus `https://box.example`. Save. The playground returns, the LIVE badge's tooltip is the URL without the slash, and reopening settings shows exactly those two lines. Save the original URL alone so the next drive sees the launched server. Evidence gains `settings.png`.
+- **Setup.** A fresh config has an empty server list. The LCD reads "Paste the server address your bot gave you" and has no host. Advanced opens with an empty URL field and a Test button. Saving the launched URL returns to the working grid.
+- **Upgrade.** `previous_build_keeps_its_server_and_a_fresh_install_does_not` reads the older files. A saved URL is kept. A previous launch with no saved URL keeps `https://codex-live-box.tail380a71.ts.net`. A fresh directory stays empty.
+- **Connect.** With the device on Setup, a second page opens Advanced, pastes the launched URL, and presses Test, then Save. Test shows Connected within 5 seconds. The device page leaves Setup and shows WORKING, and the bridge's poll count goes up.
+
+## Gotchas
+
+- On the real app, QUIT GROKAGATCHI exits the process. This drive only checks that the button is there.
+- A failed save must not wipe the textarea. The drive asserts the rejected `ftp://` value is still in the field.
+- The error sentences are the ones `set_servers` returns: empty list, or a URL whose scheme is not http or https.
+- A missing config file is an empty list, stamped as version 2 so a window saved afterward is not treated as an upgrade. A version 2 file is not rewritten from the old default. The fresh-config check is `fresh_config_has_no_host`. Older keys migrated at load: unversioned `config.json` `servers` in `dev.jasongnik.grokagatchi` and in `dev.jasongnik.codexlive`, plus the previous built-in address when `window.json` or `settings.json` exists and no URL was saved.

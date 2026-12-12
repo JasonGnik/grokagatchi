@@ -1,0 +1,8 @@
+{
+  "provider": "grok",
+  "state": "working",
+  "tool": "shell",
+  "input": {
+    "command": "cargo test -p grok"
+  }
+}

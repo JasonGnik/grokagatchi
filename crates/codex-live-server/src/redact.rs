@@ -1,35 +1,68 @@
-//! Redaction boundary: every free-text string that leaves the server goes through [`clean`].
-
+//! Shared boundary for activity text. Match secrets before shortening or clipping text.
 use regex::Regex;
 use std::sync::LazyLock;
 
 pub const MAX_TEXT_CHARS: usize = 80;
+pub const LOG_LIMIT: usize = 116;
 
-static RULES: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+static RULES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
-        (r"(?i)\bBearer\s+[A-Za-z0-9._~+/=\-]+", "Bearer [REDACTED]"),
-        (r"\bsk-[A-Za-z0-9_\-]{6,}", "sk-[REDACTED]"),
-        (r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{6,}", "gh_[REDACTED]"),
-        (r"\bgithub_pat_[A-Za-z0-9_]{6,}", "github_pat_[REDACTED]"),
-        (r"\bxox[abprs]-[A-Za-z0-9\-]{6,}", "xox-[REDACTED]"),
-        (r"\bAKIA[0-9A-Z]{16}\b", "AKIA[REDACTED]"),
-        (
-            r#"(?i)\b([A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD))("?)\s*([=:])\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
-            "${1}${2}${3}[REDACTED]",
-        ),
-        (r"(?i)\b(--?(?:password|token|api-key|key|secret))[ =]\S+", "${1} [REDACTED]"),
-        (r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", "[EMAIL]"),
-    ]
-    .into_iter()
-    .map(|(re, rep)| (Regex::new(re).expect("valid redaction regex"), rep))
-    .collect()
+        // Consume whole credentials before matching smaller shapes inside them.
+        r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*",
+        r#"(?i)\bauthorization["']?\s*[:=]\s*.*"#,
+        r#"(?i)\b(?:docker\s+login|mysql(?:dump)?|sshpass)\b[^\n]*"#,
+        r#"(?i)(?:-u|--user)\s*(?:"[^"]*:[^"]*"|'[^']*:[^']*'|\S*:\S+)"#,
+        r#"(?i)(?:\b[a-z][a-z0-9+.-]*://[^\s"'<>]*[@?]|\S+:[^\s/]+@|[?&](?:token|access_token|sig|signature|x-(?:amz|goog)-[\w-]+)=)[^\s"'<>]*"#,
+        r#"(?ix)--?(?:password|token|api[-_]key|key|secret|access-token)(?:\s+|=)\s*(?:bearer\s+)?
+          (?:"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)|(?:\\.|[^\s])+)"#,
+        r#"(?ix)
+          (?:
+            \b(?:[\w-]*(?:key|token|secret|password|passwd|pat|auth|signature|credentials?)|private\skey|api\skey)["']?\s*[:=]
+            | \b(?-i:[A-Z_][A-Z0-9_]*)\s*=
+            | \b(?:bearer|password|passwd|api[-_\s]?key|secret|(?:access[-_\s]?|refresh[-_\s]?)?token|private[-_\s]?key|credentials?)\s+(?:is\s+)?
+          )\s*(?:bearer\s+)?
+          (?:"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)|(?:\\.|[^\s])+)"#,
+        r"(?i)\S*(?:auth\.json|oauth_creds\.json|google_accounts\.json|\.codex[/\\]auth|\.env[\w.-]*|\.netrc|\.npmrc|\.ssh\b|[/\\]credentials\b|\bcredentials(?:\.json|[/\\])|id_rsa|id_ed25519|\.pem\b)\S*",
+        r"eyJ[\w-]*\.[\w-]+\.[\w.-]+",
+    ].into_iter().map(|s| Regex::new(s).expect("valid secret pattern")).collect()
 });
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?x)
+          \b(?:sk-|sk_(?:live|test)_|gh[pousr]_|github_pat_|AIza|xox\w*-|
+               xai-|hf_|glpat-|AKIA|sb_(?:secret|publishable)_)[A-Za-z0-9_+/=-]+
+          | [a-fA-F0-9]{32,}",
+    )
+    .unwrap()
+});
+static EMAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}").unwrap());
+static OPAQUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[a-zA-Z0-9_+/-]{32,}=*").unwrap());
 
-/// Removes known secret shapes from `text`.
 pub fn redact(text: &str) -> String {
-    RULES.iter().fold(text.to_string(), |acc, (re, rep)| {
-        re.replace_all(&acc, *rep).into_owned()
-    })
+    let mut out = text.to_string();
+    for rule in RULES.iter() {
+        if let std::borrow::Cow::Owned(masked) = rule.replace_all(&out, "[REDACTED]") {
+            out = masked;
+        }
+    }
+    let out = EMAIL.replace_all(&out, "[EMAIL]");
+    let out = OPAQUE.replace_all(&out, |caps: &regex::Captures| {
+        let s = &caps[0];
+        if s.bytes().any(|b| b.is_ascii_uppercase())
+            && s.bytes().any(|b| b.is_ascii_lowercase())
+            && s.bytes().any(|b| b.is_ascii_digit())
+        {
+            "[REDACTED]".to_owned()
+        } else {
+            s.to_owned()
+        }
+    });
+    TOKEN.replace_all(&out, "[REDACTED]").into_owned()
+}
+
+pub fn log_line(text: &str) -> String {
+    truncate(&redact(text), LOG_LIMIT)
 }
 
 /// Collapses whitespace and truncates to `max` chars, appending `…` when cut.
@@ -39,6 +72,13 @@ pub fn truncate(text: &str, max: usize) -> String {
         return flat;
     }
     let mut out: String = flat.chars().take(max.saturating_sub(1)).collect();
+    if let Some((at, suffix)) = out.rsplit_once('[') {
+        if !suffix.ends_with(']')
+            && ("REDACTED]".starts_with(suffix) || "EMAIL]".starts_with(suffix))
+        {
+            out.truncate(at.trim_end().len());
+        }
+    }
     out.push('…');
     out
 }
@@ -56,7 +96,7 @@ mod tests {
     fn redacts_openai_keys() {
         let out = redact("curl -H x sk-proj-abcDEF1234567890 done");
         assert!(!out.contains("abcDEF1234567890"), "{out}");
-        assert!(out.contains("sk-[REDACTED]"));
+        assert!(out.contains("[REDACTED]"));
     }
 
     #[test]
@@ -71,8 +111,36 @@ mod tests {
     fn redacts_bearer_headers() {
         let out = redact("curl -H 'Authorization: Bearer eyJhbGciOi.payload.sig' https://x");
         assert!(!out.contains("eyJhbGciOi"), "{out}");
-        assert!(out.contains("Bearer [REDACTED]"));
+        assert!(out.contains("[REDACTED]"), "{out}");
         assert!(!redact("authorization: bearer abc.def").contains("abc.def"));
+    }
+
+    #[test]
+    fn redacts_the_shapes_pattern_matching_used_to_miss() {
+        let marker = "H0ST1LE";
+        let cases = [
+            "curl -u user:H0ST1LEPASS https://example.com",
+            "curl -H 'Authorization: Basic H0ST1LEBASIC' https://x",
+            "psql postgres://u:H0ST1LEPG@localhost/db",
+            "mysql -u root -pH0ST1LEMYSQL app",
+            "mysql --password=H0ST1LEMYSQL2",
+            "docker login -u user -p H0ST1LEDOCKER ghcr.io",
+            "sshpass -p H0ST1LESSH ssh user@host",
+            "GH_PAT=H0ST1LEPAT gh api user",
+            "export AUTH=H0ST1LEAUTH",
+            "export aws_secret_access_key=H0ST1LEAWS",
+            "curl 'https://s3.amazonaws.com/b?X-Amz-Signature=H0ST1LESIG&X-Amz-Algorithm=AWS4'",
+            "echo xai-H0ST1LEXAIKEY12",
+            "echo sk_live_H0ST1LESKLIVE",
+            "echo AIzaH0ST1LEGOOGLE1234567890",
+            "echo hf_H0ST1LEHFTOKEN",
+            "echo glpat-H0ST1LEGLPAT",
+            "echo eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJIMFNLMUxFIn0.H0ST1LESIGJWT",
+        ];
+        for input in cases {
+            let out = redact(input);
+            assert!(!out.contains(marker), "{input} -> {out}");
+        }
     }
 
     #[test]
@@ -96,6 +164,18 @@ mod tests {
         let out = redact("git config user.email jason@example.com");
         assert!(!out.contains("jason@example.com"));
         assert!(out.contains("[EMAIL]"));
+    }
+
+    #[test]
+    fn redacts_overlapping_labels_and_quoted_values() {
+        for raw in [
+            "secret --password hunter2",
+            "--token 'hunter2 two'",
+            "KEY=Bearer hunter2",
+            "Authorization:\nBearer hunter2",
+        ] {
+            assert!(!redact(raw).contains("hunter2"));
+        }
     }
 
     #[test]

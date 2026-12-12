@@ -1,0 +1,12 @@
+{
+  "provider": "codex",
+  "state": "working",
+  "tool": "shell",
+  "input": {
+    "command": [
+      "bash",
+      "-lc",
+      "cargo test -p codex-live-server"
+    ]
+  }
+}

@@ -19,7 +19,18 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 regex = "1"
 clap = { version = "4", features = ["derive", "env"] }
 tempfile = "3"
+dirs = "5"
+# `tls` is rustls. `url` stays pinned at 2.5.0: 2.5.2 and later pull idna 1,
+# which needs a Rust newer than this crate's 1.85 MSRV.
+ureq = { version = "2.12.1", default-features = false, features = ["tls"] }
+url = "=2.5.0"
+
+[target.'cfg(windows)'.dependencies]
+sysinfo = "0.33"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -1,5 +1,5 @@
 //! SQLite boundary. Opens the Codex thread DB read-only, selects an explicit allowlist of
-//! columns, and returns typed rows. Prompt-bearing and PII columns are never selected.
+//! columns, and returns typed rows. Only a redacted goal is retained from title.
 
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
@@ -9,7 +9,6 @@ use std::time::Duration;
 
 /// Columns that must never appear in a query.
 pub const FORBIDDEN_COLUMNS: &[&str] = &[
-    "title",
     "first_user_message",
     "preview",
     "name",
@@ -19,6 +18,7 @@ pub const FORBIDDEN_COLUMNS: &[&str] = &[
 
 const REQUIRED_COLUMNS: &[&str] = &["id", "rollout_path", "created_at", "updated_at", "cwd"];
 const OPTIONAL_COLUMNS: &[&str] = &[
+    "title",
     "created_at_ms",
     "updated_at_ms",
     "source",
@@ -42,6 +42,7 @@ pub struct SpawnInfo {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThreadRow {
+    pub task_summary: Option<String>,
     pub id: String,
     pub rollout_path: String,
     pub created_ms: i64,
@@ -74,72 +75,135 @@ impl std::fmt::Display for DbError {
     }
 }
 
-/// Reads a fresh snapshot. If the read-only open fails (e.g. WAL `-shm` not accessible),
-/// copies db + `-wal` + `-shm` into a temp dir and reads the copy instead.
 pub fn read_snapshot(path: &Path) -> Result<DbSnapshot, DbError> {
-    if !path.is_file() {
-        return Err(DbError(format!("db not found: {}", path.display())));
-    }
-    match open_read_only(path).and_then(|c| query(&c)) {
-        Ok(snap) => Ok(snap),
-        Err(direct) => read_via_copy(path).map_err(|e| DbError(format!("{direct}; {e}"))),
-    }
+    open_read_only(path).and_then(|c| query(&c))
 }
 
-/// Reads a private temp copy of db + `-wal` + `-shm`; the original is never opened for writing.
 pub fn read_via_copy(path: &Path) -> Result<DbSnapshot, DbError> {
-    let dir = tempfile::tempdir().map_err(|e| DbError(e.to_string()))?;
-    let copy = copy_with_wal(path, dir.path()).map_err(|e| DbError(e.to_string()))?;
-    let conn = Connection::open_with_flags(&copy, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .map_err(|e| DbError(format!("copy open failed: {e}")))?;
-    conn.busy_timeout(Duration::from_secs(2)).ok();
-    query(&conn).map_err(|e| DbError(format!("copy read failed: {e}")))
+    snapshot_connection(path, true).and_then(|c| query(&c))
 }
 
 pub fn is_readable(path: &Path) -> bool {
-    open_read_only(path)
-        .and_then(|c| {
-            c.query_row("SELECT COUNT(*) FROM threads", [], |r| r.get::<_, i64>(0))
-                .map_err(|e| DbError(e.to_string()))
-        })
-        .is_ok()
+    open_read_only(path).is_ok_and(|conn| {
+        conn.query_row("SELECT COUNT(*) FROM threads", [], |r| r.get::<_, i64>(0))
+            .is_ok()
+    })
 }
 
-fn open_read_only(path: &Path) -> Result<Connection, DbError> {
-    let uri = format!("file:{}?mode=ro", uri_escape(&path.to_string_lossy()));
+// Drop the connection before removing the private WAL index on Windows.
+pub(crate) struct SnapshotConnection {
+    conn: Connection,
+    _dir: Option<tempfile::TempDir>,
+}
+
+impl std::ops::Deref for SnapshotConnection {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
+pub(crate) fn open_read_only(path: &Path) -> Result<SnapshotConnection, DbError> {
+    snapshot_connection(path, false)
+}
+
+impl From<std::io::Error> for DbError {
+    fn from(_: std::io::Error) -> Self {
+        Self("store unavailable".into())
+    }
+}
+
+fn private_dir() -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("grokagatchi-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir()
+}
+
+fn copy_snapshot(source: std::fs::File, dest: PathBuf) -> Result<(), DbError> {
+    use std::io::Read;
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let size = source.metadata()?.len();
+    if std::io::copy(&mut source.take(size), &mut options.open(dest)?)? != size {
+        return Err(DbError("store changed during snapshot".into()));
+    }
+    Ok(())
+}
+
+// Even mode=ro can create SQLite sidecars. Immutable reads ignore pending WAL
+// frames, so give SQLite a private copy when there are frames to replay.
+fn snapshot_connection(path: &Path, force_copy: bool) -> Result<SnapshotConnection, DbError> {
+    use crate::source::read::regular_file;
+    let db = regular_file(path)?;
+    let mut name = path.as_os_str().to_owned();
+    name.push("-wal");
+    let wal_path = PathBuf::from(name);
+    let wal = match regular_file(&wal_path) {
+        Ok(file) if file.metadata()?.len() > 0 => Some(file),
+        Ok(_) => None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let dir = (force_copy || wal.is_some())
+        .then(private_dir)
+        .transpose()?;
+    let uri = if let Some(dir) = &dir {
+        let before = db.metadata()?.modified()?;
+        copy_snapshot(db, dir.path().join("snapshot.db"))?;
+        if let Some(wal) = wal {
+            copy_snapshot(wal, dir.path().join("snapshot.db-wal"))?;
+        }
+        if path.symlink_metadata()?.modified()? != before {
+            return Err(DbError("store changed during snapshot".into()));
+        }
+        dir.path().join("snapshot.db")
+    } else {
+        path.to_path_buf()
+    };
+    // macOS exposes temporary roots via /var or /tmp aliases. Resolve just
+    // the directory so SQLite still enforces NOFOLLOW on the final file.
+    #[cfg(unix)]
+    let uri = {
+        let name = uri
+            .file_name()
+            .ok_or_else(|| DbError("invalid database path".into()))?;
+        let parent = uri
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        parent.canonicalize()?.join(name)
+    };
+    let path = uri
+        .to_str()
+        .ok_or_else(|| DbError("invalid database path".into()))?;
+    let suffix = if dir.is_none() { "&immutable=1" } else { "" };
     let conn = Connection::open_with_flags(
-        uri,
+        format!("file:{}?mode=ro{suffix}", uri_escape(path)),
         OpenFlags::SQLITE_OPEN_READ_ONLY
             | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW
             | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
-    .map_err(|e| DbError(e.to_string()))?;
+    .map_err(|_| DbError("cannot open database".into()))?;
     conn.busy_timeout(Duration::from_secs(2))
         .map_err(|e| DbError(e.to_string()))?;
-    Ok(conn)
+    Ok(SnapshotConnection { conn, _dir: dir })
 }
 
 fn uri_escape(path: &str) -> String {
     path.replace('%', "%25")
         .replace('?', "%3f")
         .replace('#', "%23")
-}
-
-fn copy_with_wal(path: &Path, dir: &Path) -> std::io::Result<PathBuf> {
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let dest = dir.join(&name);
-    std::fs::copy(path, &dest)?;
-    for suffix in ["-wal", "-shm"] {
-        let src = PathBuf::from(format!("{}{suffix}", path.display()));
-        if src.is_file() {
-            std::fs::copy(&src, dir.join(format!("{name}{suffix}")))?;
-        }
-    }
-    Ok(dest)
 }
 
 /// Builds the SELECT from the allowlist; optional columns missing in older schemas become NULL.
@@ -181,6 +245,11 @@ fn query(conn: &Connection) -> Result<DbSnapshot, DbError> {
             let thread_source: Option<String> = r.get("thread_source")?;
             let spawn = source.as_deref().and_then(parse_spawn);
             Ok(ThreadRow {
+                task_summary: r
+                    .get_ref("title")?
+                    .as_str()
+                    .ok()
+                    .and_then(crate::task::title),
                 id: r.get("id")?,
                 rollout_path: r.get("rollout_path")?,
                 created_ms: r
@@ -211,15 +280,19 @@ fn query(conn: &Connection) -> Result<DbSnapshot, DbError> {
     {
         Vec::new()
     } else {
-        let mut stmt = conn
-            .prepare("SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges")
-            .map_err(err)?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map_err(err)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(err)?;
-        rows
+        // MappedRows borrows `stmt`, so the Vec has to be bound before `stmt` drops.
+        #[allow(clippy::let_and_return)]
+        {
+            let mut stmt = conn
+                .prepare("SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges")
+                .map_err(err)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(err)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(err)?;
+            rows
+        }
     };
     Ok(DbSnapshot { threads, edges })
 }
@@ -260,6 +333,7 @@ mod tests {
             .split(", ")
             .map(|c| c.rsplit(' ').next().unwrap())
             .collect();
+        assert!(selected.contains(&"title"));
         for bad in FORBIDDEN_COLUMNS {
             assert!(!selected.contains(bad), "{bad} selected in {sql}");
         }
@@ -269,6 +343,21 @@ mod tests {
     fn missing_optional_columns_become_null() {
         let present: HashSet<String> = REQUIRED_COLUMNS.iter().map(|s| s.to_string()).collect();
         assert!(thread_select_sql(&present).contains("NULL AS model"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn snapshot_is_private() {
+        use std::os::unix::fs::MetadataExt;
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/state_fixture.sqlite");
+        let conn = snapshot_connection(&fixture, true).unwrap();
+        let dir = conn._dir.as_ref().unwrap().path();
+        assert_eq!(dir.metadata().unwrap().mode() & 0o777, 0o700);
+        assert_eq!(
+            dir.join("snapshot.db").metadata().unwrap().mode() & 0o777,
+            0o600
+        );
     }
 
     /// A writer holds uncheckpointed changes in `-wal`; both read paths must see them.
