@@ -63,3 +63,25 @@ fn direct_bind_is_loopback_only() {
     assert!(parse("0.0.0.0:0").is_err());
     assert!(parse("[::]:0").is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn database_allows_system_directory_alias_but_rejects_file_link() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let alias = dir.path().join("alias");
+    let real = dir.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    symlink(&real, &alias).unwrap();
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/state_fixture.sqlite"
+        ),
+        real.join("state.db"),
+    )
+    .unwrap();
+    assert!(db::is_readable(&alias.join("state.db")));
+    symlink(real.join("state.db"), real.join("other.db")).unwrap();
+    assert!(!db::is_readable(&alias.join("other.db")));
+}

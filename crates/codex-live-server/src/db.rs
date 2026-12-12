@@ -169,6 +169,19 @@ fn snapshot_connection(path: &Path, force_copy: bool) -> Result<SnapshotConnecti
     } else {
         path.to_path_buf()
     };
+    // macOS exposes temporary roots via /var or /tmp aliases. Resolve just
+    // the directory so SQLite still enforces NOFOLLOW on the final file.
+    #[cfg(unix)]
+    let uri = {
+        let name = uri
+            .file_name()
+            .ok_or_else(|| DbError("invalid database path".into()))?;
+        let parent = uri
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        parent.canonicalize()?.join(name)
+    };
     let path = uri
         .to_str()
         .ok_or_else(|| DbError("invalid database path".into()))?;
