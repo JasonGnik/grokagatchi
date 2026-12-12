@@ -1,8 +1,10 @@
 import { z } from "zod";
-import { splitBots, onTask, type FeedSnapshot } from "./model";
+import { preview, splitBots, onTask, type FeedSnapshot } from "./model";
 import { characterKey, POOL } from "./sprites";
 import type { LocalSettings } from "./shell";
 
+// The optional social build has a cross-bot activity page.
+export const FRIENDS_LOG_PAGE = "log";
 export const FRIENDS_ENABLED = import.meta.env.VITE_FRIENDS_ENABLED === "true";
 export const Handle = z.string().max(39).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 export const PokeKind = z.enum(["wave", "highfive", "snack", "shipit", "heart", "zap"]);
@@ -67,14 +69,18 @@ export function publication(feed: FeedSnapshot, settings: LocalSettings, metrics
     ...Metrics.parse(metrics),
     agent_hours: Math.min(99999, Math.floor(elapsed / 60)),
     runs: Math.min(99999, agents.filter(a => a.state === "done" && a.attention !== "error").length),
-    pets: [...awake, ...asleep].slice(0, 9).map(({ bot, lead }, i) => ({
-      face: characterKey(bot, settings.characters),
-      line: i >= awake.length ? "asleep"
-        : lead.attention === "needs_you" || lead.state === "error" ? "waiting"
-        : /\btest(s|ing)?\b/i.test(lead.plain_activity ?? "") ? "tests"
-        : /\bdocs?\b/i.test(lead.plain_activity ?? "") ? "docs" : "code",
-      minutes: Math.min(99999, onTask(i >= awake.length ? lead.last_activity_at : lead.started_at, now) ?? 0),
-    })),
+    pets: [...awake, ...asleep].slice(0, 9).map((group, i) => {
+      const { bot } = group;
+      const lead = preview(group);
+      return {
+        face: characterKey(bot, settings.characters),
+        line: i >= awake.length ? "asleep"
+          : lead.attention === "needs_you" || lead.state === "error" ? "waiting"
+          : /\btest(s|ing)?\b/i.test(lead.plain_activity ?? "") ? "tests"
+          : /\bdocs?\b/i.test(lead.plain_activity ?? "") ? "docs" : "code",
+        minutes: Math.min(99999, onTask(i >= awake.length ? lead.last_activity_at : lead.started_at, now) ?? 0),
+      };
+    }),
   });
 }
 

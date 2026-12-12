@@ -1,4 +1,4 @@
-//! Rollout JSONL boundary. Reads only the tail of a rollout and maps a whitelist of event
+//! Rollout JSONL boundary. Checks fork metadata, then reads a bounded tail and maps a whitelist of event
 //! types into typed data. User/developer/system messages, instructions and tool output text
 //! are never extracted; every emitted string passes through [`redact::clean`].
 
@@ -6,13 +6,13 @@ mod exec;
 
 use crate::phrase::Observation;
 use crate::redact::clean;
-use crate::state::LastEvent;
+use crate::state::{LastEvent, TurnState};
 use crate::time::{iso_from_ms, parse_iso_ms, timestamp_from_epoch};
 use codex_live_types::{Credits, LogEntry, LogKind, Provider, RateLimits, RateWindow};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -42,6 +42,7 @@ pub struct RateObservation {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RolloutSummary {
     pub log: Vec<LogEntry>,
+    pub turn: TurnState,
     pub last_event: LastEvent,
     pub last_event_ms: Option<i64>,
     /// Newest redacted text relevant to the current state (tool command, message, error).
@@ -77,17 +78,43 @@ pub fn read_rollout(path: &Path) -> std::io::Result<RolloutSummary> {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as i64);
     let len = meta.len();
-    let start = len.saturating_sub(TAIL_BYTES);
-    file.seek(SeekFrom::Start(start))?;
-    let mut buf = Vec::with_capacity((len - start) as usize);
-    file.take(len - start).read_to_end(&mut buf)?;
-    let text = String::from_utf8_lossy(&buf);
-    let body = if start > 0 {
-        text.split_once('\n').map(|(_, rest)| rest).unwrap_or("")
+    // Ordinals count records after the fork's first metadata row. Locate the
+    // boundary in bytes before seeking, never relative to the truncated tail.
+    let mut reader = BufReader::new(&mut file);
+    let mut head = Vec::new();
+    reader
+        .by_ref()
+        .take(crate::source::read::MAX_BYTES)
+        .read_until(b'\n', &mut head)?;
+    if !head.ends_with(b"\n") && len > head.len() as u64 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "oversized rollout header",
+        ));
+    }
+    let mut start = 0;
+    if let Some(n) = history_count(&head) {
+        for _ in 0..n {
+            if reader.skip_until(b'\n')? == 0 {
+                break;
+            }
+        }
+        start = reader.stream_position()?;
+    }
+    let tail = len.saturating_sub(TAIL_BYTES);
+    if tail > start {
+        reader.seek(SeekFrom::Start(tail - 1))?;
+        reader.skip_until(b'\n')?;
     } else {
-        &text
-    };
-    let mut summary = parse_lines(body.lines());
+        reader.seek(SeekFrom::Start(start))?;
+    }
+    let mut buf = Vec::new();
+    let remaining = len.saturating_sub(reader.stream_position()?);
+    reader.take(remaining).read_to_end(&mut buf)?;
+    let mut summary = parse_body(
+        String::from_utf8_lossy(&buf).lines(),
+        start > 0 && start >= tail,
+    );
     summary.mtime_ms = mtime_ms;
     Ok(summary)
 }
@@ -100,6 +127,23 @@ struct Event {
 }
 
 pub fn parse_lines<'a>(lines: impl Iterator<Item = &'a str>) -> RolloutSummary {
+    let mut lines = lines.peekable();
+    if let Some(n) = lines.peek().and_then(|line| history_count(line.as_bytes())) {
+        lines.next();
+        return parse_body(lines.skip(n), true);
+    }
+    parse_body(lines, false)
+}
+
+fn history_count(head: &[u8]) -> Option<usize> {
+    let meta: Value = serde_json::from_slice(head).ok()?;
+    if meta["type"] != "session_meta" {
+        return None;
+    }
+    usize::try_from(meta["payload"]["subagent_history_start_ordinal"].as_u64()?).ok()
+}
+
+fn parse_body<'a>(lines: impl Iterator<Item = &'a str>, at_fork: bool) -> RolloutSummary {
     let mut events: Vec<Event> = lines
         .enumerate()
         .filter_map(|(line_no, line)| {
@@ -119,6 +163,10 @@ pub fn parse_lines<'a>(lines: impl Iterator<Item = &'a str>) -> RolloutSummary {
     for e in &events {
         acc.apply(e);
     }
+    // Only infer this when we saw the entire child portion of the file.
+    if at_fork && acc.turn == TurnState::Unknown {
+        acc.turn = TurnState::NotStarted;
+    }
     acc.finish()
 }
 
@@ -126,6 +174,7 @@ pub fn parse_lines<'a>(lines: impl Iterator<Item = &'a str>) -> RolloutSummary {
 struct Accumulator {
     log: Vec<LogEntry>,
     log_ms: Vec<i64>,
+    turn: TurnState,
     last_event: Option<LastEvent>,
     last_event_ms: Option<i64>,
     last_text: Option<String>,
@@ -164,6 +213,18 @@ impl Accumulator {
     }
 
     fn mark(&mut self, e: &Event, event: LastEvent, text: Option<String>) {
+        // The bounded tail can begin inside an open turn.
+        if self.turn == TurnState::Unknown
+            && matches!(
+                event,
+                LastEvent::ToolRunning
+                    | LastEvent::ToolFinished
+                    | LastEvent::Reasoning
+                    | LastEvent::AssistantMessage
+            )
+        {
+            self.turn = TurnState::Open;
+        }
         if event != LastEvent::None || self.last_event.is_none() {
             self.last_event = Some(event);
         }
@@ -218,16 +279,22 @@ impl Accumulator {
     fn event_msg(&mut self, e: &Event, ptype: &str, p: &Value) -> Step {
         match ptype {
             "token_count" => self.token_count(e, p),
-            "task_started" => {
+            "task_started" | "turn_started" => {
+                self.turn = TurnState::Open;
+                self.pending_calls.clear();
+                self.anonymous_pending = 0;
+                self.observation = Observation::default();
                 self.mark(e, LastEvent::AwaitingModel, None);
                 Step::Log(LogKind::Turn, "task started".into())
             }
-            "task_complete" => {
+            "task_complete" | "turn_complete" => {
+                self.turn = TurnState::Finished;
                 self.observation.note_settled();
                 self.mark(e, LastEvent::TurnComplete, None);
                 Step::Log(LogKind::Complete, "task complete".into())
             }
             "turn_aborted" => {
+                self.turn = TurnState::Finished;
                 self.observation.note_settled();
                 let reason = str_at(p, &["reason"]).map(clean);
                 let text = match reason {
@@ -273,6 +340,7 @@ impl Accumulator {
                 );
                 Step::Log(LogKind::Turn, "waiting for approval".into())
             }
+            "item_started" | "item_completed" => self.item(e, &p["item"], ptype == "item_started"),
             "exec_command_begin" => {
                 let cmd = command_text(p.get("command"));
                 self.observation
@@ -288,6 +356,59 @@ impl Accumulator {
             }
             _ => Step::Ignore,
         }
+    }
+
+    fn item(&mut self, e: &Event, item: &Value, started: bool) -> Step {
+        let text = match str_at(item, &["type"]) {
+            Some("CommandExecution" | "command_execution" | "commandExecution") => {
+                let cmd = command_text(item.get("command"));
+                if cmd.is_empty() {
+                    return Step::Ignore;
+                }
+                self.observation
+                    .note_command(Provider::Codex, "exec_command", &cmd);
+                shell_line(&cmd)
+            }
+            Some("FileChange" | "file_change" | "fileChange") => {
+                let files: Vec<_> = item["changes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|change| change["path"].as_str())
+                    .filter_map(crate::phrase::basename)
+                    .collect();
+                self.observation.note_tool(
+                    Provider::Codex,
+                    "apply_patch",
+                    &serde_json::json!({"files":files}),
+                );
+                tool_text("apply_patch", &files.join(", "))
+            }
+            Some(
+                "SubAgentActivity"
+                | "subagent_activity"
+                | "subAgentActivity"
+                | "collabAgentToolCall"
+                | "CollabAgentToolCall",
+            ) => {
+                let tool = match item["tool"].as_str() {
+                    Some("spawn_agent" | "spawnAgent" | "SpawnAgent" | "spawn") => "spawn_agent",
+                    Some("wait_agent" | "waitAgent" | "WaitAgent" | "wait") => "wait_agent",
+                    _ => return Step::Ignore,
+                };
+                self.observation
+                    .note_tool(Provider::Codex, tool, &Value::Null);
+                tool.to_string()
+            }
+            _ => return Step::Ignore,
+        };
+        let id = str_at(item, &["id"]);
+        if started {
+            self.tool_started(e, id, &text);
+        } else {
+            self.tool_finished(e, id);
+        }
+        Step::Log(LogKind::Tool, text)
     }
 
     fn response_item(&mut self, e: &Event, ptype: &str, p: &Value) -> Step {
@@ -333,10 +454,11 @@ impl Accumulator {
             "custom_tool_call" => {
                 let name = str_at(p, &["name"]).unwrap_or("tool");
                 let input = str_at(p, &["input"]).unwrap_or_default();
-                self.observation.note_patch(Provider::Codex, name, input);
+
                 let text = if name == "exec" {
-                    exec::summary(input)
+                    exec::observe(input, &mut self.observation)
                 } else {
+                    self.observation.note_patch(Provider::Codex, name, input);
                     tool_text(
                         name,
                         &patch_files(input)
@@ -431,6 +553,7 @@ impl Accumulator {
         self.log.drain(..excess);
         RolloutSummary {
             log: self.log,
+            turn: self.turn,
             last_event: self.last_event.unwrap_or(LastEvent::None),
             last_event_ms: self.last_event_ms,
             last_text: self.last_text,
@@ -834,5 +957,153 @@ mod tests {
     fn refuses_non_rollout_files() {
         assert!(read_rollout(Path::new("/home/box/.codex/auth.json")).is_err());
         assert!(!is_rollout_file(Path::new("runs/p/t/prompt.md")));
+    }
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn record(kind: &str, payload: Value) -> String {
+        format!(
+            "{}\n",
+            json!({"timestamp":"2026-12-01T00:00:00Z","type":kind,"payload":payload})
+        )
+    }
+
+    #[test]
+    fn fork_boundary_is_absolute_even_in_a_partial_tail() {
+        let meta = record("session_meta", json!({"subagent_history_start_ordinal":4}));
+        let inherited = record(
+            "response_item",
+            json!({"type":"function_call","name":"spawn_agent"}),
+        ) + &record(
+            "response_item",
+            json!({"type":"function_call","name":"update_plan","arguments":"{\"plan\":[{\"step\":\"Old\",\"status\":\"pending\"}]}"}),
+        ) + &record(
+            "event_msg",
+            json!({"type":"turn_aborted","reason":"interrupted"}),
+        );
+        let own = record("event_msg", json!({"type":"task_started"}));
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rollout-fork.jsonl");
+        for padding in [0, TAIL_BYTES as usize + 12] {
+            let data = meta.clone()
+                + &record("ignored", json!({"pad":"x".repeat(padding)}))
+                + &inherited
+                + &own;
+            std::fs::write(&file, &data).unwrap();
+            for result in [read_rollout(&file).unwrap(), parse_lines(data.lines())] {
+                assert_eq!(result.turn, TurnState::Open);
+                assert_eq!(result.log.len(), 1);
+                assert!(result.observation.steps.is_empty());
+            }
+        }
+        std::fs::write(
+            &file,
+            meta + "\n"
+                + &inherited
+                + &own
+                + &" ".repeat(TAIL_BYTES as usize)
+                + "\n"
+                + &record("event_msg", json!({"type":"task_complete"})),
+        )
+        .unwrap();
+        assert_eq!(read_rollout(&file).unwrap().turn, TurnState::Finished);
+    }
+
+    #[test]
+    fn completed_items_survive_usage_without_copying_outputs() {
+        for (item, expected) in [
+            (
+                json!({"type":"commandExecution","command":"cargo test","output":"discard"}),
+                "Running tests",
+            ),
+            (
+                json!({"type":"FileChange","changes":[{"path":"src/feed.rs","diff":"discard"}]}),
+                "Editing feed.rs",
+            ),
+            (
+                json!({"type":"SubAgentActivity","tool":"spawn_agent","prompt":"discard"}),
+                "Spawning a subagent",
+            ),
+            (
+                json!({"type":"collabAgentToolCall","tool":"wait"}),
+                "Waiting for subagents",
+            ),
+        ] {
+            let data = record("event_msg", json!({"type":"item_completed","item":item}))
+                + &record("event_msg", json!({"type":"token_count","info":{}}));
+            let result = parse_lines(data.lines());
+            assert_eq!(result.turn, TurnState::Open);
+            assert_eq!(
+                crate::phrase::describe(
+                    Provider::Codex,
+                    &result.observation,
+                    codex_live_types::AgentState::Thinking
+                )
+                .0,
+                expected
+            );
+            assert!(!format!("{result:?}").contains("discard"));
+        }
+    }
+
+    #[test]
+    fn inherited_activity_cannot_start_the_child_even_with_a_large_header() {
+        let meta = record(
+            "session_meta",
+            json!({"subagent_history_start_ordinal":1, "pad":"x".repeat(TAIL_BYTES as usize)}),
+        );
+        let data = meta + &record("event_msg", json!({"type":"task_started"}));
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("rollout-fork.jsonl");
+        std::fs::write(&file, &data).unwrap();
+        for result in [read_rollout(&file).unwrap(), parse_lines(data.lines())] {
+            assert_eq!(result.turn, TurnState::NotStarted);
+            assert!(result.log.is_empty());
+            assert!(result.last_event_ms.is_none());
+        }
+    }
+
+    #[test]
+    fn counts_preserve_actions_and_terminals() {
+        let count = record("event_msg", json!({"type":"token_count","info":{}}));
+        for (payload, expected) in [
+            (
+                json!({"type":"function_call","name":"spawn_agent"}),
+                "Spawning a subagent",
+            ),
+            (
+                json!({"type":"function_call","name":"wait_agent"}),
+                "Waiting for subagents",
+            ),
+            (
+                json!({"type":"custom_tool_call","name":"exec","input":"tools.exec_command({cmd:'cargo test'})"}),
+                "Running tests",
+            ),
+            (
+                json!({"type":"custom_tool_call","name":"apply_patch","input":"*** Update File: dir/lib.rs"}),
+                "Editing lib.rs",
+            ),
+        ] {
+            let result = parse_lines((record("response_item", payload) + &count).lines());
+            assert_eq!(
+                crate::phrase::describe(
+                    Provider::Codex,
+                    &result.observation,
+                    codex_live_types::AgentState::Working
+                )
+                .0,
+                expected
+            );
+        }
+        for end in ["task_complete", "turn_aborted"] {
+            assert_eq!(
+                parse_lines((record("event_msg", json!({"type":end})) + &count).lines()).turn,
+                TurnState::Finished
+            );
+        }
     }
 }

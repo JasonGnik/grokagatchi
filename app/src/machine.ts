@@ -7,13 +7,13 @@
 
 import { gridFor, pageCount, sheetOf } from "./layout";
 
-import { FRIENDS_ENABLED } from "./friends";
+import { FRIENDS_ENABLED, FRIENDS_LOG_PAGE } from "./friends";
 
 export const PAGE_ORDER: readonly Page[] = FRIENDS_ENABLED
-  ? ["main", "sleeping", "log", "friends", "settings"]
+  ? ["main", "sleeping", FRIENDS_LOG_PAGE, "friends", "settings"]
   : ["main", "sleeping", "friends", "settings"];
 
-export type Page = "main" | "sleeping" | "log" | "friends" | "settings";
+export type Page = "main" | "sleeping" | typeof FRIENDS_LOG_PAGE | "friends" | "settings";
 
 export const SCALE_MIN = 0.6;
 export const SCALE_MAX = 2;
@@ -25,7 +25,13 @@ export interface Device {
   page: Page;
   index: number;
   drill: string | null;
-  /** Which row is selected on the bot page. 0 is the main agent. */
+  /** Bot name and selected feed ID survive changes in the visible rows. */
+  bot?: string;
+  selected?: string;
+  helper?: string;
+  panel?: "history" | "agent" | "stats";
+  fromHistory?: boolean;
+  offset?: number;
   row: number;
   /** Agent whose activity log is open. Null on every other screen. */
   log: string | null;
@@ -82,9 +88,10 @@ export interface ActionContext {
   settingsVerb: string;
   paged: boolean;
   rows: string[];
-  rowName: (id: string) => string;
-  botName: string;
   logPages: number;
+  maxOffset: number;
+  helpers: string[];
+  rowName: (id: string) => string;
 }
 
 export interface Step {
@@ -135,9 +142,12 @@ function go(page: Page, index = 0): Step {
 /** Back one level. The activity returns to its bot, a bot returns to its grid, any other page returns to Main. */
 export function goBack(device: Device): Device {
   if (device.notice) return { ...device, notice: null };
-  if (device.page === "log") return freshDevice("main", 0);
+  if (device.page === FRIENDS_LOG_PAGE) return freshDevice("main", 0);
   if (device.log) return { ...device, log: null, logPage: 0 };
-  if (device.drill) return freshDevice(device.page, device.index);
+  if (device.panel === "stats") return { ...device, panel: "agent" };
+  if (device.panel === "agent") return { ...device, helper: undefined, panel: device.fromHistory ? "history" : undefined, offset: 0 };
+  if (device.panel === "history" && device.page !== "sleeping") return { ...device, panel: undefined, row: 0 };
+  if (device.drill) return freshDevice("main", device.index);
   if (device.page !== "main") return freshDevice("main", 0);
   return device;
 }
@@ -151,21 +161,21 @@ export function stepScale(scale: number, dir: 1 | -1 | 0): number {
 
 /** The one footer line. Empty when Enter would do nothing. */
 export function selectionHint(device: Device, ctx: ActionContext): string {
+  if (device.log) return "";
+  if (device.helper) return `Enter or click: open ${ctx.rowName(device.helper)} log`;
+  if (device.panel === "agent") return "Enter: log · NEXT: stats";
+  if (device.panel === "stats") return "Enter: back · NEXT: log";
+  if (device.panel === "history") return "Enter: agent · NEXT: live";
+  if (device.drill) return ctx.rows.length ? "Enter: agent · NEXT: history" : "NEXT: history";
   const verb = openVerb(device, ctx);
   if (!verb) return "";
-  if (verb.length > 17) return device.page === "settings" ? "Enter to change shell" : "Enter or click to open";
+  if (verb.length > 23) return device.page === "settings" ? "Enter to change shell" : "Enter or click to open";
   return `Enter or click: ${verb}`;
 }
 
 function openVerb(device: Device, ctx: ActionContext): string {
-  if (device.page === "log") return "back to Main";
-  if (device.log) return "back to the bot";
+  if (device.page === FRIENDS_LOG_PAGE) return "back to Main";
   if (device.notice) return "";
-  if (device.drill) {
-    const rows = ctx.rows.length ? ctx.rows : [device.drill];
-    const id = rows[Math.min(device.row, Math.max(rows.length - 1, 0))] ?? device.drill;
-    return `open ${ctx.rowName(id) || "bot"} log`;
-  }
   if (device.page === "friends") return "";
   if (device.page === "settings") {
     const verb = ctx.settingsVerb.trim();
@@ -220,6 +230,13 @@ function turn(device: Device, ctx: ActionContext): Step {
   if (device.log && ctx.logPages > 1 && device.logPage < ctx.logPages - 1) {
     return done({ ...device, logPage: device.logPage + 1 });
   }
+  if (device.drill && !device.log) {
+    device = { ...device, helper: undefined };
+    if (device.panel === "agent") return done({ ...device, panel: "stats" });
+    if (device.panel === "stats") return done({ ...device, log: device.selected ?? null, logPage: 0 });
+    if (device.panel === "history") return done({ ...device, panel: undefined, fromHistory: true, row: 0 });
+    return done({ ...device, panel: "history", selected: undefined, row: 0 });
+  }
   if (!device.log && !device.drill && !device.notice && device.page === "main" && ctx.paged) {
     const count = ctx.ids.length;
     const pages = pageCount(count);
@@ -232,27 +249,21 @@ function turn(device: Device, ctx: ActionContext): Step {
 }
 
 function openSelection(device: Device, ctx: ActionContext): Step {
-  if (device.log || device.page === "log") return done(goBack(device));
+  if (device.log || device.page === FRIENDS_LOG_PAGE) return noop(device);
   if (device.notice) return noop(device);
+  if (device.panel === "stats") return done(goBack(device));
   if (device.drill) {
-    const rows = ctx.rows.length ? ctx.rows : device.drill ? [device.drill] : [];
-    const id = rows[Math.min(device.row, Math.max(rows.length - 1, 0))] ?? "";
+    if (device.helper) return done({ ...device, log: device.helper, logPage: 0 });
+    const id = ctx.rows[device.row];
     if (!id) return noop(device);
-    return done({ ...device, log: id, logPage: 0 });
+    if (device.panel === "agent") return done({ ...device, log: id, logPage: 0 });
+    return done({ ...device, selected: id, panel: "agent", fromHistory: device.panel === "history", offset: 0 });
   }
   if (device.page === "friends") return noop(device);
   if (device.page === "settings") return changeSettings(device, ctx, 1);
   const id = ctx.ids[device.index];
   if (!id) return noop(device);
-  return done({
-    ...device,
-    drill: id,
-    index: Math.max(0, ctx.ids.indexOf(id)),
-    row: 0,
-    log: null,
-    logPage: 0,
-    notice: null,
-  });
+  return done(openBot(device, id, device.index, ctx.nameOf(id)));
 }
 
 function changeSettings(device: Device, ctx: ActionContext, dir: 1 | -1): Step {
@@ -271,8 +282,15 @@ function move(device: Device, control: "left" | "right" | "up" | "down", ctx: Ac
   }
   if (device.drill) {
     if (control !== "up" && control !== "down") return noop(device);
-    const count = Math.max(ctx.rows.length, 1);
-    return done({ ...device, row: slide(device.row, count, control === "down" ? 1 : -1) });
+    const dir = control === "down" ? 1 : -1;
+    if (device.panel === "stats") return noop(device);
+    if (!device.panel && device.row === ctx.rows.length - 1 && ctx.helpers.length) {
+      const index = ctx.helpers.indexOf(device.helper ?? "");
+      if (dir > 0 || index >= 0) return done({ ...device, helper: ctx.helpers[Math.min(index + dir, ctx.helpers.length - 1)] });
+    }
+    if (device.panel === "agent" && !ctx.maxOffset) return noop(device);
+    if (device.panel === "agent") return done({ ...device, helper: undefined, offset: slide(device.offset ?? 0, ctx.maxOffset + 1, dir) });
+    return done(selectRow(device, slide(device.row, ctx.rows.length, dir), ctx.rows));
   }
   if (device.page === "settings") return moveSettings(device, control, ctx);
   if (device.page === "sleeping") {
@@ -329,12 +347,12 @@ function moveMain(device: Device, ctx: ActionContext, dx: number, dy: number): D
   return { ...device, index: cellAt(device.index, grid.columns, dx, dy, count) };
 }
 
-export function openBot(device: Device, id: string, index: number): Device {
-  return { ...device, drill: id, index, row: 0, log: null, logPage: 0, notice: null };
+export function openBot(device: Device, id: string, index: number, bot: string): Device {
+  return { ...freshDevice(device.page, index), drill: id, bot, panel: device.page === "sleeping" ? "history" : undefined };
 }
 
-export function selectRow(device: Device, row: number): Device {
-  return { ...device, row, log: null, logPage: 0 };
+export function selectRow(device: Device, row: number, rows: string[]): Device {
+  return { ...device, row, helper: undefined, selected: rows[row], log: null, logPage: 0 };
 }
 
 export function turnLog(device: Device, dir: 1 | -1, pages: number): Device {

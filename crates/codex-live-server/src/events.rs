@@ -141,6 +141,8 @@ mod tests {
             cwd: "/workspace/career-agent".into(),
             worktree: None,
             reasoning_effort: None,
+            display_label: None,
+            agent_task: None,
             git_branch: None,
             pr_url: None,
             goal: None,

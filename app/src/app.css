@@ -103,7 +103,7 @@ body[data-placement="collapsed"] #device {
 .grip.se:hover,
 .grip.se:focus-visible { opacity: 1; background: rgba(255, 255, 255, 0.28); }
 body[data-placement="collapsed"] .grip { display: none; }
-body[data-surface="screen"] .grip.se { left: auto; top: auto; right: 4px; bottom: 1px; height: 24px; }
+body[data-surface="screen"] .grip.se { left: auto; top: auto; right: 8px; bottom: 8px; height: 24px; }
 body[data-surface="screen"] #shell {
   width: 316px;
   height: auto;
@@ -700,3 +700,67 @@ body[data-panel="advanced"] #device { display: none; }
   #advanced .dlg, .sztip { box-shadow: none; }
 }
 #app.v .hr .hl2, #app.v .bp-st { font: 14px/16px "VT323", monospace; }
+
+/* The live tree moves by whole blocks so names never straddle the bezel. */
+#app.v.one .vtl { align-items: center; justify-content: center; gap: 4px; }
+#app.v.one .vtl > * { max-width: 100%; }
+#app.v .minis, #app.v .preview, #app.v .event, #app.v .run-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
+#app.v .minis { gap: 3px; }
+#app.v .minis:empty { display: none; }
+#app.v .time, #app.v .compact-count, #app.v .end-mark { color: var(--soft); white-space: nowrap; }
+#app.v .compact-count { font-size: 14px; height: 14px; line-height: 14px; flex: none; }
+#app.v .t-top { align-items: center; }
+#app.v .t-r { flex-flow: row wrap; justify-content: flex-end; }
+#app.v .t-cl > .one { height: auto; max-height: 32px; text-overflow: ellipsis; }
+#app.v .hint { text-overflow: ellipsis; }
+#app.v.bot .hint { font-size: 16px; }
+#app.v .bp-h { height: 30px; border-bottom: 1px solid var(--line); }
+#app.v .pet-name { color: var(--c); font-size: 19px; line-height: 20px; }
+#app.v .live-pill { border-radius: 10px; padding: 1px 6px; background: var(--line); white-space: nowrap; }
+#app.v .grow { flex: 1; text-align: left; }
+#app.v .branches { min-height: 0; }
+#app.v .ag-row { height: auto; display: block; padding: 3px 5px; font: inherit; border: 0; }
+#app.v .ag-row.sel { background: color-mix(in srgb, #ffe14a 6%, transparent); }
+#app.v .run-title { height: 20px; width: 100%; font: inherit; }
+#app.v .ag-dot { border-radius: 50%; }
+#app.v .action .lbl { width: 32px; }
+#app.v .action, #app.v .hr, #app.v .more-kids { color: var(--soft); }
+#app.v .more-kids { display: block; height: 16px; line-height: 16px; padding-left: 6px; }
+#app.v .hr { font: inherit; gap: 4px; }
+#app.v .hr .hn { display: block; margin-right: 4px; }
+#app.v .hr:hover { background: var(--line); }
+#app.v .hr svg { flex: none; }
+#app.v .hr .hs { font-size: 16px; }
+#app.v .hs-dot, #app.v .tight .hs-word { display: none; }
+#app.v .tight .hs-dot { display: block; width: 6px; height: 6px; background: #b6ff3b; }
+#app.v .tight .hs + .ag-dot { display: none; }
+#app.v .agent { padding: 2px 4px; }
+#app.v .agent .branch { margin: 2px 0; }
+#app.v .step { color: var(--soft); margin-bottom: 3px; }
+#app.v .section-title { color: var(--soft); box-shadow: inset 0 1px var(--line); line-height: 16px; }
+#app.v .event { height: 16px; }
+#app.v .resting { text-align: center; padding-top: 40px; color: var(--soft); }
+#app.v .stats { margin-top: 12px; }
+#app.v .tok { flex-wrap: wrap; height: auto; margin-bottom: 8px; }
+#app.v .metric { display: grid; grid-template-columns: 80px 1fr 50px; gap: 6px; line-height: 20px; align-items: center; }
+#app.v .metric meter { width: 100%; }
+#app.v .lg-sum { height: 18px; border: none; margin-top: 0; }
+#app.v .lg-h { height: 20px; }
+#app.v .lg-sub { height: 17px; }
+#app.v .step:has(.vchip) { display:flex; gap: 6px; }
+#app.v .step .action { flex: 1; }
+#app.v .minis { flex: none; }
+#app.v .hr .hl2 { font-size: 14px; }
+#app.v .hr.tight .hl2 { font-size: 12px; }
+#app.v .agent .hr:has(.hl2) .fork { display: none; }
+#app.v .hr:not(.tight) .hs { color: var(--soft); }
+#app.v .hr[data-status=working] .hs, #app.v .hr[data-status=thinking] .hs { color: #b6ff3b; }
+#app.v .hr[data-status=done] .hs-dot { background: var(--dim); }
+#app.v .hr .hs-word { font-size: 16px; }
+#app.v .hr .hs { margin-left: auto; }
+#app.v .branches:has(.hr.sel) .ag-row.sel { box-shadow: none; }
+@media (prefers-reduced-motion: no-preference) {
+  #app.v .ag-row.sel { animation: settle 120ms ease-out; }
+  @keyframes settle { from { transform: translateY(3px); } }
+}
+#app.v .bot-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 5px; }

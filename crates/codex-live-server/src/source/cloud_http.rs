@@ -78,8 +78,24 @@ impl UreqGithub {
     }
 }
 
+// The verification server runs a local dashboard stand-in. It receives
+// anonymous GETs only. Production builds have no loopback dashboard transport.
+#[cfg(all(debug_assertions, feature = "fixture-http"))]
+fn fixture_get(agent: &ureq::Agent, url: &str) -> Option<GetResponse> {
+    let origin = std::env::var("VERIFY_DASHBOARD_ORIGIN").ok()?;
+    let port: u16 = origin.strip_prefix("http://127.0.0.1:")?.parse().ok()?;
+    if !url.starts_with(&format!("http://127.0.0.1:{port}/v1/")) {
+        return None;
+    }
+    agent.get(url).call().ok().map(read_resp)
+}
+
 impl CloudGet for UreqGet {
     fn get(&self, url: &str, authorization: &str) -> GetResponse {
+        #[cfg(all(debug_assertions, feature = "fixture-http"))]
+        if let Some(response) = fixture_get(&self.agent, url) {
+            return response;
+        }
         if !url_is_safe(url) {
             return GetResponse {
                 status: 0,
@@ -105,6 +121,10 @@ impl CloudGet for UreqGet {
     }
 
     fn get_events(&self, url: &str, authorization: &str) -> GetResponse {
+        #[cfg(all(debug_assertions, feature = "fixture-http"))]
+        if let Some(response) = fixture_get(&self.events, url) {
+            return response;
+        }
         if !url_is_safe(url) {
             return GetResponse {
                 status: 0,

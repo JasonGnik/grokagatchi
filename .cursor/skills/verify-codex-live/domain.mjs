@@ -31,7 +31,7 @@
  * @property {string} repo
  */
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 /** Pinned clock the committed samples were generated with. */
 export const NOW_MS = 1_796_421_000_000;
@@ -44,6 +44,12 @@ export const LIVENESS = ["live", "recent", "inactive"];
 
 /** First folder under WORKSPACE, as the server's naming table publishes it. */
 export const BOT_NAMES = [
+  ["codex-big-build", "Grokagatchi"],
+  ["codex-live-repo", "Grokagatchi"],
+  ["codex-live", "Grokagatchi"],
+  ["grokagatchi", "Grokagatchi"],
+  ["design-studio", "Design Studio"],
+  ["redwood-rag", "Redwood RAG"],
   ["career-agent", "Career Agent"],
   ["redwood-rag-work", "Redwood RAG"],
   ["dyson-swarm", "Dyson Swarm"],

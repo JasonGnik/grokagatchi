@@ -24,5 +24,5 @@ Preconditions:
 
 - This check uses the real popup DOM and browser layout. Do not replace it with string snapshots or element counts.
 - Finished and cloud fixture data may have no plan rows. That absence is valid; geometry still has to pass.
-- Count agents from the mock summary. The visible buttons cover only one window. On messy, ArrowDown and Enter must open seven distinct top-level logs (rows 0–6) and both real helper logs (7–8) at each size. The selected row must be visible and clickable, and its ID must match the opened log.
+- Count agents from the mock summary. The visible buttons cover only one window. On messy, open History and drive seven distinct sessions and both nested helper logs on their Agent screens at each size. The selected row must be visible and clickable, and its ID must match the opened log.
 - Screen-only uses the bridge's screen mode. After capturing the ordinary screenshots, the drive moves the browser clock from 9m 59s to 10m after the OpenCode worker's last activity and checks the warning without a new feed event. The extra screenshot ends in `quiet-10m-screen.png`.

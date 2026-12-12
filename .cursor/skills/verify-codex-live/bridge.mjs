@@ -213,7 +213,7 @@ let recent = true;
 let polls = 0;
 
 function eventsPath() {
-  return recent ? "/events?delta=true" : "/events?delta=true&active=true";
+  return recent ? `/events?delta=true&schema=${SCHEMA_VERSION}` : `/events?delta=true&active=true&schema=${SCHEMA_VERSION}`;
 }
 
 async function stream(server, signal, onSummary) {

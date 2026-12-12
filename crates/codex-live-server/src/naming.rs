@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BotStyle {
@@ -106,7 +106,14 @@ impl BotMap {
                 let repo_path = Path::new(&ws).join(first);
                 let remote_style =
                     repo_slug_from_git(&repo_path).and_then(|slug| self.folders.get(&slug));
-                let style = self.folders.get(first).or(remote_style);
+                let style = self
+                    .folders
+                    .get(first)
+                    .or_else(|| {
+                        main_repo_folder(&repo_path).and_then(|main| self.style_for_folder(&main))
+                    })
+                    .or(remote_style)
+                    .or_else(|| self.prefix_style(first));
                 let bot = style
                     .map(|s| s.name.clone())
                     .unwrap_or_else(|| first.to_string());
@@ -132,6 +139,27 @@ impl BotMap {
         }
     }
 
+    fn style_for_folder(&self, folder: &str) -> Option<&BotStyle> {
+        self.folders
+            .get(folder)
+            .or_else(|| self.prefix_style(folder))
+    }
+
+    /// Longest mapped folder that `folder` extends with a `-` or `_` suffix,
+    /// e.g. `grokagatchi-v011` -> `grokagatchi`. Keeps scratch worktrees under
+    /// the bot that owns them instead of minting a fake bot.
+    fn prefix_style(&self, folder: &str) -> Option<&BotStyle> {
+        self.folders
+            .iter()
+            .filter(|(key, _)| {
+                folder.len() > key.len()
+                    && folder.starts_with(key.as_str())
+                    && matches!(folder.as_bytes()[key.len()], b'-' | b'_')
+            })
+            .max_by_key(|(key, _)| key.len())
+            .map(|(_, style)| style)
+    }
+
     /// Repo short name (folder) -> display bot title for cloud grouping.
     pub fn bot_for_repo_slug(&self, slug: &str) -> String {
         let slug = slug.trim().trim_end_matches(".git");
@@ -148,20 +176,53 @@ impl BotMap {
     }
 }
 
-fn repo_slug_from_git(repo: &Path) -> Option<String> {
+/// The `.git` directory holding the repo config. For a linked worktree the
+/// `.git` file points at `<main>/.git/worktrees/<name>`, whose `commondir`
+/// names the main repo's `.git`.
+fn git_common_dir(repo: &Path) -> Option<PathBuf> {
     let git = repo.join(".git");
-    let config = if git.is_dir() {
-        git.join("config")
+    if git.is_dir() {
+        return Some(git);
+    }
+    let text = std::fs::read_to_string(&git).ok()?;
+    let dir = text.trim().strip_prefix("gitdir:")?.trim();
+    let gitdir = if Path::new(dir).is_absolute() {
+        PathBuf::from(dir)
     } else {
-        let text = std::fs::read_to_string(&git).ok()?;
-        let dir = text.trim().strip_prefix("gitdir:")?.trim();
-        let path = if Path::new(dir).is_absolute() {
-            Path::new(dir).to_path_buf()
-        } else {
-            repo.join(dir)
-        };
-        path.join("config")
+        repo.join(dir)
     };
+    match std::fs::read_to_string(gitdir.join("commondir")) {
+        Ok(common) => {
+            let common = common.trim();
+            Some(if Path::new(common).is_absolute() {
+                PathBuf::from(common)
+            } else {
+                gitdir.join(common)
+            })
+        }
+        Err(_) => Some(gitdir),
+    }
+}
+
+/// Folder name of the main repository when `repo` is a linked worktree.
+fn main_repo_folder(repo: &Path) -> Option<String> {
+    if repo.join(".git").is_dir() {
+        return None;
+    }
+    let common = git_common_dir(repo)?;
+    let common = std::fs::canonicalize(&common).unwrap_or(common);
+    let main = if common.file_name()? == ".git" {
+        common.parent()?
+    } else {
+        common.as_path()
+    };
+    main.file_name()
+        .map(|s| s.to_string_lossy().trim_end_matches(".git").to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn repo_slug_from_git(repo: &Path) -> Option<String> {
+    let config = git_common_dir(repo)?.join("config");
     let text = std::fs::read_to_string(config).ok()?;
     text.lines()
         .map(str::trim)
@@ -225,6 +286,35 @@ mod tests {
         for (dir, want) in BOT_NAMES {
             assert_eq!(name(&format!("/workspace/{dir}")).0, *want);
         }
+    }
+
+    #[test]
+    fn scratch_worktree_folders_map_to_their_bot() {
+        assert_eq!(name("/workspace/grokagatchi-v011").0, "Grokagatchi");
+        assert_eq!(
+            name("/workspace/grokagatchi-smoke-fix/app").0,
+            "Grokagatchi"
+        );
+        assert_eq!(name("/workspace/codex-big-build").0, "Grokagatchi");
+        assert_eq!(name("/workspace/career-agent-wt2").0, "Career Agent");
+        assert_eq!(name("/workspace/grokagatchiv2").0, "grokagatchiv2");
+    }
+
+    #[test]
+    fn linked_worktree_uses_main_repo_folder() {
+        let root = std::env::temp_dir().join(format!("naming-wt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let main_git = root.join("career-agent/.git");
+        let wt_meta = main_git.join("worktrees/odd-name");
+        std::fs::create_dir_all(&wt_meta).unwrap();
+        std::fs::write(wt_meta.join("commondir"), "../..\n").unwrap();
+        let wt = root.join("odd-name");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_meta.display())).unwrap();
+        let b = bot_name(&wt.join("src").to_string_lossy(), &root);
+        assert_eq!(b.bot, "Career Agent");
+        assert_eq!(b.worktree.as_deref(), Some("src"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

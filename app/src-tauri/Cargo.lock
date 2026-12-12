@@ -503,7 +503,7 @@ dependencies = [
 
 [[package]]
 name = "codex-live-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "codex-live-types",
  "futures-util",
@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "codex-live-types"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "schemars 0.8.22",
  "serde",

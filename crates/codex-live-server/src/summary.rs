@@ -109,7 +109,17 @@ pub fn build_summary(
         agent.children.retain(|id| ids.contains(id));
         // Final common boundary for local and cloud sources, including SSE.
         for line in &mut agent.recent_log {
-            line.text = crate::redact::log_line(&line.text);
+            // Reserve space for the recorded duration on long cloud finishes.
+            line.text = match line.text.rsplit_once(" · Finished in ") {
+                Some((subjects, duration))
+                    if line.kind == codex_live_types::LogKind::Finish && duration.len() < 24 =>
+                {
+                    let suffix = format!(" · Finished in {}", crate::redact::clean(duration));
+                    let limit = crate::redact::LOG_LIMIT.saturating_sub(suffix.chars().count());
+                    crate::redact::truncate(&crate::redact::redact(subjects), limit) + &suffix
+                }
+                _ => crate::redact::log_line(&line.text),
+            };
         }
         agent.task_summary = Some(
             agent
@@ -178,9 +188,6 @@ fn fold_cloud_groups(agents: &mut Vec<Agent>, req: &SnapshotRequest, bots: &BotM
     for agent in agents.drain(..) {
         if agent.source != SessionOrigin::Cloud {
             kept.push(agent);
-            continue;
-        }
-        if agent.plain_activity.eq_ignore_ascii_case("archived") {
             continue;
         }
         if req.now_ms.saturating_sub(agent.last_activity_ms) > window_ms {
@@ -329,6 +336,8 @@ mod tests {
             pid: None,
             cwd: String::new(),
             reasoning_effort: None,
+            display_label: None,
+            agent_task: None,
             git_branch: None,
             pr_url: None,
             goal: None,

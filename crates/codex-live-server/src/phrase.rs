@@ -138,6 +138,11 @@ pub fn describe(
 }
 
 fn phrase_for(provider: Provider, obs: &Observation, state: AgentState) -> String {
+    match obs.tool.rsplit('.').next() {
+        Some("spawn_agent") => return "Spawning a subagent".into(),
+        Some("wait_agent" | "wait") => return "Waiting for subagents".into(),
+        _ => {}
+    }
     if let Some(line) = command_phrase(obs.run) {
         return line.to_string();
     }
@@ -186,7 +191,7 @@ fn class_for(provider: Provider, name: &str) -> Class {
             "shell" | "exec_command" | "local_shell" | "bash" => Class::Shell,
             "apply_patch" | "write" | "str_replace" | "edit" => Class::Edit,
             "read_file" | "read" | "grep" | "glob" => Class::Read,
-            "update_plan" | "plan" => Class::Plan,
+            "update_plan" => Class::Plan,
             "exec_approval_request" | "apply_patch_approval_request" | "request_user_input" => {
                 Class::Approval
             }
@@ -249,6 +254,9 @@ fn command_phrase(run: Option<RunLine>) -> Option<&'static str> {
         )
     {
         return Some("Running tests");
+    }
+    if program == "git" && matches!(sub, Some("diff" | "status" | "show")) {
+        return Some("Reviewing changes");
     }
     if program == "gh" && sub == Some("pr") {
         return Some("Opening a PR");

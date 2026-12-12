@@ -53,6 +53,51 @@ pub fn short(text: &str) -> String {
     line
 }
 
+pub fn session_label(branch: Option<&str>, worktree: Option<&str>) -> Option<String> {
+    static DATE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[-_]20[0-9]{2}[-_]?[0-9]{2}[-_]?[0-9]{2}$").unwrap());
+    [branch, worktree].into_iter().flatten().find_map(|raw| {
+        let mut label = raw.trim();
+        while let Some(("refs" | "heads" | "astra" | "sol" | "codex" | "feat" | "feature", rest)) =
+            label.split_once('/')
+        {
+            label = rest;
+        }
+        let label = DATE.replace(label.trim_start_matches("wt-"), "");
+        let label = short(&label);
+        (meaningful(&label) && !matches!(label.as_str(), "main" | "master" | "HEAD"))
+            .then_some(label)
+    })
+}
+
+pub fn agent_task(path: &str) -> Option<String> {
+    let leaf = path.trim_end_matches('/').rsplit('/').next()?;
+    if leaf == "root" {
+        return None;
+    }
+    let words = short(&leaf.replace(['-', '_'], " "));
+    let mut chars = words.chars();
+    let first = chars.next()?;
+    meaningful(&words).then(|| format!("{}{}", first.to_uppercase(), chars.as_str()))
+}
+
+#[test]
+fn labels_from_git_and_agent_paths() {
+    assert_eq!(
+        session_label(Some("astra/feat/arch-evals-2026-12-12"), None).as_deref(),
+        Some("arch-evals")
+    );
+    assert_eq!(
+        session_label(Some("main"), Some("wt-forms-20261212")).as_deref(),
+        Some("forms")
+    );
+    assert_eq!(agent_task("/root/providers").as_deref(), Some("Providers"));
+    assert_eq!(
+        agent_task("/root/a/form_tests/").as_deref(),
+        Some("Form tests")
+    );
+    assert_eq!(agent_task("/root"), None);
+}
 #[cfg(test)]
 mod tests {
     use super::*;

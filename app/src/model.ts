@@ -1,6 +1,6 @@
 // Pure derivations from the typed feed. No DOM, no IPC.
 import { spriteFor, type Sprite } from "./sprites";
-import { PRIORITY } from "./states";
+
 import type { Agent, Provider, Summary } from "./types.gen";
 
 /** Mirrors `feed::ServerLink` in src-tauri/src/feed.rs. */
@@ -28,27 +28,35 @@ export interface Config {
   servers: string[];
 }
 
-export interface Subagent {
-  parentId: string;
+export interface LiveSubagent {
   run: Agent;
-  subagents: Subagent[];
+  depth: number;
 }
 
 export interface Session {
   run: Agent;
-  subagents: Subagent[];
+  descendants: LiveSubagent[];
+}
+
+export interface LiveSession extends Session {
+  active: LiveSubagent[];
+}
+
+export interface LiveTree {
+  sessions: LiveSession[];
+  subagents: number;
 }
 
 export interface BotView {
   bot: string;
-  provider: Provider;
   sprite: Sprite;
-  /** The session the playground shows: newest live top-level session, else newest. */
-  lead: Agent;
-  /** The lead's sub-agents, oldest first so positions stay put as they update. */
-  subs: Agent[];
-  /** Every top-level session of this bot in the window, newest first. */
-  sessions: Session[];
+  live: LiveTree;
+  history: Session[];
+  alerts: Agent[];
+}
+
+export function preview(bot: BotView): Agent {
+  return bot.alerts[0] ?? bot.live.sessions[0]?.run ?? bot.history[0].run;
 }
 
 export interface Limit {
@@ -87,81 +95,15 @@ export function pullRequestNumber(agent: Agent): string | undefined {
   return agent.plain_activity?.match(/\bPR #(\d+)\b/i)?.[1];
 }
 
-const byStart = (a: Agent, b: Agent) => a.started_at.localeCompare(b.started_at) || a.id.localeCompare(b.id);
+const byStart = (a: Agent, b: Agent) =>
+  (a.started_at || "").localeCompare(b.started_at || "") || a.id.localeCompare(b.id);
 
-function sessionTrees(s: Summary): Session[] {
-  const nodes = new Map<string, Session | Subagent>();
-  for (const run of s.agents) {
-    nodes.set(run.id, run.parent_id == null
-      ? { run, subagents: [] }
-      : { run, parentId: run.parent_id, subagents: [] });
-  }
-  const sessions: Session[] = [];
-  for (const node of nodes.values()) {
-    if ("parentId" in node) nodes.get(node.parentId)?.subagents.push(node);
-    else sessions.push(node);
-  }
-  // Orphans and cycles are unreachable from the roots.
-  for (const node of nodes.values()) {
-    node.subagents.sort((a, b) => Number(isBusy(b.run)) - Number(isBusy(a.run)) || byStart(a.run, b.run));
-  }
-  return sessions.sort((a, b) => b.run.last_activity_ms - a.run.last_activity_ms || a.run.id.localeCompare(b.run.id));
-}
-
-function isBusy(run: Agent) {
+export function isBusy(run: Agent) {
   return run.state === "working" || run.state === "thinking";
 }
 
-export function sessionRows(bot: BotView) {
-  // Device navigation visits sessions first. Each child retains its owning session.
-  const rows = bot.sessions.map(session => ({ session, run: session.run, depth: 0 }));
-  for (const session of bot.sessions) {
-    const stack = session.subagents.map(node => ({ node, depth: 1 })).reverse();
-    while (stack.length) {
-      const { node, depth } = stack.pop()!;
-      rows.push({ session, run: node.run, depth });
-      for (let i = node.subagents.length - 1; i >= 0; i--) stack.push({ node: node.subagents[i], depth: depth + 1 });
-    }
-  }
-  return rows;
-}
-
-/**
- * On Main: working, thinking, an error, or needs-you.
- * Idle and finished runs sleep. An error or a needs-you bot never sleeps.
- */
-export function isAwake(a: Agent): boolean {
-  if (a.attention === "needs_you" || a.attention === "error") return true;
-  if (a.state === "error" || a.state === "working" || a.state === "thinking") return true;
-  return false;
-}
-
-export function bots(s: Summary): BotView[] {
-  const groups = new Map<string, Session[]>();
-  for (const session of sessionTrees(s)) {
-    const name = session.run.bot;
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name)!.push(session);
-  }
-  const out: BotView[] = [];
-  for (const sessions of groups.values()) {
-    const primary = sessions.find(s => s.run.liveness === "live") ??
-      sessions.find(s => isBusy(s.run)) ?? sessions[0];
-    const lead = primary.run;
-    const base = spriteFor(lead.bot);
-    const sprite = lead.color ? { ...base, color: lead.color } : base;
-    out.push({
-      bot: lead.bot,
-      provider: lead.provider,
-      sprite,
-      lead,
-      subs: primary.subagents.map(child => child.run),
-      sessions,
-    });
-  }
-  return out.sort(
-    (a, b) => PRIORITY[a.lead.state] - PRIORITY[b.lead.state] || b.lead.last_activity_ms - a.lead.last_activity_ms,
-  );
+export function isAwake(run: Agent) {
+  return isBusy(run) || awakeRank(run) < 2;
 }
 
 function awakeRank(agent: Agent): number {
@@ -170,16 +112,56 @@ function awakeRank(agent: Agent): number {
   return 2;
 }
 
-/** Every working bot, needs-you and errors first, then the longest-running. Everyone else sleeps. */
+// Only traverse from real roots. A dangling edge or cycle cannot create a bot.
+export function bots(summary: Summary): BotView[] {
+  const children = new Map<string, Agent[]>();
+  const groups = new Map<string, BotView>();
+  const roots: Agent[] = [];
+  for (const run of [...summary.agents].sort(byStart)) {
+    if (!run.parent_id) roots.push(run);
+    else {
+      if (!children.has(run.parent_id)) children.set(run.parent_id, []);
+      children.get(run.parent_id)!.push(run);
+    }
+  }
+  for (const run of roots) {
+    const { bot } = run;
+    if (!groups.has(bot)) {
+      const sprite = spriteFor(bot);
+      groups.set(bot, { bot, sprite: run.color ? { ...sprite, color: run.color } : sprite,
+        live: { sessions: [], subagents: 0 }, history: [], alerts: [] });
+    }
+    const group = groups.get(bot)!;
+    const descendants: LiveSubagent[] = [];
+    const stack = (children.get(run.id) ?? []).map(run => ({ run, depth: 1 })).reverse();
+    while (stack.length) {
+      const node = stack.pop()!;
+      descendants.push(node);
+      const nested = children.get(node.run.id) ?? [];
+      for (let i = nested.length - 1; i >= 0; i--) stack.push({ run: nested[i], depth: node.depth + 1 });
+    }
+    group.history.push({ run, descendants });
+    if (awakeRank(run) < 2) group.alerts.push(run);
+    if (isBusy(run)) {
+      const active = descendants.filter(child => isBusy(child.run));
+      group.live.sessions.push({ run, descendants, active });
+      group.live.subagents += active.length;
+    }
+  }
+  for (const group of groups.values()) {
+    group.history.sort((a, b) => byStart(b.run, a.run));
+    group.alerts.sort((a, b) => awakeRank(a) - awakeRank(b));
+  }
+  return [...groups.values()];
+}
+
 export function splitBots(s: Summary, now = Date.now()): { awake: BotView[]; asleep: BotView[] } {
   const all = bots(s);
-  const awake = all.filter((bot) => isAwake(bot.lead));
-  const asleep = all.filter((bot) => !isAwake(bot.lead));
-  const ran = (bot: BotView) => onTask(bot.lead.started_at, now) ?? -1;
-  awake.sort(
-    (a, b) => awakeRank(a.lead) - awakeRank(b.lead) || ran(b) - ran(a) || a.bot.localeCompare(b.bot),
-  );
-  asleep.sort((a, b) => b.lead.last_activity_ms - a.lead.last_activity_ms || a.bot.localeCompare(b.bot));
+  const awake = all.filter(bot => bot.live.sessions.length || bot.alerts.length);
+  const asleep = all.filter(bot => !bot.live.sessions.length && !bot.alerts.length);
+  const ran = (bot: BotView) => onTask(preview(bot).started_at, now) ?? -1;
+  awake.sort((a, b) => awakeRank(preview(a)) - awakeRank(preview(b)) || ran(b) - ran(a) || a.bot.localeCompare(b.bot));
+  asleep.sort((a, b) => preview(b).last_activity_ms - preview(a).last_activity_ms || a.bot.localeCompare(b.bot));
   return { awake, asleep };
 }
 

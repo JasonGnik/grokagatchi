@@ -2,6 +2,15 @@
 
 use codex_live_types::AgentState;
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum TurnState {
+    #[default]
+    Unknown,
+    NotStarted,
+    Open,
+    Finished,
+}
+
 /// The most recent state-relevant rollout event, provider-agnostic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LastEvent {
@@ -34,17 +43,23 @@ pub struct StateInput {
 /// 2. not live                                   -> `Done`
 /// 3. live, last event `Error`                   -> `Error`
 /// 4. live, last event `ToolRunning`             -> `Working` (long commands stay working)
-/// 5. live, quiet for more than `idle_after_secs` -> `Idle`
+/// 5. live, no open turn, quiet for more than `idle_after_secs` -> `Idle`
 /// 6. live, last event `TurnComplete`/`Aborted`  -> `Idle` (waiting for the next turn)
 /// 7. live, anything else                        -> `Thinking`
 pub fn derive_state(i: StateInput) -> AgentState {
+    turn_state(i, TurnState::Unknown)
+}
+
+pub fn turn_state(i: StateInput, turn: TurnState) -> AgentState {
     use LastEvent::*;
     match (i.live, i.last_event) {
         (false, Error | Aborted) => AgentState::Error,
         (false, _) => AgentState::Done,
         (true, Error) => AgentState::Error,
         (true, ToolRunning) => AgentState::Working,
-        (true, _) if i.quiet_secs > i.idle_after_secs => AgentState::Idle,
+        (true, _) if turn != TurnState::Open && i.quiet_secs > i.idle_after_secs => {
+            AgentState::Idle
+        }
         (true, TurnComplete | Aborted) => AgentState::Idle,
         (true, _) => AgentState::Thinking,
     }

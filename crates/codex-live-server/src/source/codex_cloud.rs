@@ -343,6 +343,8 @@ fn map_task(task: &Value, req: &SnapshotRequest) -> Option<Agent> {
         pid: None,
         cwd: String::new(),
         reasoning_effort: None,
+        display_label: None,
+        agent_task: None,
         git_branch: None,
         pr_url: None,
         goal: None,
