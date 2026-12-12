@@ -1,0 +1,278 @@
+{
+ "grid": 12,
+ "palette": {
+  "W": "#f4f1e8",
+  "K": "#05040a",
+  "F": "#ffe14a",
+  "P": "#2a3a7a",
+  "p": "#6c8cff",
+  "R": "#ff3b3b",
+  "H": "#ff2e88",
+  "G": "#b6ff3b",
+  "C": "#00f0ff",
+  "O": "#ff6b2c",
+  "g": "#a9b1c2"
+ },
+ "icons": {
+  "github": {
+   "name": "GitHub mark (simplified)",
+   "rows": [
+    ".WW......WW.",
+    ".WWWWWWWWWW.",
+    "WWWWWWWWWWWW",
+    "WWWWWWWWWWWW",
+    "WWWWWWWWWWWW",
+    ".WWWWWWWWWW.",
+    "..WWWWWWWW..",
+    "..WWWWWWWW..",
+    "..WW.WW.WW..",
+    "...W.WW.W...",
+    "............",
+    "............"
+   ],
+   "use": "sign-in button; draw in #05040a on the white button"
+  },
+  "frame": {
+   "name": "avatar frame",
+   "rows": [
+    ".HHHHHHHHHH.",
+    "H..........H",
+    "H..........H",
+    "H..........H",
+    "H..........H",
+    "H..........H",
+    "H..........H",
+    "H..........H",
+    "H..........H",
+    "H..........H",
+    "H..........H",
+    ".HHHHHHHHHH."
+   ],
+   "use": "draw in the friend's shell color; character or avatar sits inside"
+  },
+  "wave": {
+   "name": "Wave",
+   "rows": [
+    "....F.F.F.F.",
+    "....F.F.F.F.",
+    "..F.FFFFFFF.",
+    "H.FFFFFFFFF.",
+    "..FFFFFFFFF.",
+    "H..FFFFFFFF.",
+    "...FFFFFFF..",
+    "....FFFFFF..",
+    ".....FFFF...",
+    "............",
+    "............",
+    "............"
+   ],
+   "use": "poke"
+  },
+  "highfive": {
+   "name": "High-five",
+   "rows": [
+    "...H..W..H..",
+    "............",
+    "..F.F..F.F..",
+    ".FFFFF.FFFFF",
+    ".FFFFF.FFFFF",
+    ".FFFFF.FFFFF",
+    "..FFF...FFF.",
+    "..FFF...FFF.",
+    "............",
+    "............",
+    "............",
+    "............"
+   ],
+   "use": "poke"
+  },
+  "snack": {
+   "name": "Snack (pizza slice)",
+   "rows": [
+    "OOOOOOOOOOOO",
+    ".FFFFFFFFFF.",
+    ".FFRRFFFFFF.",
+    "..FFRRFFFF..",
+    "..FFFFFRRF..",
+    "...FFFFFF...",
+    "...FFRRFF...",
+    "....FFFF....",
+    ".....FF.....",
+    ".....F......",
+    "............",
+    "............"
+   ],
+   "use": "poke"
+  },
+  "shipit": {
+   "name": "Ship it (rocket)",
+   "rows": [
+    ".....WW.....",
+    "....WWWW....",
+    "...WWWWWW...",
+    "...WWppWW...",
+    "...WWppWW...",
+    "...WWWWWW...",
+    "..HWWWWWWH..",
+    "..HH.WW.HH..",
+    ".....FF.....",
+    ".....FF.....",
+    "....F..F....",
+    "............"
+   ],
+   "use": "poke"
+  },
+  "heart": {
+   "name": "Nice one (heart)",
+   "rows": [
+    "............",
+    "..HHH..HHH..",
+    ".HHHHHHHHHH.",
+    ".HHWHHHHHHH.",
+    ".HHHHHHHHHH.",
+    "..HHHHHHHH..",
+    "...HHHHHH...",
+    "....HHHH....",
+    ".....HH.....",
+    "............",
+    "............",
+    "............"
+   ],
+   "use": "poke"
+  },
+  "zap": {
+   "name": "Zap (bolt)",
+   "rows": [
+    ".......FFFF.",
+    "......FFFF..",
+    ".....FFFF...",
+    "....FFFFFFF.",
+    "......FFFF..",
+    ".....FFFF...",
+    "....FFFF....",
+    "...FFFF.....",
+    "..FFF.......",
+    "..FF........",
+    "............",
+    "............"
+   ],
+   "use": "poke"
+  },
+  "bots": {
+   "name": "bots working",
+   "rows": [
+    "............",
+    ".....WW.....",
+    "..WWWWWWWW..",
+    "..WWKWWKWW..",
+    "..WWKWWKWW..",
+    "..WWWWWWWW..",
+    "..WWKKKKWW..",
+    "..WWWWWWWW..",
+    "...WW..WW...",
+    "............",
+    "............",
+    "............"
+   ],
+   "use": "scorecard"
+  },
+  "merge": {
+   "name": "PRs merged",
+   "rows": [
+    "............",
+    ".GG.........",
+    ".GG.........",
+    ".GG.........",
+    ".GGG........",
+    ".GG.GGGGGG..",
+    ".GG.....GG..",
+    "............",
+    ".GG.........",
+    ".GG.........",
+    "............",
+    "............"
+   ],
+   "use": "scorecard"
+  },
+  "flame": {
+   "name": "streak days",
+   "rows": [
+    "............",
+    "....F.......",
+    "....FF......",
+    "...FFF..F...",
+    "..FFFF..FF..",
+    "..FFOFF.FF..",
+    "..FOOOFFFF..",
+    "..FOOOOOFF..",
+    "..FFOOOOF...",
+    "...FFOOF....",
+    "............",
+    "............"
+   ],
+   "use": "scorecard"
+  },
+  "check": {
+   "name": "clean runs",
+   "rows": [
+    "............",
+    "............",
+    "..........GG",
+    "........GGG.",
+    ".......GGG..",
+    "G.....GGG...",
+    "GG...GGG....",
+    ".GG.GGG.....",
+    "..GGGG......",
+    "...GG.......",
+    "............",
+    "............"
+   ],
+   "use": "scorecard"
+  },
+  "plus": {
+   "name": "add friend",
+   "rows": [
+    "............",
+    "....GGGG....",
+    "....GGGG....",
+    "....GGGG....",
+    "GGGGGGGGGGGG",
+    "GGGGGGGGGGGG",
+    "GGGGGGGGGGGG",
+    "GGGGGGGGGGGG",
+    "....GGGG....",
+    "....GGGG....",
+    "....GGGG....",
+    "............"
+   ],
+   "use": "add row; mono-colorable"
+  },
+  "lock": {
+   "name": "sharing off (lock)",
+   "rows": [
+    "....gggg....",
+    "...g....g...",
+    "...g....g...",
+    "...g....g...",
+    ".WWWWWWWWWW.",
+    ".WWWWWWWWWW.",
+    ".WWWWKKWWWW.",
+    ".WWWWKKWWWW.",
+    ".WWWWWWWWWW.",
+    ".WWWWWWWWWW.",
+    "............",
+    "............"
+   ],
+   "use": "sharing-off state"
+  }
+ },
+ "pokes": [
+  "wave",
+  "highfive",
+  "snack",
+  "shipit",
+  "heart",
+  "zap"
+ ]
+}

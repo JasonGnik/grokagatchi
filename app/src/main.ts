@@ -3,6 +3,9 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/600.css";
 import "./design/playground.css";
 import "./app.css";
+import "./social.css";
+import { FRIENDS_ENABLED } from "./friends";
+import { Social, type Button } from "./social";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { applyChrome, type WindowState } from "./chrome";
@@ -33,6 +36,7 @@ let chrome: WindowState = {
   screen_scale: 1.75,
 };
 let ui: Device = fresh();
+const social = FRIENDS_ENABLED ? new Social(render, () => ({ feed: snap, settings: appearance })) : undefined;
 let settingsError = "";
 let testResult = "";
 let plainResult = "";
@@ -79,6 +83,7 @@ function patch(mode: string, sections: Record<string, string>) {
 function screen(): ScreenInput {
   return {
     device: ui,
+    social,
     appearance,
     launchAtLogin: chrome.launch_at_login,
     servers: config.servers,
@@ -104,7 +109,7 @@ function render() {
   }
   noteConnection(snap);
   const offline = snap.status === "offline" || !snap.summary;
-  if (offline && ui.page !== "settings" && ui.page !== "friends") patch("v empty", offlineView(snap, stalled && snap.status !== "offline"));
+  if (offline && !social?.received && ui.page !== "settings" && ui.page !== "friends") patch("v empty", offlineView(snap, stalled && snap.status !== "offline"));
   else {
     const view = deviceView(snap, screen());
     patch(view.mode, view.sections);
@@ -180,7 +185,46 @@ function saveAppearance() {
   return appearanceWrite;
 }
 
-function runControl(control: Control) {
+function press(button: Button): void {
+  if (!social) return;
+  if (ui.page === "friends" || social.received) {
+    if (social.press(button)) return render();
+    if (button === "a") return goMain();
+  }
+  const ctx = controlContext(snap, screen());
+  if (button === "c") {
+    ui = applyControl({ ...ui, log: null }, "page", { ...ctx, paged: false }).device;
+    if (ui.page === "log") ui.log = snap?.summary?.agents[0]?.id ?? null;
+  } else if (button === "hold-b") {
+    if (ui.page === "settings" && ctx.ids[ui.index] === "__sharing__" && social.me) social.toggle(true);
+    else if (ui.page === "log") return goMain();
+    else return runControl("back");
+  } else if (button === "a") {
+    if (ui.page === "log" || ui.log) {
+      const ids = ui.page === "log" ? ctx.ids : ctx.rows;
+      const next = (ids.indexOf(ui.log ?? "") + 1) % Math.max(1, ids.length);
+      ui = { ...ui, log: ids[next] ?? null, row: next, logPage: 0 };
+    } else if (ui.drill) ui = selectRow(ui, (ui.row + 1) % Math.max(1, ctx.rows.length));
+    else ui = { ...ui, index: (ui.index + 1) % Math.max(1, ctx.ids.length) };
+  } else if (button === "b") {
+    if (ui.log) ui = turnLog(ui, 1, ctx.logPages);
+    else return runControl("open");
+  }
+  render();
+}
+
+function runControl(control: Control): void {
+  if (social && (ui.page === "friends" || social.received) && !["bigger", "smaller", "reset-size"].includes(control)) {
+    if (control === "back" && !social.received && social.mode.page === "list") return goMain();
+    return press(control === "back" ? "hold-b" : control === "open" ? "b" : "a");
+  }
+  if (social && ui.page === "log" && (control === "back" || control === "open")) return goMain();
+  if (social && ui.page === "settings" && idsFor(snap, ui, appearance)[ui.index] === "__sharing__"
+      && ["open", "left", "right"].includes(control)) {
+    if (!social.me) ui = jumpPage("friends");
+    social.toggle();
+    return render();
+  }
   const step = applyControl(ui, control, controlContext(snap, screen()));
   ui = step.device;
   if (step.edit && ui.page === "settings" && !ui.notice) {
@@ -196,7 +240,7 @@ function runControl(control: Control) {
 }
 
 function syncButtons() {
-  const on = canGoBack(ui);
+  const on = Boolean(social) || canGoBack(ui);
   document.body.dataset.back = on ? "on" : "off";
   const back = document.querySelector<HTMLButtonElement>(".hit[data-act=back]");
   if (back) back.disabled = !on;
@@ -328,9 +372,27 @@ function goMain() {
   render();
 }
 
+const caps: Record<string, Button> = { back: "a", home: "b", page: "c" };
+let capStart = 0;
+let keyStart = 0;
+document.addEventListener("pointerdown", event => {
+  if (social && (event.target as HTMLElement).closest(".hit")) capStart = performance.now();
+});
+function hardware(button: Button, start: number) {
+  press(start && performance.now() - start >= 500 ? `hold-${button}` as Button : button);
+}
+
 document.addEventListener("click", async (event) => {
   const target = event.target as HTMLElement;
   if (target.closest("#charm")) return;
+  if (social) {
+    const cap = target.closest<HTMLElement>(".hit")?.dataset.act;
+    if (cap && caps[cap]) return hardware(caps[cap], event.detail ? capStart : 0);
+    if (social.received && target.closest("#app")) return press("b");
+    const action = target.closest<HTMLElement>("[data-social]")?.dataset.social;
+    if (action) return social.click(action);
+    if (ui.page === "friends" && target.closest(".sf-head") && social.mode.page === "visit") return press("hold-b");
+  }
   const nav = target.closest<HTMLElement>("[data-nav]")?.dataset.nav;
   if (nav === "settings") return goSettings();
   if (nav === "main") return goMain();
@@ -345,8 +407,10 @@ document.addEventListener("click", async (event) => {
     return;
   }
   const dot = target.closest<HTMLElement>("[data-dot]")?.dataset.dot;
-  if (dot === "main" || dot === "sleeping" || dot === "friends" || dot === "settings") {
+  if (dot === "main" || dot === "sleeping" || (social && dot === "log") || dot === "friends" || dot === "settings") {
     ui = jumpPage(dot);
+    if (dot === "log") ui.log = snap?.summary?.agents[0]?.id ?? null;
+    social?.list();
     settingsError = "";
     render();
     return;
@@ -472,10 +536,28 @@ document.addEventListener("click", async (event) => {
 document.addEventListener("keydown", (event) => {
   const typing = (event.target as HTMLElement).closest("textarea, input");
   if (typing) return;
+  if (social && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (ui.page === "friends" && social.type(event.key)) {
+      event.preventDefault();
+      return render();
+    }
+    if (/^[abc]$/i.test(event.key)) {
+      event.preventDefault();
+      if (!event.repeat) keyStart = performance.now();
+      return;
+    }
+  }
   const control = controlFor(event);
   if (!control) return;
   event.preventDefault();
   runControl(control);
+});
+
+document.addEventListener("keyup", event => {
+  if (keyStart && /^[abc]$/i.test(event.key)) {
+    hardware(event.key.toLowerCase() as Button, keyStart);
+    keyStart = 0;
+  }
 });
 
 document.addEventListener("pointerover", (event) => {
@@ -724,6 +806,13 @@ async function start() {
     return;
   }
   document.title = "Grokagatchi";
+  if (social) {
+    await social.start();
+    if (!localStorage.getItem("friends-intro")) {
+      ui = jumpPage("friends");
+      localStorage.setItem("friends-intro", "seen");
+    }
+  }
   applyChrome(chrome);
   await watchDesk();
   await listen<boolean>("popup-visible", (event) => {

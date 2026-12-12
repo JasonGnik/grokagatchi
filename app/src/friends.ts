@@ -34,7 +34,8 @@ export type ScreenMode =
   | { page: "list"; index: number }
   | { page: "add"; handle: string }
   | { page: "visit"; handle: string; offset: number }
-  | { page: "picker" | "sent"; handle: string; kind: PokeKind }
+  | { page: "picker"; handle: string; kind: PokeKind }
+  | { page: "sent"; handle: string; kind: PokeKind }
   | { page: "ranks"; period: "today" | "week"; offset: number };
 
 export function status(friend: Friend, now = Date.now()): FriendStatus {

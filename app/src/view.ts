@@ -21,6 +21,8 @@ import {
 } from "./model";
 import { formatCount } from "./count.mjs";
 import { cycleShell, miniEgg, shellLabel, type LocalSettings } from "./shell";
+import type { Social } from "./social";
+import { socialView } from "./social-view";
 import { FRIENDS_ENABLED } from "./friends";
 import { character, visualOf } from "./states";
 import { POOL, characterKey, characterLabel, cycleKey, defaultCharacter, spriteByKey, spriteFor, type Sprite } from "./sprites";
@@ -59,6 +61,7 @@ export interface ScreenInput {
   appearance: LocalSettings;
   launchAtLogin: boolean;
   servers: string[];
+  social?: Social;
   settingsError: string;
   acked: ReadonlySet<string>;
   now: number;
@@ -108,11 +111,12 @@ export function settingsIds(snap: FeedSnapshot | undefined): string[] {
   const names = snap?.summary
     ? [...new Set(snap.summary.agents.filter((agent) => !agent.parent_id).map((agent) => agent.bot))].sort()
     : [];
-  return ["__shell__", ...names, "__advanced__"];
+  return ["__shell__", ...names, ...(FRIENDS_ENABLED ? ["__sharing__"] : []), "__advanced__"];
 }
 
 export function idsFor(snap: FeedSnapshot | undefined, device: Device, _appearance: LocalSettings): string[] {
   if (device.page === "settings") return settingsIds(snap);
+  if (device.page === "log") return snap?.summary?.agents.map(a => a.id) ?? [];
   if (!snap?.summary || device.page === "friends") return [];
   const { awake, asleep } = splitBots(snap.summary);
   if (device.drill || device.page === "main") return awake.map((bot) => bot.lead.id);
@@ -764,7 +768,7 @@ function logView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
     `<div class="lg-sub${status.cls ? ` ${status.cls}` : ""}">${esc(status.text)}</div>` +
     `<div class="lg-list">${rows}${collapsed}</div></div>`;
   const mid = pages > 1 ? logPager(page, pages) : "";
-  return { mode: "v vlog", sections: { head: header("LOG", snap, mid), body, foot: footer(hint, "bot") } };
+  return { mode: "v vlog", sections: { head: header("LOG", snap, mid), body, foot: footer(hint, input.device.page === "log" ? "log" : "bot") } };
 }
 
 function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
@@ -845,6 +849,9 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
       );
     })
     .join("");
+  const social = input.social;
+  const label = social?.me ? `Sharing ${social.data.sharing ? "ON" : "OFF"} @${social.me}` : "Sign in · GitHub";
+  const sharing = social ? `<button class="adv${ids[index] === "__sharing__" ? " sel" : ""}" data-go="__sharing__"><span class="one">${label}</span></button>` : "";
   const advancedOn = ids[index] === "__advanced__";
   return {
     mode: "v settings",
@@ -854,7 +861,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
         `<div class="set-body">` +
         `<div class="vsl"><span>SHELL</span></div><div class="vtiles${index === 0 ? " sel" : ""}">${tiles}</div>` +
         `<div class="vsl"><span>CHARACTERS</span>${charPager}<em>${POOL.length} to pick from</em></div><div class="vcrs">${rows}</div>` +
-        `<div class="set-actions"><button type="button" class="adv${advancedOn ? " sel" : ""}" data-go="__advanced__" data-tauri-drag-region="false">Advanced…</button></div>` +
+        `<div class="set-actions${social ? " social-actions" : ""}">${sharing}<button type="button" class="adv${advancedOn ? " sel" : ""}" data-go="__advanced__" data-tauri-drag-region="false">Advanced…</button></div>` +
         `</div>`,
       foot: footer(hint, "settings"),
     },
@@ -862,13 +869,29 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
 }
 
 export function deviceView(snap: FeedSnapshot, input: ScreenInput): { mode: string; sections: Sections } {
-  const hint = selectionHint(input.device, controlContext(snap, input));
+  const social = input.social;
+  if (social && (input.device.page === "friends" || social.received)) {
+    const { head, body, hint } = socialView(social);
+    return { mode: "v friends social", sections: { head, body, foot: footer(hint, "friends") } };
+  }
+  const sharing = input.device.page === "settings" && settingsIds(snap)[input.device.index] === "__sharing__";
+  const hint = !social ? selectionHint(input.device, controlContext(snap, input))
+    : sharing ? social.message || (social.me ? "B toggle · hold B sign out" : "B sign in")
+    : input.device.page === "settings" ? "A move · B change · C page"
+    : input.device.log ? "A next · B scroll · hold B back"
+    : input.device.drill ? "A next · B log · hold B back"
+    : "A next · B open · C page";
   if (input.device.page === "settings") return settingsView(snap, input, hint);
   if (input.device.page === "friends") return friendsView(snap, hint);
   const summary = snap.summary;
   if (input.device.log && summary) {
     const agent = summary.agents.find((item) => item.id === input.device.log);
     if (agent) return logView(snap, agent, input, hint);
+  }
+  if (input.device.page === "log") {
+    const agent = summary?.agents[0];
+    if (agent) return logView(snap, agent, input, hint);
+    return { mode: "v empty", sections: { head: header("LOG", snap), body: '<div class="soon">No activity yet.</div>', foot: footer(hint, "log") } };
   }
   if (input.device.drill && summary) {
     const agent = summary.agents.find((item) => item.id === input.device.drill);

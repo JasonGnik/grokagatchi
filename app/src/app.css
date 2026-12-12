@@ -647,13 +647,13 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .vblk { position: relative; z-index: 2; width: 66px; height: 13px; margin-top: -8px; background: repeating-linear-gradient(90deg, #2a3a7a 0 5px, #3a4fa8 5px 10px); border-top: 2px solid #6c8cff; }
 #app.v .vcot .zz { z-index: 3; }
 #app.v .vcot .alert { top: 0; right: 0; }
-#app.v .vcot .z1 { right: 6px; top: 0; }
+#app.v .vcot .z1 { right: 8px; top: 0; }
 #app.v .vcot .z2 { right: -1px; top: -6px; }
 #app.v .vcn { margin-top: 3px; color: var(--c); max-width: 100%; }
 #app.v .vci { color: var(--soft); font-size: 16px; }
 #app.v .wake { position: absolute; left: 3px; right: 3px; bottom: 44px; text-align: center; color: var(--soft); font-size: 16px; }
-#app.v .vsl { display: flex; justify-content: space-between; align-items: center; height: 12px; margin-top: 2px; padding: 0 2px; font: 8px/8px "Press Start 2P", monospace; color: var(--soft); }
-#app.v .vsl em { font: 16px/15px "VT323", monospace; }
+#app.v .vsl { display: flex; justify-content: space-between; align-items: center; height: 18px; margin-top: 2px; padding: 0 2px; font: 8px/8px "Press Start 2P", monospace; color: var(--soft); }
+#app.v .vsl em { font: 16px/18px "VT323", monospace; }
 #app.v.settings { position: absolute; inset: 0; min-height: 0; }
 #app.v.settings .set-body {
   position: absolute; left: 3px; right: 3px; top: 34px; bottom: 39px;
@@ -661,14 +661,14 @@ textarea:focus { outline: 1px solid var(--soft); }
 }
 #app.v.settings .vcrs { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 #app.v.settings .set-actions { flex: none; margin-top: 2px; }
-#app.v.settings .set-pg { color: #ffe14a; font-size: 16px; font-family: "VT323", monospace; }
+#app.v.settings .set-pg { line-height: 17px; color: #ffe14a; font-size: 16px; font-family: "VT323", monospace; }
 #app.v .vtiles { display: flex; gap: 4px; margin-top: 1px; flex: none; }
 #app.v .soon { position: absolute; left: 8px; right: 8px; top: 28px; bottom: 28px; display: flex; align-items: center; justify-content: center; text-align: center; }
 #app.v .soon .t1 { font-size: 18px; line-height: 20px; white-space: normal; }
 #app.v .vtile { flex: 1; height: 24px; display: flex; align-items: center; justify-content: center; gap: 3px; box-shadow: inset 0 0 0 1px #2c3240; color: var(--soft); font-size: 15px; }
 #app.v .megg { width: 16px; height: 20px; flex: none; display: block; }
 #app.v .vtile.on { box-shadow: inset 0 0 0 2px #ffe14a; color: var(--txt); }
-#app.v .vcr { display: flex; align-items: center; gap: 5px; height: 14px; width: 100%; padding: 0 2px; border-bottom: 1px dashed var(--line); background: transparent; color: inherit; text-align: left; }
+#app.v .vcr { display: flex; align-items: center; gap: 5px; height: 18px; width: 100%; padding: 0 2px; border-bottom: 1px dashed var(--line); background: transparent; color: inherit; text-align: left; }
 #app.v .vcr.sel { background: color-mix(in srgb, var(--c) 18%, transparent); }
 #app.v .vcr .vcb { flex: 1; color: var(--c); }
 #app.v .vcr .ar { color: #ffe14a; }

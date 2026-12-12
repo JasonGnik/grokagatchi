@@ -7,9 +7,13 @@
 
 import { gridFor, pageCount, sheetOf } from "./layout";
 
-export const PAGE_ORDER = ["main", "sleeping", "friends", "settings"] as const;
+import { FRIENDS_ENABLED } from "./friends";
 
-export type Page = (typeof PAGE_ORDER)[number];
+export const PAGE_ORDER: readonly Page[] = FRIENDS_ENABLED
+  ? ["main", "sleeping", "log", "friends", "settings"]
+  : ["main", "sleeping", "friends", "settings"];
+
+export type Page = "main" | "sleeping" | "log" | "friends" | "settings";
 
 export const SCALE_MIN = 0.7;
 export const SCALE_MAX = 2;
