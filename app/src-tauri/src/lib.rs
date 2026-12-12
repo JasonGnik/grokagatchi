@@ -56,7 +56,7 @@ fn set_servers(
     Ok(config)
 }
 
-/// One try of the pasted URL. Returns within 5s: `Connected`, `HTTP <status>`, or a plain miss.
+/// One try of the pasted URL. Returns within 9s: `Connected`, `HTTP <status>`, or a plain miss.
 /// The address itself stays out of the sentence.
 #[tauri::command]
 async fn test_server(url: String) -> Result<String, String> {
@@ -176,12 +176,13 @@ fn set_scale(app: AppHandle, state: State<AppState>, scale: f64) -> Result<Windo
 fn open_advanced(app: AppHandle) -> Result<serde_json::Value, String> {
     if let Some(window) = app.get_webview_window("advanced") {
         let _ = window.unminimize();
-        let _ = window.show();
+        desktop::show_window(&window)?;
         let _ = window.set_focus();
         return Ok(serde_json::json!({ "inline": false }));
     }
     let url = tauri::WebviewUrl::App("index.html?panel=advanced".into());
-    tauri::WebviewWindowBuilder::new(&app, "advanced", url)
+    let window = tauri::WebviewWindowBuilder::new(&app, "advanced", url)
+        .visible(false)
         .title("Grokagatchi Advanced")
         .inner_size(360.0, 420.0)
         .min_inner_size(320.0, 360.0)
@@ -190,6 +191,18 @@ fn open_advanced(app: AppHandle) -> Result<serde_json::Value, String> {
         .always_on_top(true)
         .build()
         .map_err(|err| err.to_string())?;
+    #[cfg(target_os = "macos")]
+    desktop::apply_panel(
+        &window,
+        &window::DesktopPolicy {
+            nonactivating: false,
+            transparent: false,
+            shadow: true,
+            ..window::desktop_policy()
+        },
+    )?;
+    desktop::show_window(&window)?;
+    let _ = window.set_focus();
     Ok(serde_json::json!({ "inline": false }))
 }
 
@@ -413,6 +426,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
+            _ if window.label() != "main" => {}
             WindowEvent::Moved(position) => {
                 let (x, y) = desktop::logical_origin(window, *position);
                 let state = window.state::<AppState>();

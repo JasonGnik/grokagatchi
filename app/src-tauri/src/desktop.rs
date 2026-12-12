@@ -222,7 +222,7 @@ pub fn logical_origin(window: &Window, position: tauri::PhysicalPosition<i32>) -
 /// `nspanel_bits_match_policy` both lock. A Linux test can check the numbers.
 /// Seeing the widget over a full-screen app still takes a Mac.
 #[cfg(target_os = "macos")]
-fn apply_panel(window: &WebviewWindow, policy: &DesktopPolicy) -> Result<(), String> {
+pub(crate) fn apply_panel(window: &WebviewWindow, policy: &DesktopPolicy) -> Result<(), String> {
     use tauri_nspanel::{StyleMask, WebviewWindowExt};
     let panel = window.to_panel::<LiveWidget>().map_err(err)?;
     panel.set_level(policy.window_level);

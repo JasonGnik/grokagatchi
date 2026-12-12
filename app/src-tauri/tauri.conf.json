@@ -17,6 +17,8 @@
         "title": "Grokagatchi",
         "width": 400,
         "height": 500,
+        "minWidth": 240,
+        "minHeight": 300,
         "resizable": true,
         "decorations": false,
         "transparent": true,
