@@ -7,7 +7,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 
 /// Where an agent's session came from. One parser per variant. A missing install is omitted
 /// from the feed, not reported as an error.
@@ -228,6 +228,9 @@ pub struct Agent {
     pub id: String,
     /// Parent agent id; null for top-level sessions.
     pub parent_id: Option<String>,
+    /// Single-line task label from activity kinds only. Absent on older feeds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_summary: Option<String>,
     pub provider: Provider,
     /// `cli` for a local session, `cloud` for Grok Build cloud or Codex cloud.
     /// Omitted on the wire when `cli`, so older snapshots still parse.

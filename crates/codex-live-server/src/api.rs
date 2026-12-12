@@ -226,7 +226,10 @@ async fn next_snapshot(events: &mut EventsLoop) -> Option<Arc<Summary>> {
 
 /// The shared snapshot is built with the server's window. `?active=true` narrows it per stream.
 fn project(summary: Arc<Summary>, o: &Overrides, config: &Config) -> Summary {
-    let summary = (*summary).clone();
+    let mut summary = (*summary).clone();
+    if o.delta == Some(true) && o.schema.is_none() {
+        summary.schema_version = 5;
+    }
     if o.active != Some(true) {
         return summary;
     }

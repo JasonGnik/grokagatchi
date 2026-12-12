@@ -176,6 +176,7 @@ fn to_agent(
             row.last_text.as_deref(),
             quiet_secs,
         ),
+        task_summary: None,
         plain_activity,
         steps,
         attention,

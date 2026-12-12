@@ -234,6 +234,11 @@ pub fn assemble(
         })
         .collect();
 
+    // A missing parent must never turn a spawned thread into a standalone session.
+    cands.retain(|c| match &c.parent_id {
+        Some(parent) => parent != &c.row.id && included.contains(parent.as_str()),
+        None => !c.row.is_subagent,
+    });
     apply_pid_file_hints(&mut cands, procs, req);
     propagate_subagent_liveness(&mut cands, req);
 
@@ -392,6 +397,7 @@ fn to_agent(
         state,
         status: state.as_status().to_string(),
         current_activity: current_activity(state, last_event, last_text, quiet_secs),
+        task_summary: None,
         plain_activity,
         steps,
         attention,

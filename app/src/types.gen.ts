@@ -227,6 +227,10 @@ export interface Agent {
    * Plan or checklist items, newest plan wins. Empty when this provider recorded none.
    */
   steps?: Step[];
+  /**
+   * Single-line task label from activity kinds only. Absent on older feeds.
+   */
+  task_summary?: string | null;
   tokens: Tokens;
   /**
    * Path below the bot folder, e.g. "wt-sidebar-gaps".

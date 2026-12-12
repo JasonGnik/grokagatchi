@@ -1041,6 +1041,7 @@ fn map_one(
         state,
         status: state.as_status().to_string(),
         current_activity: phrase.clone(),
+        task_summary: None,
         plain_activity: phrase,
         steps: Vec::new(),
         attention,

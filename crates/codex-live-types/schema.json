@@ -208,6 +208,13 @@
             "$ref": "#/definitions/Step"
           }
         },
+        "task_summary": {
+          "description": "Single-line task label from activity kinds only. Absent on older feeds.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "tokens": {
           "$ref": "#/definitions/Tokens"
         },

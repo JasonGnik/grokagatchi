@@ -1,5 +1,5 @@
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "updated_at": "2026-12-04T21:50:00.000Z",
   "updated_at_ms": 1796421000000,
   "weekly_limit_percent": 94.0,
@@ -65,6 +65,7 @@
     {
       "id": "01a24301-848a-75a1-9547-28be382988ea",
       "parent_id": null,
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Career Agent",
       "nickname": null,
@@ -113,6 +114,7 @@
     {
       "id": "01a24305-1863-7031-80cd-046b3a98fa0f",
       "parent_id": "01a24301-848a-75a1-9547-28be382988ea",
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Career Agent",
       "nickname": "Epicurus",
@@ -152,6 +154,7 @@
     {
       "id": "01a24303-4d2e-7c33-90f0-b5190ebe78c6",
       "parent_id": "01a24301-848a-75a1-9547-28be382988ea",
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Career Agent",
       "nickname": "Helmholtz",
@@ -191,6 +194,7 @@
     {
       "id": "01a242dc-296d-71f0-b79a-77e072b290d5",
       "parent_id": null,
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Career Agent",
       "nickname": null,
@@ -232,6 +236,7 @@
     {
       "id": "01a242f1-01f0-7ca0-82b7-ac35056c94ae",
       "parent_id": "01a242dc-296d-71f0-b79a-77e072b290d5",
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Career Agent",
       "nickname": "James",
@@ -271,6 +276,7 @@
     {
       "id": "01a242a6-3db3-7423-a843-bb93a871a56f",
       "parent_id": null,
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Career Agent",
       "nickname": null,
@@ -316,6 +322,7 @@
     {
       "id": "01a2424d-e934-7e50-bdf2-4af2ee348e53",
       "parent_id": null,
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Career Agent",
       "nickname": null,
@@ -357,6 +364,7 @@
     {
       "id": "01a24253-474b-79d0-b9fe-2332e854aeb2",
       "parent_id": "01a2424d-e934-7e50-bdf2-4af2ee348e53",
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Career Agent",
       "nickname": "Mencius",
@@ -402,6 +410,7 @@
     {
       "id": "01a24238-fbfb-7240-b41c-2362318f970d",
       "parent_id": null,
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Redwood RAG",
       "nickname": null,
@@ -441,6 +450,7 @@
     {
       "id": "01a24173-85d5-73c2-862e-56964efd0e02",
       "parent_id": null,
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Career Agent",
       "nickname": null,
@@ -480,6 +490,7 @@
     {
       "id": "01a23e5f-0870-7521-a8e4-08f4a31513c2",
       "parent_id": null,
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Redwood RAG",
       "nickname": null,
@@ -519,6 +530,7 @@
     {
       "id": "01a23e52-8d0c-72d2-9f99-6ddc463d4b3d",
       "parent_id": null,
+      "task_summary": "Coding task",
       "provider": "codex",
       "bot": "Redwood RAG",
       "nickname": null,

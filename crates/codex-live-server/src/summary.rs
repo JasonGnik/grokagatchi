@@ -10,6 +10,37 @@ use codex_live_types::{
 };
 use std::collections::{BTreeMap, HashSet};
 
+/// No text from the thread, command, path, or message enters this vocabulary.
+fn task_summary(log: &[codex_live_types::LogEntry]) -> String {
+    use codex_live_types::LogKind;
+    let mut actions = Vec::new();
+    for entry in log.iter().rev() {
+        let label = match entry.kind {
+            LogKind::Edit | LogKind::Write => "Editing files",
+            LogKind::Read => "Reading files",
+            LogKind::Search => "Searching code",
+            LogKind::Run => "Running commands",
+            LogKind::Lint => "Checking code",
+            LogKind::Fix => "Fixing issues",
+            LogKind::Spawn => "Delegating work",
+            LogKind::OpenPr => "Opening a pull request",
+            LogKind::Deploy => "Deploying changes",
+            LogKind::Plan => "Planning work",
+            _ => continue,
+        };
+        if !actions.contains(&label) {
+            actions.push(label);
+            if actions.len() == 2 {
+                break;
+            }
+        }
+    }
+    if actions.is_empty() {
+        actions.push("Coding task");
+    }
+    crate::redact::truncate(&crate::redact::redact(&actions.join(" · ")), 80)
+}
+
 fn scratch(cwd: &str) -> bool {
     [
         "/tmp",
@@ -56,10 +87,7 @@ pub fn build_summary(
     let ids: HashSet<_> = agents.iter().map(|a| a.id.clone()).collect();
     for agent in &mut agents {
         agent.children.retain(|id| ids.contains(id));
-        if agent.parent_id.as_ref().is_some_and(|id| !ids.contains(id)) {
-            agent.parent_id = None;
-            agent.depth = 0;
-        }
+        agent.task_summary = Some(task_summary(&agent.recent_log));
         // Final common boundary for local and cloud sources, including SSE.
         for line in &mut agent.recent_log {
             let limit = if agent.source == SessionOrigin::Cloud {
@@ -252,6 +280,7 @@ mod tests {
             } else {
                 "finished".into()
             },
+            task_summary: None,
             plain_activity: if state == AgentState::Working {
                 "Editing summary.rs".into()
             } else {
@@ -287,6 +316,26 @@ mod tests {
             last_activity_at: iso_from_ms(ms),
             last_activity_ms: ms,
         }
+    }
+
+    #[test]
+    fn task_labels_ignore_all_activity_text() {
+        use codex_live_types::{LogEntry, LogKind};
+        let line = |kind| LogEntry {
+            ts: String::new(),
+            kind,
+            text: "PRIVATE_CANARY".into(),
+        };
+        assert_eq!(task_summary(&[line(LogKind::Message)]), "Coding task");
+        assert_eq!(
+            task_summary(&[
+                line(LogKind::Edit),
+                line(LogKind::Run),
+                line(LogKind::Run),
+                line(LogKind::Finish)
+            ]),
+            "Running commands · Editing files"
+        );
     }
 
     #[test]

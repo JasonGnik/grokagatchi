@@ -5,7 +5,7 @@ import { PAGE_ORDER, selectionHint, type ActionContext } from "./machine";
 import { gridFor, pageCount, sheetOf } from "./layout";
 import {
   bots,
-  childrenOf,
+  sessionRows,
   ctWhen,
   displayName,
   esc,
@@ -26,7 +26,7 @@ import { socialView } from "./social-view";
 import { FRIENDS_ENABLED } from "./friends";
 import { character, visualOf } from "./states";
 import { POOL, characterKey, characterLabel, cycleKey, defaultCharacter, spriteByKey, spriteFor, type Sprite } from "./sprites";
-import type { Agent, Provider, Summary } from "./types.gen";
+import type { Agent, Provider } from "./types.gen";
 import codexIcon from "./assets/provider-icons/codex.svg?raw";
 import grokIcon from "./assets/provider-icons/grok.svg?raw";
 import claudeIcon from "./assets/provider-icons/claude.svg?raw";
@@ -143,8 +143,8 @@ export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInpu
   const settings = settingsIds(snap);
   const selected = input.device.page === "settings" ? settings[input.device.index] ?? "__shell__" : "";
   const lead = snap?.summary?.agents.find((agent) => agent.id === input.device.drill);
-  const group = lead && snap?.summary ? botAgents(snap.summary, lead.bot) : null;
-  const rows = group ? [...group.agents, ...group.helpers].map((agent) => agent.id) : [];
+  const group = lead && snap?.summary ? bots(snap.summary).find(bot => bot.bot === lead.bot) : null;
+  const rows = group ? sessionRows(group).map(row => row.run.id) : [];
   return {
     ids,
     awake,
@@ -156,17 +156,6 @@ export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInpu
     botName: lead?.bot ?? "",
     logPages: logPageCount(snap, input),
   };
-}
-
-const AG_ROWS_DEVICE = 3;
-const AG_ROWS_WIDE = 4;
-const HELPER_ROWS = 3;
-
-function botAgents(summary: Summary, bot: string) {
-  const agents = bots(summary).find((item) => item.bot === bot)?.sessions ?? [];
-  agents.sort((a, b) => b.last_activity_ms - a.last_activity_ms || a.id.localeCompare(b.id));
-  const helpers = agents.flatMap((agent) => childrenOf(summary, agent.id));
-  return { agents, helpers };
 }
 
 /** The slice of `count` rows a window follows: it keeps `selected` visible. */
@@ -250,13 +239,13 @@ export function quietClock(now: number, last: number): string {
   return rest ? `${hours}h ${rest}m` : `${hours}h`;
 }
 
-type AgentStatus = "Working" | "Idle" | "Error" | "Needs you";
+type AgentStatus = "Working" | "Done" | "Idle" | "Error" | "Needs you";
 type Timeline = { status: AgentStatus; last: Date; minutes: number | null };
 
 function timeline(agent: Agent, now: number): Timeline {
   const status = agent.state === "error" || agent.attention === "error" ? "Error"
     : agent.attention === "needs_you" ? "Needs you"
-    : agent.state === "working" || agent.state === "thinking" ? "Working" : "Idle";
+    : agent.state === "working" || agent.state === "thinking" ? "Working" : agent.state === "done" ? "Done" : "Idle";
   const last = new Date(agent.last_activity_ms);
   const ended = Date.parse(agent.ended_at ?? "");
   const end = status === "Working" ? now : Number.isFinite(ended) ? ended : +last;
@@ -281,15 +270,8 @@ function runtime(minutes: number | null) {
   return minutes == null ? "unknown" : minutes < 1 ? "<1m" : clock(minutes, false);
 }
 
-function sessionRole(agent: Agent) {
-  const action = SHORT.find(([pattern]) => pattern.test(phrase(agent)))?.[1];
-  return agent.nickname || agent.goal || agent.agent_path?.split("/").pop() ||
-    action || PROVIDER_META[agent.provider]?.label || "Session";
-}
-
-function rowTime(agent: Agent, now: number) {
-  const { status, last, minutes } = timeline(agent, now);
-  return esc(`${localStamp(last, now)} · ${status === "Working" ? "running" : "ran"} ${runtime(minutes)}`);
+function sessionLabel(agent: Agent) {
+  return agent.task_summary || SHORT.find(([pattern]) => pattern.test(phrase(agent)))?.[1] || "Coding task";
 }
 
 function doneAgoLine(agent: Agent): string | null {
@@ -317,7 +299,7 @@ function subAgentSummary(bot: BotView, now: number): string {
       now - agent.last_activity_ms < dayMs,
   );
   if (working.length) {
-    const base = `${working.length} sub-agent${working.length === 1 ? "" : "s"} working`;
+    const base = `${working.length} subagent${working.length === 1 ? "" : "s"} working`;
     return doneToday.length ? `${base} · ${doneToday.length} done today` : base;
   }
   if (doneToday.length) return `${doneToday.length} done today`;
@@ -658,19 +640,15 @@ function agoLabel(ts: string, now: number): string {
 }
 
 function botView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
-  const { agents, helpers: helpersAll } = botAgents(snap.summary!, agent.bot);
-  const rowCount = agents.length + helpersAll.length;
-  const selectedRow = Math.min(Math.max(input.device.row, 0), Math.max(rowCount - 1, 0));
-  const isHelper = selectedRow >= agents.length;
-  const active = (isHelper ? helpersAll[selectedRow - agents.length] : agents[selectedRow]) ?? agent;
+  const bot = bots(snap.summary!).find(item => item.bot === agent.bot);
+  const runs = bot ? sessionRows(bot) : [];
+  const selectedRow = Math.min(Math.max(input.device.row, 0), Math.max(runs.length - 1, 0));
+  const selected = runs[selectedRow];
+  const active = selected?.run ?? agent;
   const sprite = spriteForAgent(active, input.appearance.characters);
   const state = visualOf(active, input.now);
-  const sessions = [...agents, ...helpersAll].sort((a, b) => b.last_activity_ms - a.last_activity_ms);
-  const lead = sessions.find(a => a.attention === "needs_you") ??
-    sessions.find(a => timeline(a, input.now).status === "Working") ?? sessions[0] ?? agent;
-  const { status, last, minutes } = timeline(lead, input.now);
-  const task = status === "Working" ? runtime(minutes)
-    : (status === "Idle" ? "last active " : "") + localStamp(last, input.now);
+  const count = bot?.sessions.length ?? 0;
+  const sessionCount = `${count} session${count === 1 ? "" : "s"}`;
   const steps = active.steps ?? [];
   const current = steps.findIndex((step) => step.status === "current");
   const pending = steps.findIndex((step) => step.status !== "done");
@@ -687,28 +665,28 @@ function botView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
   const stepHead = steps.length
     ? `<div class="ln"><span class="lbl">Steps</span>${pips(steps)}<span class="step-count">${Math.min(steps.length, cursor + 1)} of ${steps.length}</span></div>${checklist}`
     : "";
-  const win = rowWindow(agents.length, Math.min(selectedRow, Math.max(agents.length - 1, 0)), input.wide ? AG_ROWS_WIDE : AG_ROWS_DEVICE);
-  const rows = agents
-    .slice(win.start, win.end)
-    .map((rowAgent) => {
-      const index = agents.indexOf(rowAgent);
-      return `<button type="button" class="ag-row${selectedRow === index ? " sel" : ""}" data-row="${index}" data-id="${esc(rowAgent.id)}" data-tauri-drag-region="false"><span class="ag-ic">${toolIcon(rowAgent)}</span><span class="ag-nk">${esc(sessionRole(rowAgent))}</span><span class="ag-ac">${rowTime(rowAgent, input.now)}</span><i class="ag-dot ${agentDot(rowAgent, input.now)}"></i></button>`;
-    })
-    .join("");
-  const kids = rowWindow(helpersAll.length, selectedRow - agents.length, HELPER_ROWS);
-  const visibleKids = helpersAll.slice(kids.start, kids.end);
-  const nav = (rowCount > win.end - win.start)
-    ? `<span class="row-nav"><button data-act="up" aria-label="Previous agent">▲</button>${isHelper ? selectedRow - agents.length + 1 : selectedRow + 1}/${isHelper ? helpersAll.length : agents.length}<button data-act="down" aria-label="Next agent">▼</button></span>`
+  const children = runs.filter(row => row.depth && row.session === selected?.session);
+  const capacity = input.wide ? 4 : 2;
+  const parentIndex = bot?.sessions.indexOf(selected.session) ?? 0;
+  const win = rowWindow(count, parentIndex, runs.length > count ? 1 : capacity);
+  const rows = runs.slice(win.start, win.end).map(({ run }, offset) => {
+    const index = win.start + offset;
+    const { status, last, minutes } = timeline(run, input.now);
+    return `<button type="button" class="ag-row${selectedRow === index ? " sel" : ""}" data-row="${index}" data-id="${esc(run.id)}" data-tauri-drag-region="false">` +
+      `<span class="ag-ic">${toolIcon(run)}</span><span class="ag-nk">${esc(sessionLabel(run))}</span>` +
+      `<span>${status}</span><i class="ag-dot ${agentDot(run, input.now)}"></i>` +
+      `<span class="ag-ac">${esc(localStamp(last, input.now))} · ${esc(runtime(minutes))}</span></button>`;
+  }).join("");
+  const nav = runs.length > 1
+    ? `<span class="row-nav"><button data-act="up" aria-label="Previous run">▲</button>${selectedRow + 1}/${runs.length}<button data-act="down" aria-label="Next run">▼</button></span>`
     : "";
-  const helperRows = visibleKids
-    .map((kid) => {
-      const index = agents.length + helpersAll.indexOf(kid);
-      return `<button type="button" class="hr${selectedRow === index ? " sel" : ""}" data-row="${index}" data-id="${esc(kid.id)}" data-tauri-drag-region="false"><span class="hn"><span class="ht">${esc(sessionRole(kid))}</span></span><span class="hl2">${rowTime(kid, input.now)}</span></button>`;
-    })
-    .join("");
-  const helpers = helpersAll.length && (input.wide || isHelper)
-    ? `<div class="bp-sec"><div class="h-t"><span>SUB-AGENTS ${helpersAll.length}</span>${isHelper ? nav : ""}</div>${helperRows}</div>`
-    : "";
+  const kids = rowWindow(children.length, children.indexOf(selected), (capacity - 1) * 2);
+  const helpers = children.slice(kids.start, kids.end).map(row => {
+    const index = runs.indexOf(row);
+    const name = row.run.nickname || sessionLabel(row.run);
+    return `<button type="button" class="hr${selectedRow === index ? " sel" : ""}" data-row="${index}" data-id="${esc(row.run.id)}" data-tauri-drag-region="false" style="padding-left:${Math.min(row.depth, 4) * 10}px">` +
+      `<span class="hn">↳ Subagent</span><span class="hl2">${esc(name)}</span><span>${timeline(row.run, input.now).status}</span></button>`;
+  }).join("");
   const tokens = tokenLine(active);
   const nowLine = active.state === "error" || active.attention === "error" ? reasonPlain(active) : phrase(active);
   const now = nowLine ? `<div class="ln" data-k="now"><span class="lbl">Now</span><span class="one">${esc(nowLine)}</span></div>` : "";
@@ -718,10 +696,9 @@ function botView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
     `<button type="button" class="bp-h" data-act="open" data-tauri-drag-region="false">` +
     `<span class="t-pet">${character(sprite, 28, state, "", false)}${alertHtml(active, input.acked)}</span>` +
     `<div class="bp-copy"><div class="bp-nm one">${esc(agent.bot)}</div>` +
-    `<div class="bp-st">${status} · ${esc(task)}</div></div></button>` +
+    `<div class="bp-st">${sessionCount} · ${timeline(active, input.now).status}</div></div></button>` +
     `<div class="bp-sec ag-detail">${detail}</div>` +
-    (input.wide || !isHelper ? `<div class="bp-sec"><div class="h-t"><span>AGENTS ${agents.length}</span>${isHelper ? "" : nav}</div>${rows}</div>` : "") +
-    `${helpers}</div>`;
+    `<div class="bp-sec"><div class="h-t"><span>SESSIONS</span>${nav}</div>${rows}${helpers}</div></div>`;
   return { mode: "v bot", sections: { head: header("BOT", snap, backButton), body, foot: footer(hint, "bot") } };
 }
 

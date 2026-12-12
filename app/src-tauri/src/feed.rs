@@ -274,9 +274,9 @@ fn publish(app: &AppHandle, shared: &Shared, snap: FeedSnapshot) {
 fn events_url(server: &str, recent: bool) -> String {
     // Active is the default. Show recent asks for the server's full window.
     if recent {
-        format!("{server}/events?delta=true")
+        format!("{server}/events?delta=true&schema={SCHEMA_VERSION}")
     } else {
-        format!("{server}/events?delta=true&active=true")
+        format!("{server}/events?delta=true&schema={SCHEMA_VERSION}&active=true")
     }
 }
 
@@ -319,7 +319,9 @@ async fn stream(
         for (event, data) in parser.push(&chunk) {
             match event.as_str() {
                 "summary" => match serde_json::from_str::<Summary>(&data) {
-                    Ok(s) if s.schema_version == SCHEMA_VERSION => link.summary = Some(s),
+                    Ok(s) if matches!(s.schema_version, 5 | SCHEMA_VERSION) => {
+                        link.summary = Some(s)
+                    }
                     Ok(s) => {
                         return format!(
                             "server speaks schema v{}, this app expects v{SCHEMA_VERSION}",
@@ -335,7 +337,7 @@ async fn stream(
                     ) else {
                         return "bad delta from server".into();
                     };
-                    if !fresh || d.schema_version != SCHEMA_VERSION {
+                    if !fresh || !matches!(d.schema_version, 5 | SCHEMA_VERSION) {
                         return "unexpected delta from server".into();
                     }
                     apply_delta(s, d);
@@ -520,6 +522,7 @@ mod tests {
     fn sample_summary_parses() {
         let s: Summary = serde_json::from_str(LIVE).unwrap();
         assert_eq!(s.schema_version, SCHEMA_VERSION);
+        assert!(s.agents.iter().all(|a| a.task_summary.is_some()));
         assert!(!s.agents.is_empty());
     }
 

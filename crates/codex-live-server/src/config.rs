@@ -319,6 +319,8 @@ pub struct Overrides {
     pub active_secs: Option<i64>,
     /// `/events` only: send `delta` events after the first full `summary`.
     pub delta: Option<bool>,
+    /// Legacy desktop builds require a v5 envelope on delta streams.
+    pub schema: Option<u32>,
 }
 
 impl Config {

@@ -117,6 +117,7 @@ mod tests {
             state,
             status: state.as_status().into(),
             current_activity: "finished".into(),
+            task_summary: None,
             plain_activity: "Finished".into(),
             steps: vec![],
             attention: Attention::Finished,

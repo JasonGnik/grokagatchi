@@ -544,12 +544,12 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .bp { padding-bottom: 40px; }
 #app.v .ag-body { position: absolute; left: 2px; right: 2px; top: 32px; bottom: 26px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; padding-bottom: 0; }
 #app.v .ag-body .bp-h { flex: none; }
-#app.v .ag-detail { height: 82px; flex: none; overflow: hidden; }
-#app.v .ag-row { display: flex; align-items: center; gap: 4px; height: 20px; padding: 0 3px; white-space: nowrap; min-width: 0; width: 100%; text-align: left; cursor: pointer; }
+#app.v .ag-detail { height: 78px; flex: none; overflow: hidden; }
+#app.v .ag-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto 6px; align-items: center; column-gap: 4px; height: 30px; font: 15px/15px "VT323", monospace; padding: 0 3px; white-space: nowrap; min-width: 0; width: 100%; text-align: left; cursor: pointer; }
 #app.v .ag-row.sel { box-shadow: inset 0 0 0 2px #ffe14a; }
 #app.v .ag-ic, #app.v .ag-ic svg { flex: none; display: block; width: 14px; height: 14px; }
-#app.v .ag-nk { flex: 0 0 68px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txt); }
-#app.v .ag-ac { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txt); }
+#app.v .ag-nk { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txt); }
+#app.v .ag-ac { grid-column: 2 / -1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--txt); }
 #app.v .ag-dot { flex: none; width: 6px; height: 6px; background: var(--dim); }
 #app.v .ag-dot.working { background: #b6ff3b; }
 #app.v .ag-dot.waiting { background: #ffe14a; }
@@ -595,7 +595,7 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .row-nav { display: flex; align-items: center; gap: 4px; font: 16px/16px "VT323", monospace; }
 #app.v .row-nav button { width: 24px; height: 16px; color: #ffe14a; font: inherit; }
 #app.v .hint[data-act], #app.v .lg[data-act] { cursor: pointer; }
-#app.v .hr { display: flex; align-items: center; gap: 0; height: 16px; min-width: 0; width: 100%; padding-right: 6px; text-align: left; white-space: nowrap; overflow: hidden; }
+#app.v .hr { font: 14px/14px "VT323", monospace; cursor: pointer; display: flex; align-items: center; gap: 0; height: 16px; min-width: 0; width: 100%; padding-right: 6px; text-align: left; white-space: nowrap; overflow: hidden; }
 #app.v .hr .hn { display: flex; align-items: center; gap: 2px; width: 64px; flex: 0 0 64px; margin-right: 8px; color: var(--c); min-width: 0; overflow: hidden; }
 #app.v .hr .hn .hp { flex: none; width: 16px; height: 16px; }
 #app.v .hr .hn .ht { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -699,4 +699,4 @@ body[data-panel="advanced"] #device { display: none; }
   #app.v .vtl { background: #15171d; }
   #advanced .dlg, .sztip { box-shadow: none; }
 }
-#app.v .ag-ac, #app.v .hr .hl2, #app.v .bp-st { font: 14px/16px "VT323", monospace; }
+#app.v .hr .hl2, #app.v .bp-st { font: 14px/16px "VT323", monospace; }

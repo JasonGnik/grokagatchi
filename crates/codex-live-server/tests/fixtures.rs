@@ -539,3 +539,49 @@ async fn summary_shows_actions_without_arguments_outputs_or_credentials() {
         assert!(!wire.contains(forbidden), "leaked {forbidden}");
     }
 }
+
+#[test]
+fn thread_titles_cannot_affect_task_summaries() {
+    let proc = empty_proc();
+    let tmp = tempfile::tempdir().unwrap();
+    let mut src = source(Some(proc.path().into()), None);
+    let db = tmp.path().join("threads.sqlite");
+    fs::copy(&src.db_path, &db).unwrap();
+    src.db_path = db.clone();
+    let conn = rusqlite::Connection::open(db).unwrap();
+    let hostile = [
+        "PRIVATE_PROSE_CANARY",
+        "API_KEY=HIDDEN_VALUE",
+        "Bearer HIDDEN_TOKEN",
+        "ghp_HIDDEN_ACCOUNT",
+        "sk-proj-HIDDEN_CREDENTIAL",
+        "/tmp/private/.codex/auth.json",
+    ]
+    .join(" ");
+    conn.execute("UPDATE threads SET title = ?1", [&hostile])
+        .unwrap();
+    drop(conn);
+    let changed = summarize(src);
+    let baseline = summarize(source(Some(proc.path().into()), None));
+    assert!(!changed.agents.is_empty());
+    assert!(changed == baseline);
+    for run in changed.agents {
+        let label = run.task_summary.unwrap();
+        assert!(!label.is_empty() && label.chars().count() <= 80 && !label.contains('\n'));
+    }
+}
+
+#[tokio::test]
+async fn delta_stream_supports_legacy_and_current_desktops() {
+    let proc = empty_proc();
+    for (url, version) in [
+        ("/events?delta=true", 5),
+        ("/events?delta=true&schema=6", 6),
+    ] {
+        let (_, _, chunk) = get(http_state(proc.path()), url).await;
+        let s: Summary =
+            serde_json::from_str(chunk.split_once("data: ").unwrap().1.trim()).unwrap();
+        assert_eq!(s.schema_version, version);
+        assert!(s.agents.iter().all(|a| a.task_summary.is_some()));
+    }
+}

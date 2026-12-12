@@ -28,6 +28,17 @@ export interface Config {
   servers: string[];
 }
 
+export interface Subagent {
+  parentId: string;
+  run: Agent;
+  subagents: Subagent[];
+}
+
+export interface Session {
+  run: Agent;
+  subagents: Subagent[];
+}
+
 export interface BotView {
   bot: string;
   provider: Provider;
@@ -37,7 +48,7 @@ export interface BotView {
   /** The lead's sub-agents, oldest first so positions stay put as they update. */
   subs: Agent[];
   /** Every top-level session of this bot in the window, newest first. */
-  sessions: Agent[];
+  sessions: Session[];
 }
 
 export interface Limit {
@@ -78,15 +89,41 @@ export function pullRequestNumber(agent: Agent): string | undefined {
 
 const byStart = (a: Agent, b: Agent) => a.started_at.localeCompare(b.started_at) || a.id.localeCompare(b.id);
 
-export function childrenOf(s: Summary, id: string): Agent[] {
-  return s.agents
-    .filter((a) => a.parent_id === id)
-    .sort((a, b) => {
-      const aw = a.state === "working" || a.state === "thinking" ? 0 : 1;
-      const bw = b.state === "working" || b.state === "thinking" ? 0 : 1;
-      if (aw !== bw) return aw - bw;
-      return byStart(a, b);
-    });
+function sessionTrees(s: Summary): Session[] {
+  const nodes = new Map<string, Session | Subagent>();
+  for (const run of s.agents) {
+    nodes.set(run.id, run.parent_id == null
+      ? { run, subagents: [] }
+      : { run, parentId: run.parent_id, subagents: [] });
+  }
+  const sessions: Session[] = [];
+  for (const node of nodes.values()) {
+    if ("parentId" in node) nodes.get(node.parentId)?.subagents.push(node);
+    else sessions.push(node);
+  }
+  // Orphans and cycles are unreachable from the roots.
+  for (const node of nodes.values()) {
+    node.subagents.sort((a, b) => Number(isBusy(b.run)) - Number(isBusy(a.run)) || byStart(a.run, b.run));
+  }
+  return sessions.sort((a, b) => b.run.last_activity_ms - a.run.last_activity_ms || a.run.id.localeCompare(b.run.id));
+}
+
+function isBusy(run: Agent) {
+  return run.state === "working" || run.state === "thinking";
+}
+
+export function sessionRows(bot: BotView) {
+  // Device navigation visits sessions first. Each child retains its owning session.
+  const rows = bot.sessions.map(session => ({ session, run: session.run, depth: 0 }));
+  for (const session of bot.sessions) {
+    const stack = session.subagents.map(node => ({ node, depth: 1 })).reverse();
+    while (stack.length) {
+      const { node, depth } = stack.pop()!;
+      rows.push({ session, run: node.run, depth });
+      for (let i = node.subagents.length - 1; i >= 0; i--) stack.push({ node: node.subagents[i], depth: depth + 1 });
+    }
+  }
+  return rows;
 }
 
 /**
@@ -100,18 +137,17 @@ export function isAwake(a: Agent): boolean {
 }
 
 export function bots(s: Summary): BotView[] {
-  const ids = new Set(s.agents.map((a) => a.id));
-  const tops = s.agents.filter((a) => !a.parent_id || !ids.has(a.parent_id));
-  const groups = new Map<string, Agent[]>();
-  for (const a of tops) {
-    groups.set(a.bot, [...(groups.get(a.bot) ?? []), a]);
+  const groups = new Map<string, Session[]>();
+  for (const session of sessionTrees(s)) {
+    const name = session.run.bot;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name)!.push(session);
   }
   const out: BotView[] = [];
   for (const sessions of groups.values()) {
-    const lead =
-      sessions.find((a) => a.liveness === "live") ??
-      sessions.find((a) => a.state === "working" || a.state === "thinking") ??
-      sessions[0];
+    const primary = sessions.find(s => s.run.liveness === "live") ??
+      sessions.find(s => isBusy(s.run)) ?? sessions[0];
+    const lead = primary.run;
     const base = spriteFor(lead.bot);
     const sprite = lead.color ? { ...base, color: lead.color } : base;
     out.push({
@@ -119,7 +155,7 @@ export function bots(s: Summary): BotView[] {
       provider: lead.provider,
       sprite,
       lead,
-      subs: childrenOf(s, lead.id),
+      subs: primary.subagents.map(child => child.run),
       sessions,
     });
   }
