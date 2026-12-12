@@ -16,7 +16,7 @@ async function request(url: string, init: RequestInit = {}) {
     const response = await fetch(url, { credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: controller.signal, ...init });
     const body: unknown = response.status === 204 ? null : await response.json();
     if (response.status === 401 || response.status === 403) throw new AccessDenied();
-    if (!response.ok) {
+    if (!response.ok || (url.startsWith("https://api.github.com/") && response.status !== 200)) {
       const failure = z.object({ message: z.enum(["cooldown", "unavailable"]) }).safeParse(body);
       throw new Error(failure.success ? failure.data.message : "Request failed");
     }
@@ -113,6 +113,82 @@ export class FriendsApi {
 
 const merged = (login: string, start: string) => `is:pr is:merged author:${login} merged:>=${start}`;
 
+const commitCount = z.int().nonnegative();
+const eventPage = z.array(z.object({
+  id: z.string().optional(),
+  type: z.string(),
+  created_at: z.iso.datetime({ offset: true }).transform(Date.parse),
+  payload: z.unknown().optional(),
+  repo: z.unknown().optional(),
+})).max(100);
+const pushPayload = z.object({
+  size: commitCount.nullish(),
+  distinct_size: commitCount.nullish(),
+  commits: z.array(z.unknown()).nullish().transform(items => items?.length),
+  before: z.unknown().optional(), head: z.unknown().optional(),
+});
+const revision = z.string().regex(/^[a-f0-9]{40}$/i).refine(value => !/^0+$/.test(value));
+const comparison = z.object({
+  repo: z.object({ name: z.string().regex(/^[a-z0-9-]+\/[a-z0-9_.-]+$/i).refine(name => !/\/\.{1,2}$/.test(name)) }),
+  before: revision, head: revision,
+});
+type Push = { today: boolean; count: number };
+
+async function pushedCommits(token: string, login: string, today: string, week: string) {
+  const start = Date.parse(week);
+  const midnight = Date.parse(today);
+  const now = Date.now();
+  const headers = { Authorization: "Bearer " + token };
+  const seen = new Set<string>();
+  const pushes: Push[] = [];
+  const pending: { today: boolean; path: string }[] = [];
+  for (let page = 1; page <= 3; page++) {
+    const url = `https://api.github.com/users/${login}/events?per_page=100` + (page === 1 ? "" : `&page=${page}`);
+    const events = eventPage.parse(await request(url, { headers }));
+    for (const event of events) {
+      if (event.type !== "PushEvent" || event.created_at < start || event.created_at > now) continue;
+      if (event.id && seen.has(event.id)) continue;
+      if (event.id) seen.add(event.id);
+      const payload = pushPayload.safeParse(event.payload);
+      if (!payload.success) continue;
+      const { size, distinct_size, commits, before, head } = payload.data;
+      const count = size ?? distinct_size ?? commits;
+      const today = event.created_at >= midnight;
+      if (count !== undefined) {
+        pushes.push({ today, count });
+        continue;
+      }
+      // GitHub also emits compact events with only the two revisions.
+      const range = comparison.safeParse({ repo: event.repo, before, head });
+      if (range.success) {
+        const { repo, before, head } = range.data;
+        pending.push({ today, path: `/repos/${repo.name}/compare/${before}...${head}?per_page=1` });
+      }
+    }
+    if (events.length < 100 || events.some(event => event.created_at < start)) break;
+  }
+
+  // Limit concurrent compares and time spent on count-less events per refresh.
+  const deadline = Date.now() + 9000;
+  async function compare() {
+    while (pending.length && Date.now() < deadline) {
+      const { today, path } = pending.shift()!;
+      try {
+        const result = await request("https://api.github.com" + path, { headers });
+        pushes.push({ today, count: z.object({ total_commits: commitCount }).parse(result).total_commits });
+      } catch {
+        // A deleted or inaccessible range should not discard other pushes.
+        return;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, pending.length) }, compare));
+  return pushes.reduce((counts, push) => ({
+    today: Math.min(99999, counts.today + (push.today ? push.count : 0)),
+    week: Math.min(99999, counts.week + push.count),
+  }), { today: 0, week: 0 });
+}
+
 // GitHub limits results to the token's visibility. PR contributions count
 // openings, so search by merge time instead. Never select nodes or edges.
 async function contributions(token: string, login: string, today: string, week: string) {
@@ -131,13 +207,16 @@ async function contributions(token: string, login: string, today: string, week: 
   });
   const denied = z.object({ errors: z.array(z.object({ type: z.literal("FORBIDDEN") })).nonempty() });
   if (denied.safeParse(response).success) throw new AccessDenied();
-  const commits = z.object({ totalCommitContributions: z.int() });
+  const commits = z.object({ totalCommitContributions: commitCount });
   const prs = z.object({ issueCount: z.int() });
   const { data } = z.object({ errors: z.never().optional(), data: z.object({
     viewer: z.object({ day: commits, week: commits }), dayPR: prs, weekPR: prs,
   }) }).parse(response);
+  const pushed = await pushedCommits(token, login, today, week).catch(() => ({ today: 0, week: 0 }));
+  const commitsToday = Math.min(99999, Math.max(pushed.today, data.viewer.day.totalCommitContributions));
   return Metrics.parse({
-    commits_today: data.viewer.day.totalCommitContributions, commits_week: data.viewer.week.totalCommitContributions,
+    commits_today: commitsToday,
+    commits_week: Math.min(99999, Math.max(commitsToday, pushed.week, data.viewer.week.totalCommitContributions)),
     prs_today: data.dayPR.issueCount, prs_week: data.weekPR.issueCount,
   });
 }
@@ -149,8 +228,9 @@ async function publicCounts(login: string, today: string, week: string) {
     const body = await request(`https://api.github.com/search/${type}?per_page=1&q=` + encodeURIComponent(query));
     return z.object({ total_count: z.int(), incomplete_results: z.literal(false) }).parse(body).total_count;
   }
+  const commitsToday = await total("commits", today);
   return Metrics.parse({
     prs_today: await total("issues", today), prs_week: await total("issues", week),
-    commits_today: await total("commits", today), commits_week: await total("commits", week),
+    commits_today: commitsToday, commits_week: Math.max(commitsToday, await total("commits", week)),
   });
 }
