@@ -132,7 +132,7 @@ function applyActive(summary, windowMs = 120_000) {
   };
 }
 
-// ---- demo data: Design Studio's sample cast, shaped like a real Summary. Not real usage.
+// ---- demo data: synthetic sample cast, shaped like a real Summary. Not real usage.
 
 function demo(step) {
   const now = Date.now();
@@ -169,7 +169,7 @@ function demo(step) {
 
   const stamp = (mins) => iso(now - mins * 60e3 - (mins === 0 ? 8000 : 0));
   const feed = (rows) => rows.map(([mins, kind, text]) => ({ ts: stamp(mins), kind, text }));
-  const dyson = agent("demo-dyson", "Dyson Swarm", "working", [2105900, 188700, 54210, 40630], {
+  const web = agent("demo-web", "Web App", "working", [2105900, 188700, 54210, 40630], {
     current_activity: "running exec_command: cargo test -p swarm",
     plain_activity: "Running tests",
     attention: "none",
@@ -182,7 +182,7 @@ function demo(step) {
     ],
   });
   const longNote = "the weekly summary of filtered posts for the review packet plus the follow-up notes for the team";
-  dyson.recent_log = feed([
+  web.recent_log = feed([
     [21, "write", "w".repeat(90)],
     [20, "write", longNote],
     [19, "reasoning", "thinking about box.local"],
@@ -206,40 +206,40 @@ function demo(step) {
     [1, "edit", "alloc.rs"],
     [0, "run", "cargo test -p swarm"],
   ]);
-  sub(dyson, 1, "explorer", "done", 312400, 0, "Reading test output");
-  sub(dyson, 2, "worker-1", "working", 401900, 60, "Editing the parser");
-  sub(dyson, 3, "worker-2", step % 4 === 3 ? "thinking" : "working", 358300, 120, "");
-  if (step % 6 >= 2) sub(dyson, 4, "reviewer", "working", 136210 + step * 1000, 600, "Writing the summary");
+  sub(web, 1, "explorer", "done", 312400, 0, "Reading test output");
+  sub(web, 2, "worker-1", "working", 401900, 60, "Editing the parser");
+  sub(web, 3, "worker-2", step % 4 === 3 ? "thinking" : "working", 358300, 120, "");
+  if (step % 6 >= 2) sub(web, 4, "reviewer", "working", 136210 + step * 1000, 600, "Writing the summary");
 
-  const careerQuiet = now - 31 * 60e3;
-  const career = agent("demo-career", "Career Agent", "working", [1284300, 96420, 31870, 18240], {
+  const apiQuiet = now - 31 * 60e3;
+  const api = agent("demo-api", "Api Server", "working", [1284300, 96420, 31870, 18240], {
     plain_activity: "Waiting for approval",
     attention: "needs_you",
-    last_activity_at: iso(careerQuiet),
-    last_activity_ms: careerQuiet,
+    last_activity_at: iso(apiQuiet),
+    last_activity_ms: apiQuiet,
   });
-  career.recent_log = feed([
+  api.recent_log = feed([
     [6, "read", "the brief"],
     [4, "spawn", "drafter"],
     [2, "ask", "approve the reply"],
     [0, "edit", "the reply"],
   ]);
-  sub(career, 1, "researcher", "done", 402300, 0, "Reading the brief");
-  const drafter = sub(career, 2, "drafter", "thinking", 188900, 60, "Drafting the reply");
+  sub(api, 1, "researcher", "done", 402300, 0, "Reading the brief");
+  const drafter = sub(api, 2, "drafter", "thinking", 188900, 60, "Drafting the reply");
   drafter.started_at = iso(now - 4 * 60e3);
   drafter.recent_log = feed([
     [3, "read", "the brief"],
     [1, "write", "the reply"],
     [0, "edit", "the reply"],
   ]);
-  const redwood = agent("demo-redwood", "Redwood RAG", "thinking", [842100, 61300, 22410, 9870], {
+  const docs = agent("demo-docs", "Docs Bot", "thinking", [842100, 61300, 22410, 9870], {
     plain_activity: "Thinking",
   });
-  sub(redwood, 1, "indexer", "working", 301400, 0, "Reading the index");
-  agent("demo-kc", "Kardashev Clock", "idle", [476000, 39500, 14300, 7700]);
+  sub(docs, 1, "indexer", "working", 301400, 0, "Reading the index");
+  agent("demo-time", "Time Tracker", "idle", [476000, 39500, 14300, 7700]);
   const quiet = now - 30 * 60e3;
   const asleep = { last_activity_at: iso(quiet), last_activity_ms: quiet, liveness: "inactive", pid: null, ended_at: iso(quiet) };
-  agent("demo-music", "Music Makers", "done", [310400, 24100, 8900, 3200], {
+  agent("demo-data", "Data Tools", "done", [310400, 24100, 8900, 3200], {
     ...asleep,
     started_at: iso(now - 22 * 60e3),
     recent_log: feed([
@@ -247,7 +247,7 @@ function demo(step) {
       [0, "finish", ""],
     ]),
   });
-  agent("demo-smb", "SMB Outreach", "error", [198600, 17800, 6100, 2050], {
+  agent("demo-mail", "Mail Client", "error", [198600, 17800, 6100, 2050], {
     ...asleep,
     plain_activity: "Error",
     reason_plain: "Login failed on the CRM",
@@ -298,7 +298,7 @@ function demo(step) {
 function stressSummary(attention, withReason = true, activity) {
   const base = demo(0);
   const now = Date.now();
-  const clock = base.agents.find((agent) => agent.bot === "Kardashev Clock" && !agent.parent_id);
+  const clock = base.agents.find((agent) => agent.bot === "Time Tracker" && !agent.parent_id);
   const error = attention === "error";
   clock.state = error ? "error" : "working";
   clock.status = clock.state;
@@ -360,10 +360,10 @@ function stressSummary(attention, withReason = true, activity) {
 function castSummary(count) {
   const base = demo(0);
   const tops = base.agents.filter((agent) => !agent.parent_id);
-  const seeds = ["Career Agent", "Dyson Swarm", "Redwood RAG", "SMB Outreach"];
-  const dyson = tops.find((agent) => agent.bot === "Dyson Swarm");
+  const seeds = ["Api Server", "Web App", "Docs Bot", "Mail Client"];
+  const web = tops.find((agent) => agent.bot === "Web App");
   for (let i = seeds.length; i < count; i++) {
-    const clone = structuredClone(dyson);
+    const clone = structuredClone(web);
     clone.id = `cast-${i}`;
     clone.bot = `Cast ${i + 1}`;
     clone.children = [];
@@ -413,19 +413,19 @@ function laptop() {
 const overviewClock = Date.now();
 function overviewSummary(poll) {
   const base = demo(0);
-  const seed = base.agents.find(agent => agent.id === "demo-dyson");
+  const seed = base.agents.find(agent => agent.id === "demo-web");
   const now = overviewClock;
-  const labels = ["arch-evals-research", "finder-scoring", "multiuser-api", "release", "old-task"];
+  const labels = ["live-tree", "auth-retry", "add-search", "release", "old-task", "add-index", "fix-layout", "test-cache", "update-guide"];
   const names = ["Hilbert", "Franklin", "Kant", "Volta", "Peirce", "Ampere"];
   const tasks = ["Providers", "Drafts", "Forms", "Scores", "Reports", "CLI"];
   const agents = [];
   let child = 0;
   for (const [index, label] of labels.entries()) {
     const id = "session-" + index;
-    const finished = index === 4;
+    const finished = index >= 4;
     const run = {
-      ...seed, id, bot: "Career Agent", display_label: label, git_branch: "astra/" + label,
-      started_at: new Date(now - (5 - index) * 60000).toISOString(),
+      ...seed, id, bot: "Api Server", display_label: label, git_branch: "feat/" + label,
+      started_at: new Date(now - (finished ? 30 + index : 5 - index) * 60000).toISOString(),
       last_activity_ms: now - (index === poll ? 0 : 30000),
       state: finished ? "done" : "thinking", status: finished ? "done" : "thinking",
       plain_activity: finished ? "Finished" : index === poll ? "Reviewing changes" : "Running tests",

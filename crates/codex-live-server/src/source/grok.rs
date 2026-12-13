@@ -499,7 +499,7 @@ mod tests {
             .find(|a| a.parent_id.is_none())
             .expect("main");
         assert_eq!(main.provider, Provider::Grok);
-        assert_eq!(main.bot, "Dyson Swarm");
+        assert_eq!(main.bot, "Web App");
         assert_eq!(main.model.as_deref(), Some("grok-4"));
         assert_eq!(main.tokens.uncached_input, 1200);
         assert_eq!(main.tokens.cached_input, 0);
@@ -522,8 +522,8 @@ mod tests {
     #[test]
     fn percent_decode_cwd() {
         assert_eq!(
-            percent_decode("%2Fworkspace%2Fdyson-swarm"),
-            "/workspace/dyson-swarm"
+            percent_decode("%2Fworkspace%2Fweb-app"),
+            "/workspace/web-app"
         );
     }
 }

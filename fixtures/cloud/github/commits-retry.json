@@ -1,8 +1,8 @@
 [
   {
-    "sha": "eda0a44604d1",
+    "sha": "000000000001",
     "commit": {
-      "message": "Reduce every shell command to an allowlisted RunLine before it reaches the feed.\n",
+      "message": "Add retry tests for expired sessions.\n",
       "author": {
         "date": "2026-12-05T17:06:57Z"
       },
@@ -12,9 +12,9 @@
     }
   },
   {
-    "sha": "bbbd016ff82d",
+    "sha": "000000000002",
     "commit": {
-      "message": "Check the cloud run clock on the device.\n",
+      "message": "Update example route 1.\n",
       "author": {
         "date": "2026-12-05T16:49:40Z"
       },
@@ -24,9 +24,9 @@
     }
   },
   {
-    "sha": "b2a7f9ff37be",
+    "sha": "000000000003",
     "commit": {
-      "message": "Show Grok Build and Codex cloud agents on the device grid.\n",
+      "message": "Update example route 2.\n",
       "author": {
         "date": "2026-12-05T16:47:01Z"
       },
@@ -36,9 +36,9 @@
     }
   },
   {
-    "sha": "ffd81d05d20f",
+    "sha": "000000000004",
     "commit": {
-      "message": "Start with no server until someone pastes one.\n",
+      "message": "Update example route 3.\n",
       "author": {
         "date": "2026-12-05T16:41:48Z"
       },
@@ -48,9 +48,9 @@
     }
   },
   {
-    "sha": "db938a6e6b75",
+    "sha": "000000000005",
     "commit": {
-      "message": "Keep the NSPanel aspect on the real window type.\n",
+      "message": "Update example route 4.\n",
       "author": {
         "date": "2026-12-05T16:37:20Z"
       },
@@ -60,9 +60,9 @@
     }
   },
   {
-    "sha": "070e6662ba28",
+    "sha": "000000000006",
     "commit": {
-      "message": "Keep a dropped feed on the last screen, and make the egg resize.\n",
+      "message": "Update example route 5.\n",
       "author": {
         "date": "2026-12-05T16:35:16Z"
       },
@@ -72,9 +72,9 @@
     }
   },
   {
-    "sha": "168e544e9201",
+    "sha": "000000000007",
     "commit": {
-      "message": "Show the error reason, and keep hints and helper rows from crowding.\n",
+      "message": "Update example route 6.\n",
       "author": {
         "date": "2026-12-05T07:47:06Z"
       },
@@ -84,9 +84,9 @@
     }
   },
   {
-    "sha": "af334ed22ef6",
+    "sha": "000000000008",
     "commit": {
-      "message": "Keep the back control and the C hint clear of badges and long names.\n",
+      "message": "Update example route 7.\n",
       "author": {
         "date": "2026-12-05T07:28:29Z"
       },
@@ -96,9 +96,9 @@
     }
   },
   {
-    "sha": "0be9fa0e9642",
+    "sha": "000000000009",
     "commit": {
-      "message": "Open a per-agent activity log under the bot page.\n",
+      "message": "Update example route 8.\n",
       "author": {
         "date": "2026-12-05T06:57:28Z"
       },
@@ -108,9 +108,9 @@
     }
   },
   {
-    "sha": "dfe3860848b2",
+    "sha": "00000000000a",
     "commit": {
-      "message": "Build the v2 device from one button table and one layout model.\n",
+      "message": "Update example route 9.\n",
       "author": {
         "date": "2026-12-05T06:11:07Z"
       },
@@ -120,9 +120,9 @@
     }
   },
   {
-    "sha": "11b62b1eff58",
+    "sha": "00000000000b",
     "commit": {
-      "message": "Expose per-run tokens and remember the window scale.\n",
+      "message": "Update example route 10.\n",
       "author": {
         "date": "2026-12-05T05:41:01Z"
       },
@@ -132,9 +132,9 @@
     }
   },
   {
-    "sha": "14b2cd40dae4",
+    "sha": "00000000000c",
     "commit": {
-      "message": "Build the Grokagatchi device on the floating shell.\n",
+      "message": "Update example route 11.\n",
       "author": {
         "date": "2026-12-05T04:56:02Z"
       },
@@ -144,9 +144,9 @@
     }
   },
   {
-    "sha": "a70088a8e007",
+    "sha": "00000000000d",
     "commit": {
-      "message": "Bring the panel macro's AppKit traits into scope on macOS.\n",
+      "message": "Update example route 12.\n",
       "author": {
         "date": "2026-12-05T03:39:31Z"
       },
@@ -156,9 +156,9 @@
     }
   },
   {
-    "sha": "d8e881098c88",
+    "sha": "00000000000e",
     "commit": {
-      "message": "Import NSObjectProtocol so the macOS panel macro compiles.\n",
+      "message": "Update example route 13.\n",
       "author": {
         "date": "2026-12-05T03:34:22Z"
       },
@@ -168,9 +168,9 @@
     }
   },
   {
-    "sha": "62f54594a426",
+    "sha": "00000000000f",
     "commit": {
-      "message": "Open Codex Live as a floating egg instead of a tray popup.\n",
+      "message": "Update example route 14.\n",
       "author": {
         "date": "2026-12-05T03:29:21Z"
       },
@@ -180,9 +180,9 @@
     }
   },
   {
-    "sha": "75ccd9b7dd8b",
+    "sha": "000000000010",
     "commit": {
-      "message": "Show only bots that are working right now.\n",
+      "message": "Update example route 15.\n",
       "author": {
         "date": "2026-12-05T01:38:44Z"
       },
@@ -192,9 +192,9 @@
     }
   },
   {
-    "sha": "c017a6ced1b2",
+    "sha": "000000000011",
     "commit": {
-      "message": "Make fixture checks stable on Windows and macOS.\n",
+      "message": "Update example route 16.\n",
       "author": {
         "date": "2026-12-05T01:20:20Z"
       },
@@ -204,9 +204,9 @@
     }
   },
   {
-    "sha": "45d501bd2cb2",
+    "sha": "000000000012",
     "commit": {
-      "message": "Cfg-gate Unix fixture helpers so Windows clippy stays clean.\n",
+      "message": "Update example route 17.\n",
       "author": {
         "date": "2026-12-05T01:16:07Z"
       },
@@ -216,9 +216,9 @@
     }
   },
   {
-    "sha": "1c763142f573",
+    "sha": "000000000013",
     "commit": {
-      "message": "Sort newest rate limits with sort_by_key.\n",
+      "message": "Update example route 18.\n",
       "author": {
         "date": "2026-12-05T01:13:07Z"
       },
@@ -228,9 +228,9 @@
     }
   },
   {
-    "sha": "0fa8d14b8690",
+    "sha": "000000000014",
     "commit": {
-      "message": "Add Claude, Gemini, and Grok sources to the one live view.\n",
+      "message": "Update example route 19.\n",
       "author": {
         "date": "2026-12-05T01:09:58Z"
       },

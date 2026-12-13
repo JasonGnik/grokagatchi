@@ -425,7 +425,7 @@ mod tests {
             .find(|a| a.parent_id.is_none())
             .expect("main");
         assert_eq!(main.provider, Provider::Gemini);
-        assert_eq!(main.bot, "Music Makers");
+        assert_eq!(main.bot, "Data Tools");
         assert_eq!(main.model.as_deref(), Some("gemini-2.5-pro"));
         assert_eq!(main.tokens.cached_input, 150);
         assert_eq!(main.tokens.uncached_input, 50);

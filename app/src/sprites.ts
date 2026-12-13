@@ -25,7 +25,7 @@ export interface Sprite {
 // Not in sprites.json: behaviour flags from gen_playground.py's BOTS table.
 const EXTRAS: Record<string, Partial<Sprite>> = { dyson: { hover: true }, kc: { clock: true } };
 
-// Fallback for bots Design Studio hasn't drawn yet; coloured by a hash of the bot name.
+// Fallback for bots without preset sprites; coloured by a hash of the bot name.
 const GENERIC = {
   eyes: [[3, 3], [7, 3]] as Eye[],
   body: [

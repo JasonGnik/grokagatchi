@@ -23,6 +23,7 @@ if (!values.port || !initial.length || !values.config) {
 
 /** @type {string[]} */
 let servers = initial;
+let mode = "servers";
 writeFileSync(values.config, `${JSON.stringify({ servers }, null, 2)}\n`);
 
 /** @type {Map<string, { status: string, error: string | null, retry_at_ms: number | null, summary: object | null }>} */
@@ -127,7 +128,7 @@ function publish(next) {
 }
 
 function publishConfig() {
-  writeClients(`event: config\ndata: ${JSON.stringify({ servers })}\n\n`);
+  writeClients(`event: config\ndata: ${JSON.stringify({ servers, mode })}\n\n`);
 }
 
 let holdConnecting = false;
@@ -342,7 +343,7 @@ async function loop() {
       wakes.add(stop);
       if (epoch !== gen) stop();
     });
-    if (!servers.length) {
+    if (mode === "demo" || !servers.length) {
       publish({ server: "", links: [], status: "connecting", error: null, retry_at_ms: null, summary: null, reconnecting: false });
       await changed;
     } else {
@@ -383,7 +384,7 @@ createServer((req, res) => {
   if (req.method === "GET" && url.pathname === "/health") {
     send(res, 200, {
       ok: true,
-      server: servers[0],
+      server: snap.server,
       status: snap.status,
       error: snap.error,
       quit,
@@ -418,7 +419,14 @@ createServer((req, res) => {
         send(res, 400, { error: "bad json" });
         return;
       }
-      if (cmd === "get_config") return send(res, 200, { result: { servers } });
+      if (cmd === "get_config") return send(res, 200, { result: { servers, mode } });
+      if (cmd === "set_mode") {
+        mode = args.mode;
+        writeFileSync(values.config, JSON.stringify({ version: 2, servers, mode }));
+        publishConfig();
+        bump();
+        return send(res, 200, { result: { servers, mode } });
+      }
       if (cmd === "test_server") {
         const raw = typeof args.url === "string" ? args.url : "";
         let url;
@@ -433,6 +441,7 @@ createServer((req, res) => {
         return;
       }
       if (cmd === "clear_servers") {
+        mode = "servers";
         servers = [];
         writeFileSync(values.config, `${JSON.stringify({ servers }, null, 2)}\n`);
         bump();
@@ -525,7 +534,8 @@ createServer((req, res) => {
       if (cmd === "set_servers") {
         try {
           const next = normalizeServers(Array.isArray(args.servers) ? args.servers : []);
-          const changed = next.join("\n") !== servers.join("\n");
+          const changed = mode === "demo" || next.join("\n") !== servers.join("\n");
+          mode = "servers";
           servers = next;
           writeFileSync(values.config, `${JSON.stringify({ version: 2, servers }, null, 2)}\n`);
           publishConfig();

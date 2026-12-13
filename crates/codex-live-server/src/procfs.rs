@@ -383,7 +383,7 @@ mod tests {
         )
         .unwrap();
         fs::write(proc_root.join("uptime"), "100.00 50.00").unwrap();
-        symlink("/workspace/career-agent/wt", p.join("cwd")).unwrap();
+        symlink("/workspace/api-server/wt", p.join("cwd")).unwrap();
         let parent = "01a24301-848a-75a1-9547-28be382988ea";
         let child = "01a24305-1863-7031-80cd-046b3a98fa0f";
         symlink(
@@ -403,7 +403,7 @@ mod tests {
         let other = proc_root.join("77");
         fs::create_dir_all(&other).unwrap();
         fs::write(other.join("cmdline"), b"bash\0").unwrap();
-        symlink("/workspace/dyson-swarm", other.join("cwd")).unwrap();
+        symlink("/workspace/web-app", other.join("cwd")).unwrap();
 
         let runs = root.path().join("runs");
         fs::create_dir_all(runs.join("proj/task1")).unwrap();
@@ -416,13 +416,13 @@ mod tests {
         assert_eq!(scan.processes.len(), 1);
         let proc = &scan.processes[0];
         assert_eq!(proc.pid, 4242);
-        assert_eq!(proc.cwd.as_deref(), Some("/workspace/career-agent/wt"));
+        assert_eq!(proc.cwd.as_deref(), Some("/workspace/api-server/wt"));
         assert_eq!(proc.elapsed_secs, Some(90));
         assert_eq!(scan.live_threads.get(parent), Some(&4242));
         assert_eq!(scan.live_threads.get(child), Some(&4242));
         assert_eq!(
             scan.pid_file_cwds,
-            vec![(77, "/workspace/dyson-swarm".to_string())]
+            vec![(77, "/workspace/web-app".to_string())]
         );
     }
 

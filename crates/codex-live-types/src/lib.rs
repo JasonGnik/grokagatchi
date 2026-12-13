@@ -274,7 +274,7 @@ pub struct Agent {
     pub liveness: Liveness,
     pub pid: Option<u32>,
     pub cwd: String,
-    /// Path below the bot folder, e.g. "wt-sidebar-gaps".
+    /// Path below the bot folder, e.g. "wt-live-tree".
     pub worktree: Option<String>,
     pub reasoning_effort: Option<String>,
     pub git_branch: Option<String>,

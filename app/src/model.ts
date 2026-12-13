@@ -13,6 +13,7 @@ export interface ServerLink {
 
 /** Mirrors `feed::FeedSnapshot` in src-tauri/src/feed.rs. */
 export interface FeedSnapshot {
+  demo?: boolean;
   server: string;
   links?: ServerLink[];
   status: "connecting" | "live" | "offline";
@@ -26,6 +27,21 @@ export interface FeedSnapshot {
 /** Mirrors `config::Config` in src-tauri/src/config.rs. */
 export interface Config {
   servers: string[];
+  mode?: "demo" | "servers";
+}
+
+export const LOCAL_SERVER = "http://127.0.0.1:8787";
+export type ConnectionMode = "setup" | "demo" | "local" | "remote";
+
+export function connection(config: Config): ConnectionMode {
+  if (config.mode === "demo") return "demo";
+  if (!config.servers.length) return "setup";
+  return config.servers.length === 1 && config.servers[0] === LOCAL_SERVER ? "local" : "remote";
+}
+
+export function shortBranch(label: string): string {
+  return label.replace(/^(?:(?:codex-runs|codex|worktrees)\/)+/, "")
+    .replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "") || label;
 }
 
 export interface LiveSubagent {
@@ -56,7 +72,7 @@ export interface BotView {
 }
 
 export function preview(bot: BotView): Agent {
-  return bot.alerts[0] ?? bot.live.sessions[0]?.run ?? bot.history[0].run;
+  return bot.alerts[0] ?? bot.live.sessions.find(s => isBusy(s.run))?.run ?? bot.live.sessions[0]?.run ?? bot.history[0].run;
 }
 
 export interface Limit {
@@ -102,6 +118,11 @@ export function isBusy(run: Agent) {
   return run.state === "working" || run.state === "thinking";
 }
 
+/** A process waiting for input can be live without doing work. */
+export function isLiveSession(run: Agent) {
+  return isBusy(run) || (run.liveness === "live" && !run.ended_at && run.state !== "done");
+}
+
 export function isAwake(run: Agent) {
   return isBusy(run) || awakeRank(run) < 2;
 }
@@ -140,13 +161,12 @@ export function bots(summary: Summary): BotView[] {
       const nested = children.get(node.run.id) ?? [];
       for (let i = nested.length - 1; i >= 0; i--) stack.push({ run: nested[i], depth: node.depth + 1 });
     }
-    group.history.push({ run, descendants });
     if (awakeRank(run) < 2) group.alerts.push(run);
-    if (isBusy(run)) {
+    if (isLiveSession(run)) {
       const active = descendants.filter(child => isBusy(child.run));
       group.live.sessions.push({ run, descendants, active });
       group.live.subagents += active.length;
-    }
+    } else group.history.push({ run, descendants });
   }
   for (const group of groups.values()) {
     group.history.sort((a, b) => byStart(b.run, a.run));
@@ -157,8 +177,9 @@ export function bots(summary: Summary): BotView[] {
 
 export function splitBots(s: Summary, now = Date.now()): { awake: BotView[]; asleep: BotView[] } {
   const all = bots(s);
-  const awake = all.filter(bot => bot.live.sessions.length || bot.alerts.length);
-  const asleep = all.filter(bot => !bot.live.sessions.length && !bot.alerts.length);
+  const working = (bot: BotView) => bot.alerts.length || bot.live.sessions.some(s => isBusy(s.run));
+  const awake = all.filter(working);
+  const asleep = all.filter(bot => !working(bot));
   const ran = (bot: BotView) => onTask(preview(bot).started_at, now) ?? -1;
   awake.sort((a, b) => awakeRank(preview(a)) - awakeRank(preview(b)) || ran(b) - ran(a) || a.bot.localeCompare(b.bot));
   asleep.sort((a, b) => preview(b).last_activity_ms - preview(a).last_activity_ms || a.bot.localeCompare(b.bot));

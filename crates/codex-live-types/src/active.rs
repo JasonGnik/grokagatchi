@@ -60,7 +60,7 @@ mod tests {
             source: SessionOrigin::Cli,
             color: None,
             server: None,
-            bot: "Career Agent".into(),
+            bot: "Api Server".into(),
             nickname: None,
             state: AgentState::Done,
             status: AgentState::Done.as_status().into(),
@@ -90,7 +90,7 @@ mod tests {
                 Liveness::Inactive
             },
             pid,
-            cwd: "/workspace/career-agent".into(),
+            cwd: "/workspace/api-server".into(),
             worktree: None,
             reasoning_effort: None,
             display_label: None,

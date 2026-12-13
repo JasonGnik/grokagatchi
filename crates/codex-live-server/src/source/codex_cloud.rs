@@ -307,6 +307,14 @@ fn map_task(task: &Value, req: &SnapshotRequest) -> Option<Agent> {
     } else {
         Liveness::Inactive
     };
+    let repo = text(task, &["repository"])
+        .filter(|slug| {
+            usable_title(slug)
+                && slug
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        })
+        .unwrap_or_else(|| "codex-cloud".into());
     Some(Agent {
         id: format!("codex:{id}"),
         parent_id: None,
@@ -314,9 +322,9 @@ fn map_task(task: &Value, req: &SnapshotRequest) -> Option<Agent> {
         source: SessionOrigin::Cloud,
         color: None,
         server: None,
-        bot: "codex-live".into(),
+        bot: repo.clone(),
         nickname: title.clone(),
-        worktree: Some("codex-live".into()),
+        worktree: Some(repo),
         state,
         status: state.as_status().to_string(),
         current_activity: phrase.clone(),
@@ -508,7 +516,7 @@ mod tests {
         assert_eq!(pending.provider, Provider::Codex);
         assert_eq!(pending.source, SessionOrigin::Cloud);
         assert_eq!(pending.state, AgentState::Working);
-        assert_eq!(pending.bot, "codex-live");
+        assert_eq!(pending.bot, "grokagatchi");
         assert_eq!(pending.nickname.as_deref(), Some("Fix the feed"));
         assert_eq!(pending.status, "working");
         assert!(pending.parent_id.is_none());
@@ -523,7 +531,7 @@ mod tests {
         assert!(pending.pid.is_none());
         assert!(pending.started_at.is_empty());
         let ready = agents.iter().find(|a| a.id == "codex:task-ready").unwrap();
-        assert_eq!(ready.bot, "codex-live");
+        assert_eq!(ready.bot, "grokagatchi");
         assert_eq!(ready.state, AgentState::Done);
         assert_eq!(ready.plain_activity, "Ready");
         assert_eq!(ready.attention, Attention::Finished);

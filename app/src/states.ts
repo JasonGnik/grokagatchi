@@ -1,5 +1,5 @@
 // Everything that depends on AgentState lives here: sprite class, fx overlays, tag, sort order.
-// Overlay geometry is ported from Design Studio's gen_playground.py (`char` and `tag`).
+// Overlay geometry is ported from gen_playground.py (`char` and `tag`).
 import { spriteSvg, type Sprite } from "./sprites";
 import type { Agent, AgentState } from "./types.gen";
 

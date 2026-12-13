@@ -46,10 +46,43 @@ test("bot navigation keeps nested runs under their own session and hides missing
   const liveIds = () => bots(summary)[0].live.sessions.map(s => [s.run.id, s.active.map(child => child.run.id)]);
   const expected = [["a", ["child", "grandchild"]], ["b", []]];
   assert.deepEqual(liveIds(), expected);
+  assert.deepEqual(bots(summary)[0].history, []);
   summary.agents.reverse();
   find("b").last_activity_ms += 10000;
   assert.deepEqual(liveIds(), expected);
   find("child").state = "done";
   assert.equal(bots(summary)[0].live.subagents, 1);
   assert.deepEqual(liveIds(), [["a", ["grandchild"]], ["b", []]]);
+});
+
+test("Demo uses live feed navigation and keeps active and waiting agents out of History", async t => {
+  const vite = await createServer({
+    root: fileURLToPath(new URL("../", import.meta.url)),
+    configFile: false, envFile: false,
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => vite.close());
+  const { bots, connection, LOCAL_SERVER, shortBranch } = await vite.ssrLoadModule("/src/model.ts");
+  const { demoSnapshot } = await vite.ssrLoadModule("/src/demo.ts");
+  assert.equal(connection({ servers: [] }), "setup");
+  assert.equal(connection({ servers: [LOCAL_SERVER] }), "local");
+  assert.equal(connection({ servers: ["https://box.example"] }), "remote");
+  assert.equal(connection({ mode: "demo", servers: [LOCAL_SERVER] }), "demo");
+  const start = Date.now();
+  const { summary } = demoSnapshot(start, start);
+  assert.deepEqual(bots(summary).map(b => b.live.sessions.length).sort(), [1, 2]);
+  const run = summary.agents[0];
+  assert.notDeepEqual(demoSnapshot(start, start + 5000).summary.agents[0].recent_log, run.recent_log);
+  run.state = "idle";
+  const past = () => bots(summary).find(b => b.bot === run.bot).history.map(s => s.run.git_branch);
+  assert.deepEqual(past(), ["feat/cache", "fix/timeout"]);
+  run.state = "done";
+  run.liveness = "recent";
+  run.ended_at = new Date(start).toISOString();
+  assert.deepEqual(past(), ["feat/live-tree", "feat/cache", "fix/timeout"]);
+  assert.equal(shortBranch("codex-runs/worktrees/feat/live-tree-20261213"), "feat/live-tree");
+  assert.equal(shortBranch("codex/fix/auth-retry-2026-12-13"), "fix/auth-retry");
+  assert.equal(shortBranch("docs/readme-refresh"), "docs/readme-refresh");
+  assert.equal(shortBranch("fix/codex/issue-1234"), "fix/codex/issue-1234");
 });

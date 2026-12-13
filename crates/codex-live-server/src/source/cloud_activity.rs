@@ -550,9 +550,9 @@ mod tests {
             .expect("GH_TOKEN");
         assert!(!token.trim().is_empty());
         let repo = RepoRef {
-            owner: "JasonGnik".into(),
-            repo: "grokagatchi".into(),
-            branch: "cursor/security-feed-boundary-401e".into(),
+            owner: std::env::var("TEST_GITHUB_OWNER").expect("TEST_GITHUB_OWNER"),
+            repo: std::env::var("TEST_GITHUB_REPO").expect("TEST_GITHUB_REPO"),
+            branch: std::env::var("TEST_GITHUB_BRANCH").expect("TEST_GITHUB_BRANCH"),
             pr: None,
         };
         let github = UreqGithub::new();
@@ -561,11 +561,14 @@ mod tests {
         assert_eq!(resp.status, 200, "github status");
         let body: Value = serde_json::from_str(&resp.body).expect("commits json");
         let points = commit_points(&body);
-        let start = parse_iso_ms("2026-12-05T16:49:40Z").unwrap();
+        let start =
+            parse_iso_ms(&std::env::var("TEST_RUN_START").expect("TEST_RUN_START")).unwrap();
         let end = run_window_end(start, Some(18 * 60_000), None, false, 0);
         let subjects = subjects_in_window(&points, start, end);
+        let expected = std::env::var("TEST_COMMIT_SUBJECT").expect("TEST_COMMIT_SUBJECT");
+        assert!(!expected.is_empty());
         assert!(
-            subjects.iter().any(|s| s.contains("RunLine")),
+            subjects.iter().any(|s| s.contains(&expected)),
             "live commits: {subjects:?}"
         );
         let line = summary_line(&CloudRunSummary {
@@ -583,29 +586,29 @@ mod tests {
     #[test]
     fn recorded_security_branch_run_is_not_empty() {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/cloud/github/commits-security-401e.json");
+            .join("../../fixtures/cloud/github/commits-retry.json");
         let body: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let points = commit_points(&body);
         assert!(
-            points.iter().any(|point| point.subject.contains("RunLine")),
-            "fixture must include eda0a44"
+            points.iter().any(|point| point.subject.contains("retry")),
+            "fixture must include retry tests"
         );
         let start = parse_iso_ms("2026-12-05T16:49:40Z").unwrap();
         let end = run_window_end(start, Some(18 * 60_000), None, false, 0);
         let subjects = subjects_in_window(&points, start, end);
         assert!(
-            subjects.iter().any(|subject| subject.contains("RunLine")),
-            "expected the 18 min security run to list eda0a44, got {subjects:?}"
+            subjects.iter().any(|subject| subject.contains("retry")),
+            "expected the 18 min run to list retry tests, got {subjects:?}"
         );
         let repo = RepoRef {
-            owner: "JasonGnik".into(),
+            owner: "example".into(),
             repo: "grokagatchi".into(),
-            branch: "cursor/security-feed-boundary-401e".into(),
+            branch: "fix/auth-retry".into(),
             pr: None,
         };
         assert!(repo
             .commits_url("https://api.github.com")
-            .contains("sha=cursor%2fsecurity-feed-boundary-401e"));
+            .contains("sha=fix%2fauth-retry"));
     }
 
     #[test]

@@ -1,10 +1,6 @@
 //! Saved server list (`<app config dir>/config.json`).
 //!
-//! Version 2 is the file this build writes. Older shapes are read once, at load:
-//! an unversioned `servers` array in this directory or in the previous bundle
-//! directory `dev.jasongnik.codexlive`, and — when a previous launch left
-//! `window.json` or `settings.json` but never wrote a URL — the address those
-//! builds connected to without saving it.
+//! An empty list always opens setup, even on upgrades.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -12,8 +8,14 @@ use tauri::{AppHandle, Manager};
 
 pub const VERSION: u32 = 2;
 const PREVIOUS_BUNDLE: &str = "dev.jasongnik.codexlive";
-/// What builds before the empty default connected to when nobody had saved a list.
-const PREVIOUS_SERVER: &str = "https://codex-live-box.tail380a71.ts.net";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Servers,
+    Demo,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
@@ -21,7 +23,10 @@ pub struct Config {
     #[serde(default)]
     pub version: u32,
     /// One URL per line. Empty until someone pastes an address, or a previous install is migrated.
+    #[serde(default)]
     pub servers: Vec<String>,
+    #[serde(default)]
+    pub mode: Mode,
 }
 
 impl Default for Config {
@@ -29,16 +34,18 @@ impl Default for Config {
         Self {
             version: VERSION,
             servers: Vec::new(),
+            mode: Mode::Servers,
         }
     }
 }
 
-#[derive(Deserialize)]
-struct RawConfig {
-    #[serde(default)]
-    version: u32,
-    #[serde(default)]
-    servers: Vec<String>,
+impl Config {
+    pub fn active_servers(&self) -> &[String] {
+        match self.mode {
+            Mode::Demo => &[],
+            Mode::Servers => &self.servers,
+        }
+    }
 }
 
 fn path(app: &AppHandle) -> Option<PathBuf> {
@@ -52,67 +59,32 @@ pub fn load(app: &AppHandle) -> Config {
     path(app).as_deref().map(load_path).unwrap_or_default()
 }
 
-/// Read every older shape in `dir` once and return version 2.
-/// A directory with no previous files is an empty list, and that empty list is
-/// stamped so a later `window.json` is not treated as an upgrade.
+/// Prefer the current file, including an intentionally empty list.
 pub fn load_dir(dir: &Path) -> Config {
     let file = dir.join("config.json");
-    if let Some(raw) = read_raw(&file) {
-        if raw.version >= VERSION {
-            return Config {
-                version: VERSION,
-                servers: kept(raw.servers),
-            };
-        }
-        let servers = kept(raw.servers);
-        if !servers.is_empty() {
-            return store(dir, servers);
-        }
+    let source = if file.exists() {
+        file.clone()
+    } else {
+        dir.parent()
+            .unwrap_or(dir)
+            .join(PREVIOUS_BUNDLE)
+            .join("config.json")
+    };
+    let mut config = std::fs::read_to_string(&source)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Config>(&text).ok())
+        .unwrap_or_default();
+    config.servers = kept(config.servers);
+    if source != file || config.version < VERSION {
+        config.version = VERSION;
+        let _ = write(&file, &config);
     }
-    let legacy = dir
-        .parent()
-        .map(|parent| parent.join(PREVIOUS_BUNDLE))
-        .filter(|legacy| legacy != dir);
-    if let Some(legacy) = &legacy {
-        if let Some(raw) = read_raw(&legacy.join("config.json")) {
-            let servers = kept(raw.servers);
-            if !servers.is_empty() {
-                return store(dir, servers);
-            }
-        }
-    }
-    let used = prior_install(dir) || legacy.as_ref().is_some_and(|dir| prior_install(dir));
-    if used {
-        return store(dir, vec![PREVIOUS_SERVER.into()]);
-    }
-    let fresh = Config::default();
-    if !file.is_file() {
-        let _ = write(&file, &fresh);
-    }
-    fresh
+    config
 }
 
 /// A missing file is the empty default. A file that already has URLs is returned as saved.
 pub fn load_path(path: &Path) -> Config {
     path.parent().map(load_dir).unwrap_or_default()
-}
-
-fn read_raw(path: &Path) -> Option<RawConfig> {
-    let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
-}
-
-fn prior_install(dir: &Path) -> bool {
-    dir.join("window.json").is_file() || dir.join("settings.json").is_file()
-}
-
-fn store(dir: &Path, servers: Vec<String>) -> Config {
-    let config = Config {
-        version: VERSION,
-        servers,
-    };
-    let _ = write(&dir.join("config.json"), &config);
-    config
 }
 
 /// Keep the URLs [`normalize`] would accept, and skip the rest.
@@ -220,12 +192,9 @@ mod tests {
         std::fs::create_dir_all(&app).unwrap();
         std::fs::write(app.join("window.json"), "{\"placement\":\"expanded\"}\n").unwrap();
         let migrated = load_dir(&app);
-        assert_eq!(migrated.servers, vec![PREVIOUS_SERVER.to_string()]);
-        assert!(migrated.version >= VERSION);
-        let written = std::fs::read_to_string(app.join("config.json")).unwrap();
-        assert!(written.contains(PREVIOUS_SERVER));
-        std::fs::remove_file(app.join("window.json")).unwrap();
-        assert_eq!(load_dir(&app).servers, vec![PREVIOUS_SERVER.to_string()]);
+        assert!(migrated.servers.is_empty());
+        std::fs::write(app.join("config.json"), r#"{"servers":["  "]} "#).unwrap();
+        assert_eq!(load_dir(&app), Config::default());
 
         // An address the previous build actually saved wins over that default.
         let _ = std::fs::remove_dir_all(&app);
@@ -250,6 +219,17 @@ mod tests {
         .unwrap();
         let from_old = load_dir(&app);
         assert_eq!(from_old.servers, vec!["https://old.example".to_string()]);
+        let demo = Config {
+            mode: Mode::Demo,
+            ..from_old.clone()
+        };
+        write(&app.join("config.json"), &demo).unwrap();
+        let mut loaded = load_dir(&app);
+        assert!(loaded.active_servers().is_empty());
+        loaded.mode = Mode::Servers;
+        assert_eq!(loaded, from_old);
+        write(&app.join("config.json"), &Config::default()).unwrap();
+        assert!(load_dir(&app).servers.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

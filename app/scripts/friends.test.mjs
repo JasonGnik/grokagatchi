@@ -96,7 +96,7 @@ const monday = "2026-12-07T06:00:00Z";
 const sunday = "2026-12-07T05:59:59Z";
 const push = (created_at, payload, extra = {}) => ({
   type: "PushEvent", created_at, repo: { name: "org/project" },
-  payload: { ref: "refs/heads/codex/big-build", ...payload }, ...extra,
+  payload: { ref: "refs/heads/feat/live-tree", ...payload }, ...extra,
 });
 const fullPage = event => [event, ...Array.from({ length: 99 }, () => ({ type: "WatchEvent", created_at: monday }))];
 

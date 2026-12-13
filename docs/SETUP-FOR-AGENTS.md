@@ -17,16 +17,16 @@ Anyone on the same tailnet can read the feed. Serve is HTTPS on the tailnet (por
 
 ## Steps
 
-1. Confirm you are on the Linux computer where the agents run. `git`, `curl`, `python3`, and `tar` need to be on `PATH`. After `v0.1.0` is tagged, Rust is not required for normal installs: the script downloads the prebuilt server asset first, verifies it against `SHA256SUMS`, and falls back to Cargo if the asset cannot be downloaded or the verified binary cannot run. A checksum failure always stops the install. Until that tag is published, or when a release lacks this platform's server asset, the fallback needs Rust 1.85 or newer. Install it with rustup, then re-run:
+1. Confirm you are on the Linux computer where the agents run. `git`, `curl`, `python3`, and `tar` need to be on `PATH`. The script downloads the prebuilt server asset first, verifies it against `SHA256SUMS`, and falls back to Cargo if the asset cannot be downloaded or the verified binary cannot run. A checksum failure always stops the install. The fallback needs Rust 1.85 or newer. Install it with rustup, then re-run:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
-2. Use the checkout containing this guide. Before the first release, clone the candidate branch if needed. Do not create a tag.
+2. Use the checkout containing this guide. Clone main if needed. Do not create a tag.
 
 ```bash
-git clone --branch codex/big-build https://github.com/JasonGnik/grokagatchi.git
+git clone --branch main https://github.com/JasonGnik/grokagatchi.git
 cd grokagatchi
 ```
 
@@ -110,13 +110,11 @@ Node sharing keeps the server on its current account and lets your laptop see th
 
 Or tell me to sign the server in again. I will run `tailscale up --force-reauth` and send you a new link. Open that link while the Tailscale menu shows the account you want.
 
-Before the first release, use the [laptop source instructions](../README.md#set-up-with-your-grok-bot) on the same `codex/big-build` branch. There is no installer download yet.
-
-Once the release is available, download Grokagatchi from https://github.com/JasonGnik/grokagatchi/releases/latest . Choose the matching Mac architecture’s `.dmg`, Windows `.msi` or `.exe`, or Linux `.AppImage` or `.deb`.
+Download Grokagatchi from https://github.com/JasonGnik/grokagatchi/releases/latest . Choose the matching Mac architecture’s `.dmg`, Windows `.msi` or `.exe`, or Linux `.AppImage` or `.deb`.
 
 On a Mac, the app is unsigned. Right-click it, choose Open, then Open again. Or run: `xattr -dr com.apple.quarantine "/Applications/Grokagatchi.app"`
 
-Open the app, go to Settings, then Advanced. Paste this URL into Server URL, press Test, then Save:
+Choose Connect Remote Server, or Settings → Advanced if already configured. Paste this URL into Server URL, press Test, then Save:
 
 `<tailnet_url>`
 
@@ -144,6 +142,7 @@ State lives in `~/.grokagatchi`:
 | `bin/codex-live-server` | The server binary |
 | `bin/tailscale`, `bin/tailscaled` | Official static Tailscale binaries |
 | `env` | Private configuration (mode 600). |
+| `bots.json` | Optional [folder names](../README.md#bot-names) loaded at startup. Back up this file before uninstalling. |
 | `run/*.pid` | Server, tailscaled, watchdog |
 | `tailscale/` | Tailscale state. Do not read it. |
 
@@ -172,7 +171,7 @@ The machine going to sleep drops the Tailscale control connection. The watchdog 
 
 ### Schema mismatch
 
-The app shows `server speaks schema vN, this app expects vM` when the server and the app are from different builds. The current schema is 5. Download the app and use a server binary from the same GitHub release. `bash scripts/install-server.sh --update` fetches the latest server asset. Do not edit the feed to paper over the mismatch.
+The app shows `server speaks schema vN, this app expects vM` when the server and the app are from different builds. The current schema is 6. Download the app and use a server binary from the same GitHub release. `bash scripts/install-server.sh --update` fetches the latest server asset. Do not edit the feed to paper over the mismatch.
 
 ### Port in use
 
@@ -186,7 +185,7 @@ The address has to stay on `127.0.0.1`. The tailnet URL does not change. It is s
 
 ### No release binary
 
-If no `v*` tag has been published yet, or if the selected release does not have this platform's server asset, the script builds with `cargo` (Rust 1.85 or newer) instead of downloading. A bad checksum, missing `SHA256SUMS`, or an `http://` release base is a refusal and never falls through to cargo. Install Rust with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` when `cargo` is missing. Use the [laptop source instructions](../README.md#set-up-with-your-grok-bot) until the matching desktop asset exists. Do not publish a tag during setup.
+If the selected release does not have this platform's server asset, the script builds with `cargo` (Rust 1.85 or newer) instead of downloading. A bad checksum, missing `SHA256SUMS`, or an `http://` release base is a refusal and never falls through to cargo. Install Rust with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` when `cargo` is missing. Use the [matching release](https://github.com/JasonGnik/grokagatchi/releases/latest) on the laptop. Do not publish a tag during setup.
 
 ## How the script decides
 

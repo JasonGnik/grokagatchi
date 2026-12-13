@@ -77,7 +77,7 @@ fn fake_proc() -> tempfile::TempDir {
     )
     .unwrap();
     fs::write(root.path().join("uptime"), "1500.00 100.00").unwrap();
-    symlink("/workspace/career-agent/wt-sidebar-gaps", p.join("cwd")).unwrap();
+    symlink("/workspace/api-server/wt-live-tree", p.join("cwd")).unwrap();
     symlink(
         format!("/home/box/.codex/sessions/2026/12/04/rollout-2026-12-04T15-41-43-{PARENT}.jsonl"),
         p.join("fd/7"),
@@ -148,8 +148,8 @@ fn fixtures_tokens_and_names() {
     let proc = empty_proc();
     let s = summarize(source(Some(proc.path().into()), None));
     let p = agent(&s, PARENT);
-    assert_eq!(p.bot, "Career Agent");
-    assert_eq!(p.worktree.as_deref(), Some("wt-sidebar-gaps"));
+    assert_eq!(p.bot, "Api Server");
+    assert_eq!(p.worktree.as_deref(), Some("wt-live-tree"));
     assert_eq!(p.provider, codex_live_types::Provider::Codex);
     assert_eq!(p.model.as_deref(), Some("gpt-6.2-sol"));
     let t = &p.tokens;
@@ -172,7 +172,7 @@ fn fixtures_tokens_and_names() {
     assert_eq!(db_only.tokens.total, 7_534_560);
     assert_eq!(db_only.tokens.new_tokens, 0);
     let none = agent(&s, "01a23e52-8d0c-72d2-9f99-6ddc463d4b3d");
-    assert_eq!(none.bot, "Redwood RAG");
+    assert_eq!(none.bot, "Docs Bot");
     assert_eq!(none.tokens.source, TokenSource::None);
     assert_eq!(none.tokens.new_tokens, 0);
 }
@@ -328,8 +328,8 @@ async fn active_query_keeps_the_live_tree_and_the_weekly_limit() {
     want.sort_unstable();
     assert_eq!(ids, want, "fresh parent, its children, and nobody stale");
     assert!(full.agents.len() > active.agents.len());
-    assert!(full.agents.iter().any(|a| a.bot == "Redwood RAG"));
-    assert!(active.agents.iter().all(|a| a.bot != "Redwood RAG"));
+    assert!(full.agents.iter().any(|a| a.bot == "Docs Bot"));
+    assert!(active.agents.iter().all(|a| a.bot != "Docs Bot"));
     assert_eq!(active.weekly_limit_percent, full.weekly_limit_percent);
     assert!(active.weekly_limit_percent.is_some());
     assert_eq!(active.counts.threads_total, full.counts.threads_total);
@@ -550,7 +550,7 @@ fn only_sanitized_thread_goals_enter_task_summaries() {
     src.db_path = db.clone();
     let conn = rusqlite::Connection::open(db).unwrap();
     let hostile = [
-        "You are implementing task CL-19 (sessions pass) in /workspace/codex-big-build. PRIVATE_PROSE_CANARY",
+        "You are implementing task 42 (search form) in /workspace/sample-app. PRIVATE_PROSE_CANARY",
         "API_KEY=HIDDEN_VALUE",
         "Bearer HIDDEN_TOKEN",
         "ghp_HIDDEN_ACCOUNT",
@@ -571,7 +571,7 @@ fn only_sanitized_thread_goals_enter_task_summaries() {
     );
     for run in changed.agents {
         let label = run.task_summary.unwrap();
-        assert_eq!(label, "task CL-19 (sessions pass)");
+        assert_eq!(label, "task 42 (search form)");
     }
 }
 
@@ -614,7 +614,7 @@ fn untitled_subagent_uses_its_latest_concrete_action() {
         ),
         (
             "exec_command",
-            json!({"cmd":"git push origin codex/big-build"}),
+            json!({"cmd":"git push origin feat/live-tree"}),
         ),
         ("read_file", json!({"path":"src/summary.rs"})),
         (
@@ -645,7 +645,7 @@ fn untitled_subagent_uses_its_latest_concrete_action() {
             .collect::<Vec<_>>(),
         [
             "Ran cargo test -p codex-live-server",
-            "Ran git push origin codex/big-build",
+            "Ran git push origin feat/live-tree",
             "Read summary.rs",
             "Searched \"friends_authorize\" in app/src",
             "Spawned Ada",
@@ -655,4 +655,54 @@ fn untitled_subagent_uses_its_latest_concrete_action() {
     assert!(!serde_json::to_string(child)
         .unwrap()
         .contains("PRIVATE_PROMPT"));
+}
+
+#[cfg(unix)]
+#[test]
+fn local_home_without_proc_reads_sessions_and_prefers_the_named_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("Users/example");
+    let codex = home.join(".codex");
+    let sessions = codex.join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let db = codex.join("state_5.sqlite");
+    fs::copy(repo().join("fixtures/state_fixture.sqlite"), &db).unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE threads SET cwd=replace(cwd, '/workspace/', '/Users/example/code/')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    for entry in fs::read_dir(repo().join("fixtures/sessions")).unwrap() {
+        let file = entry.unwrap();
+        if file.path().is_file() {
+            fs::copy(file.path(), sessions.join(file.file_name())).unwrap();
+        }
+    }
+    let names = tmp.path().join("names.json");
+    fs::write(&names, r#"{"api-server":"Backend"}"#).unwrap();
+    let mut bin = std::process::Command::new(env!("CARGO_BIN_EXE_codex-live-server"));
+    bin.env_clear()
+        .env("HOME", &home)
+        .env("WORKSPACE", "/Users/example/code")
+        .env("PROC_ROOT", tmp.path().join("missing"))
+        .env("RUNS_DIR", tmp.path().join("runs"))
+        .env("NOW_MS", NOW_MS.to_string())
+        .env("CODEX_CLOUD", "off")
+        .arg("--once");
+    for expected in ["Api Server", "Inline", "Backend"] {
+        if expected == "Inline" {
+            bin.env("BOT_MAP", "api-server=Inline");
+        }
+        if expected == "Backend" {
+            bin.env("GROKAGATCHI_BOTS", &names);
+        }
+        let output = bin.output().unwrap();
+        assert!(output.status.success());
+        let summary: Summary = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(summary.agents.iter().any(|a| a.bot == expected
+            && a.liveness == Liveness::Live
+            && !a.recent_log.is_empty()));
+    }
 }

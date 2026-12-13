@@ -84,10 +84,7 @@ fn default_opencode_db_path() -> PathBuf {
 }
 
 fn default_bots_path() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| home_dir().join(".config"))
-        .join("codex-live")
-        .join("bots.json")
+    home_dir().join(".grokagatchi").join("bots.json")
 }
 
 /// Every environment argument sets `hide_env_values` so `--help` prints the
@@ -138,7 +135,9 @@ pub struct Config {
         default_value_os_t = default_opencode_db_path()
     )]
     pub opencode_db_path: PathBuf,
-    /// Folder → `{name, color}` overlay. Missing file keeps the built-in names.
+    #[arg(skip = BotMap::defaults())]
+    pub bots: BotMap,
+    /// Fallback file for folder names and optional colors.
     #[arg(
         long,
         env = "BOTS_PATH",
@@ -324,8 +323,21 @@ pub struct Overrides {
 }
 
 impl Config {
+    /// Resolve the local overrides once, before constructing any providers.
+    pub fn load() -> Self {
+        let mut config = Self::parse();
+        config.bots = BotMap::configured(
+            std::env::var_os("GROKAGATCHI_BOTS")
+                .as_deref()
+                .map(std::path::Path::new),
+            std::env::var("BOT_MAP").ok().as_deref(),
+            &config.bots_path,
+        );
+        config
+    }
+
     pub fn sources(&self) -> Vec<Box<dyn SessionSource>> {
-        let bots = BotMap::load(&self.bots_path);
+        let bots = self.bots.clone();
         let proc = Some(self.proc_root.clone());
         vec![
             Box::new(self.codex_source(bots.clone())),

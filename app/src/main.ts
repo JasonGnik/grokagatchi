@@ -9,8 +9,9 @@ import { Social } from "./social";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { applyChrome, type WindowState } from "./chrome";
-import { SCALE_MIN, SCALE_MAX, applyControl, canGoBack, controlFor, device as fresh, jumpPage, openBot, selectRow, stepScale, turnLog, turnSheet, type Control, type Device } from "./machine";
-import { duration, splitBots, type Config, type FeedSnapshot } from "./model";
+import { SCALE_MIN, SCALE_MAX, applyControl, canGoBack, controlFor, device as fresh, jumpPage, selectRow, stepScale, turnLog, turnSheet, type Control, type Device } from "./machine";
+import { demoSnapshot } from "./demo";
+import { connection, LOCAL_SERVER, duration, splitBots, type Config, type FeedSnapshot } from "./model";
 import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
 import { advancedHtml, alertKey, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
 
@@ -24,6 +25,8 @@ const root = document.getElementById("app")!;
 let snap: FeedSnapshot | undefined;
 let config: Config = { servers: [] };
 let configReady = false;
+let demoStart = 0;
+let choice = 0;
 let chrome: WindowState = {
   placement: "expanded",
   x: null,
@@ -97,12 +100,12 @@ function screen(): ScreenInput {
 
 function render() {
   syncPause();
-  if (snap?.status === "live") testResult = "";
+  if (!snap?.demo && snap?.status === "live") testResult = "";
   paintCharm(snap, appearance.characters);
   paintAdvanced();
   if (!ticking() || !snap) return;
-  if (configReady && config.servers.length === 0) {
-    patch("v empty", setupView());
+  if (configReady && connection(config) === "setup") {
+    patch("v empty", setupView(choice, settingsError));
     syncButtons();
     if (document.body.dataset.surface === "screen") void fit();
     return;
@@ -141,7 +144,7 @@ function render() {
   }
   syncButtons();
   tick();
-  void announce();
+  if (!snap.demo) void announce();
   if (document.body.dataset.surface === "screen") void fit();
 }
 
@@ -198,8 +201,27 @@ function saveAppearance() {
   return appearanceWrite;
 }
 
+async function choose(index: number) {
+  if (index === 2) return openAdvanced();
+  try {
+    const saved = index === 1
+      ? await invoke<Config>("set_servers", { servers: [LOCAL_SERVER] })
+      : await invoke<Config>("set_mode", { mode: config.mode === "demo" ? "servers" : "demo" });
+    applySaved(saved);
+    goMain();
+  } catch {
+    settingsError = "Could not save connection";
+    render();
+  }
+}
+
 function runControl(control: Control): void {
-  if (social) {
+  if (connection(config) === "setup" && !["bigger", "smaller", "reset-size"].includes(control)) {
+    if (control === "home" || control === "open") return void choose(choice);
+    choice = (choice + (["left", "up", "back"].includes(control) ? 2 : 1)) % 3;
+    return render();
+  }
+  if (social && !snap?.demo) {
     if (social.received) {
       social.dismiss();
       if (control !== "home") return render();
@@ -216,6 +238,7 @@ function runControl(control: Control): void {
   const step = applyControl(ui, control, controlContext(snap, screen()));
   ui = step.device;
   if (step.edit && ui.page === "settings" && !ui.notice) {
+    if (idsFor(snap, ui, appearance)[ui.index] === "__demo__") return void choose(0);
     appearance = applyEdit(appearance, snap, ui, step.edit);
     installShell(deviceEl, appearance.shell);
     void saveAppearance();
@@ -228,7 +251,7 @@ function runControl(control: Control): void {
 }
 
 function syncButtons() {
-  const on = Boolean(social?.received) || canGoBack(ui);
+  const on = connection(config) === "setup" || Boolean(social?.received) || canGoBack(ui);
   document.body.dataset.back = on ? "on" : "off";
   const back = document.querySelector<HTMLButtonElement>(".hit[data-act=back]");
   if (back) back.disabled = !on;
@@ -275,6 +298,7 @@ async function resizeBy(dir: 1 | -1 | 0) {
 }
 
 function advancedStatus(): string {
+  if (config.mode === "demo") return "Demo · save a server to connect";
   if (snap?.status === "live") {
     plainResult = "";
     const ms = snap.summary?.updated_at_ms;
@@ -289,7 +313,17 @@ function advancedStatus(): string {
 }
 
 function applySaved(saved: Config) {
-  config = { servers: Array.isArray(saved?.servers) ? saved.servers : [] };
+  if (connection(config) !== connection(saved)) {
+    ui = fresh();
+    choice = 0;
+    if (saved.mode === "demo") {
+      demoStart = Date.now();
+      snap = demoSnapshot(demoStart, demoStart);
+    } else if (snap?.demo) {
+      snap = { server: "", status: "connecting", error: null, retry_at_ms: null, summary: null };
+    }
+  }
+  config = saved;
   configReady = true;
   settingsError = "";
 }
@@ -305,6 +339,7 @@ function armResult() {
 
 async function watchDesk() {
   await listen<FeedSnapshot>("feed", (event) => {
+    if (config.mode === "demo") return;
     snap = event.payload;
     if (snap.status === "live") plainResult = "";
     render();
@@ -365,7 +400,7 @@ function goMain() {
 document.addEventListener("click", async (event) => {
   const target = event.target as HTMLElement;
   if (target.closest("#charm")) return;
-  if (social) {
+  if (social && !snap?.demo) {
     if (social.received && target.closest("#app")) return runControl("back");
     const action = target.closest<HTMLElement>("[data-social]")?.dataset.social;
     if (action) return social.click(action);
@@ -375,6 +410,9 @@ document.addEventListener("click", async (event) => {
   if (nav === "main") return goMain();
   const act = target.closest<HTMLElement>("[data-act]")?.dataset.act;
   if (act === "collapse" || act === "expand") return;
+  const option = target.closest<HTMLElement>("[data-choice]")?.dataset.choice;
+  if (option !== undefined) return choose(Number(option));
+  if (act === "demo") return choose(0);
   if (act === "retry") return invoke("retry_now");
   if (act === "quit") return invoke("quit");
   if (act === "up" || act === "down" || act === "back" || act === "home" || act === "page" || act === "open") return runControl(act);
@@ -465,11 +503,11 @@ document.addEventListener("click", async (event) => {
     return;
   }
   const child = target.closest<HTMLElement>("[data-child]")?.dataset.child;
-  if (child) {
+  if (child && ui.panel === "agent") {
     ui = { ...ui, log: child, logPage: 0 };
     return render();
   }
-  const rowPick = target.closest<HTMLElement>("[data-row]")?.dataset.row;
+  const rowPick = target.closest<HTMLElement>(".ag-row")?.dataset.row;
   if (rowPick != null && ui.drill && !ui.log) {
     const row = Number(rowPick);
     if (ui.row === row && !ui.helper) runControl("open");
@@ -493,6 +531,10 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (adv === "test") {
+    if (config.mode === "demo") {
+      testResult = "Exit Demo before testing a server";
+      return paintAdvanced(true);
+    }
     const text = (document.getElementById("servers") as HTMLTextAreaElement | null)?.value ?? "";
     const url = text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
     try {
@@ -507,12 +549,10 @@ document.addEventListener("click", async (event) => {
   if (act) return;
   const id = target.closest<HTMLElement>("[data-id]")?.dataset.id;
   if (id && ui.page !== "settings" && snap?.summary) {
-    const ids = idsFor(snap, ui.drill ? { ...ui, drill: null } : ui, appearance);
-    const index = Math.max(0, ids.indexOf(id));
-    const run = snap.summary.agents.find(a => a.id === id);
-    if (!run) return;
-    ui = openBot(ui, id, index, run.bot);
-    render();
+    const index = idsFor(snap, ui, appearance).indexOf(id);
+    if (index < 0) return;
+    ui = { ...ui, index };
+    runControl("open");
   }
 });
 
@@ -545,18 +585,13 @@ root.addEventListener("wheel", (event) => {
 document.addEventListener("pointermove", (event) => {
   const target = event.target as HTMLElement;
   if (!target.closest) return;
-  const child = target.closest<HTMLElement>("[data-child]");
-  const helper = child?.dataset.child;
-  const parent = child?.closest<HTMLElement>(".ag-row");
-  if (parent && Number(parent.dataset.row) !== ui.row) {
-    ui = selectRow(ui, Number(parent.dataset.row), controlContext(snap, screen()).rows);
-  }
+  const helper = ui.panel === "agent" ? target.closest<HTMLElement>("[data-child]")?.dataset.child : undefined;
   if (ui.drill && !ui.log && helper !== ui.helper) {
     ui = { ...ui, helper };
     render();
   }
   if (helper) return;
-  const row = target.closest<HTMLElement>("[data-row]");
+  const row = target.closest<HTMLElement>(".ag-row");
   if (row && ui.drill && !ui.log && ui.panel !== "agent" && ui.panel !== "stats") {
     const next = Number(row.dataset.row);
     if (Number.isFinite(next) && ui.row !== next) {
@@ -798,15 +833,16 @@ async function start() {
     return;
   }
   document.title = "Grokagatchi";
+  await watchDesk();
+  applySaved(await invoke<Config>("get_config"));
   if (social) {
     await social.start();
-    if (!localStorage.getItem("friends-intro")) {
+    if (config.mode !== "demo" && !localStorage.getItem("friends-intro")) {
       ui = jumpPage("friends");
       localStorage.setItem("friends-intro", "seen");
     }
   }
   applyChrome(chrome);
-  await watchDesk();
   await listen<boolean>("popup-visible", (event) => {
     visible = event.payload;
     render();
@@ -832,14 +868,16 @@ async function start() {
   } catch {
     // Lemon Pop stays. A missing settings file must not blank the LCD.
   }
-  config = await invoke<Config>("get_config");
-  configReady = true;
   if (!snap) snap = await invoke<FeedSnapshot>("feed_snapshot");
   render();
   await fit();
   let minute = Math.floor(Date.now() / 60_000);
   window.setInterval(() => {
     if (!ticking()) return;
+    if (config.mode === "demo") {
+      snap = demoSnapshot(demoStart, Date.now());
+      return render();
+    }
     // A quiet feed may send no delta when the ten-minute warning becomes due.
     const refresh = root.querySelector<HTMLElement>("[data-refresh]")?.dataset.refresh;
     const now = Math.floor(Date.now() / 60_000);

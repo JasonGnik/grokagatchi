@@ -52,7 +52,7 @@
     {
       "pid": 4242,
       "provider": "codex",
-      "cwd": "/workspace/codex-big-build/wt/device-layout-with-extremely-long-folder-name",
+      "cwd": "/workspace/sample-app/wt/device-layout-with-extremely-long-folder-name",
       "command": "codex exec",
       "started_at": "2026-12-06T17:39:52.656Z",
       "agent_id": "messy-codex-main"
@@ -67,11 +67,11 @@
       "nickname": "Popup layout repair with a deliberately enormous task title that must ellipsize cleanly",
       "state": "working",
       "status": "working",
-      "current_activity": "Fitting long Grokagatchi employee rows without overlapping the token and checklist columns",
-      "plain_activity": "Fitting long Grokagatchi employee rows without overlapping the token and checklist columns",
+      "current_activity": "Fitting long project activity descriptions without overlapping the token and checklist columns",
+      "plain_activity": "Fitting long project activity descriptions without overlapping the token and checklist columns",
       "steps": [
         {
-          "label": "Read the Design Studio mock and fixture data",
+          "label": "Read the sample mock and fixture data",
           "status": "done"
         },
         {
@@ -130,10 +130,10 @@
       "ended_at": null,
       "liveness": "live",
       "pid": 4242,
-      "cwd": "/workspace/codex-big-build/wt/device-layout-with-extremely-long-folder-name",
+      "cwd": "/workspace/sample-app/wt/device-layout-with-extremely-long-folder-name",
       "worktree": "wt/device-layout-with-extremely-long-folder-name",
       "reasoning_effort": "medium",
-      "git_branch": "codex/big-build",
+      "git_branch": "feat/live-tree",
       "agent_path": null,
       "depth": 0,
       "children": [
@@ -155,7 +155,7 @@
       "plain_activity": "Measuring text boxes",
       "steps": [
         {
-          "label": "Read the Design Studio mock and fixture data",
+          "label": "Read the sample mock and fixture data",
           "status": "done"
         },
         {
@@ -214,10 +214,10 @@
       "ended_at": null,
       "liveness": "live",
       "pid": 4242,
-      "cwd": "/workspace/codex-big-build/wt/device-layout-with-extremely-long-folder-name",
+      "cwd": "/workspace/sample-app/wt/device-layout-with-extremely-long-folder-name",
       "worktree": "wt/device-layout-with-extremely-long-folder-name",
       "reasoning_effort": "medium",
-      "git_branch": "codex/big-build",
+      "git_branch": "feat/live-tree",
       "agent_path": null,
       "depth": 1,
       "children": [],
@@ -236,7 +236,7 @@
       "plain_activity": "Finished messy fixture",
       "steps": [
         {
-          "label": "Read the Design Studio mock and fixture data",
+          "label": "Read the sample mock and fixture data",
           "status": "done"
         },
         {
@@ -295,10 +295,10 @@
       "ended_at": "2026-12-06T19:02:52.656Z",
       "liveness": "recent",
       "pid": null,
-      "cwd": "/workspace/codex-big-build/wt/device-layout-with-extremely-long-folder-name",
+      "cwd": "/workspace/sample-app/wt/device-layout-with-extremely-long-folder-name",
       "worktree": "wt/device-layout-with-extremely-long-folder-name",
       "reasoning_effort": "medium",
-      "git_branch": "codex/big-build",
+      "git_branch": "feat/live-tree",
       "agent_path": null,
       "depth": 1,
       "children": [],
@@ -317,7 +317,7 @@
       "plain_activity": "Editing server source",
       "steps": [
         {
-          "label": "Read the Design Studio mock and fixture data",
+          "label": "Read the sample mock and fixture data",
           "status": "done"
         },
         {
@@ -379,7 +379,7 @@
       "cwd": "/workspace/grokagatchi",
       "worktree": "wt/device-layout-with-extremely-long-folder-name",
       "reasoning_effort": "medium",
-      "git_branch": "codex/live-opencode-source",
+      "git_branch": "feat/add-search",
       "agent_path": null,
       "depth": 0,
       "children": [],
@@ -431,7 +431,7 @@
       "ended_at": "2026-12-06T18:16:52.656Z",
       "liveness": "inactive",
       "pid": null,
-      "cwd": "/workspace/codex-live-repo",
+      "cwd": "/workspace/sample-client",
       "worktree": "wt/device-layout-with-extremely-long-folder-name",
       "reasoning_effort": "medium",
       "git_branch": "cursor/cloud-pr-12",
@@ -477,7 +477,7 @@
       "ended_at": null,
       "liveness": "live",
       "pid": 4242,
-      "cwd": "/workspace/codex-live",
+      "cwd": "/workspace/sample-api",
       "worktree": "wt/device-layout-with-extremely-long-folder-name",
       "reasoning_effort": "medium",
       "git_branch": "cursor/no-commits-yet",
@@ -489,7 +489,7 @@
       "source": "cloud"
     },
     {
-      "id": "01a249a4-b0fe-79b2-94b1-12e77fcefb1d",
+      "id": "00000000-0000-4000-8000-000000000001",
       "parent_id": null,
       "provider": "codex",
       "bot": "Grokagatchi",
@@ -523,10 +523,10 @@
       "ended_at": "2026-12-06T04:42:08.458Z",
       "liveness": "inactive",
       "pid": null,
-      "cwd": "/workspace/codex-big-build",
+      "cwd": "/workspace/sample-app",
       "worktree": null,
       "reasoning_effort": "medium",
-      "git_branch": "codex/big-build",
+      "git_branch": "feat/live-tree",
       "agent_path": null,
       "depth": 0,
       "children": [],
@@ -534,12 +534,12 @@
       "last_activity_ms": 1796532128458
     },
     {
-      "id": "grok:bc-363bcd65-fd5c-51b5-b838-d37a560a1249",
+      "id": "grok:bc-00000000-0000-4000-8000-000000000002",
       "parent_id": null,
       "provider": "grok",
       "source": "cloud",
       "bot": "Grokagatchi",
-      "nickname": "Codex Live backend (GitHub, retry)",
+      "nickname": "Refresh the setup examples",
       "state": "done",
       "status": "done",
       "current_activity": "Opened a pull request",
@@ -582,8 +582,8 @@
       "cwd": "",
       "worktree": "Grok Build",
       "reasoning_effort": null,
-      "git_branch": "cursor/codex-live-server",
-      "pr_url": "https://github.com/JasonGnik/codex-live/pull/1",
+      "git_branch": "docs/readme-refresh",
+      "pr_url": "https://github.com/example/sample-app/pull/1",
       "agent_path": null,
       "depth": 0,
       "children": [],
@@ -591,12 +591,12 @@
       "last_activity_ms": 1796518799553
     },
     {
-      "id": "grok:bc-c9a8af37-9cc6-50dc-b81b-4fd126ae401e",
+      "id": "grok:bc-00000000-0000-4000-8000-000000000003",
       "parent_id": null,
       "provider": "grok",
       "source": "cloud",
       "bot": "Grokagatchi",
-      "nickname": "Security: no secrets in the feed",
+      "nickname": "Handle expired sessions",
       "state": "done",
       "status": "done",
       "current_activity": "Opened a pull request",
@@ -607,12 +607,12 @@
         {
           "ts": "2026-12-05T17:07:40.295Z",
           "kind": "finish",
-          "text": "Finished · Keep an upgraded server, and leave Setup when a URL is saved. · Keep a cloud step when the stream uses Windows line endings. · Note that a cloud activity row can hold more than one commit subject. · Finished in 18 min"
+          "text": "Finished · Add retry tests for expired sessions, check the retry limit after a failed request, and update the documentation with a worked example of an interrupted connection and a successful second attempt · Finished in 18 min"
         },
         {
           "ts": "2026-12-05T17:18:11.094Z",
           "kind": "finish",
-          "text": "Finished · Keep an upgraded server, and leave Setup when a URL is saved. · Keep a cloud step when the stream uses Windows line endings. · Note that a cloud activity row can hold more than one commit subject. · Finished"
+          "text": "Finished · Add retry tests for expired sessions, check the retry limit after a failed request, and update the documentation with a worked example of an interrupted connection and a successful second attempt · Finished in 19 min"
         },
         {
           "ts": "2026-12-05T18:22:44.249Z",
@@ -639,9 +639,9 @@
       "cwd": "",
       "worktree": "Grok Build",
       "reasoning_effort": null,
-      "git_branch": "cursor/security-feed-boundary-401e",
-      "pr_url": "https://github.com/JasonGnik/grokagatchi/pull/11",
-      "goal": "Reduce shell commands to an allowlisted RunLine",
+      "git_branch": "fix/auth-retry",
+      "pr_url": "https://github.com/example/grokagatchi/pull/11",
+      "goal": "Add a search field to the toolbar",
       "agent_path": null,
       "depth": 0,
       "children": [],

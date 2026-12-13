@@ -4,7 +4,7 @@ import type { Device } from "./machine";
 import { PAGE_ORDER, selectionHint, type ActionContext } from "./machine";
 import { gridFor, pageCount, sheetOf } from "./layout";
 import {
-  bots,
+  bots, shortBranch, isLiveSession,
   preview, isBusy, type Session, type LiveSubagent,
   ctWhen,
   displayName,
@@ -111,7 +111,7 @@ export function settingsIds(snap: FeedSnapshot | undefined): string[] {
   const names = snap?.summary
     ? [...new Set(snap.summary.agents.filter((agent) => !agent.parent_id).map((agent) => agent.bot))].sort()
     : [];
-  return ["__shell__", ...names, ...(FRIENDS_ENABLED ? ["__sharing__"] : []), "__advanced__"];
+  return ["__shell__", ...names, ...(FRIENDS_ENABLED && !snap?.demo ? ["__sharing__"] : []), "__advanced__", "__demo__"];
 }
 
 export function idsFor(snap: FeedSnapshot | undefined, device: Device, _appearance: LocalSettings): string[] {
@@ -131,6 +131,7 @@ function agentName(snap: FeedSnapshot | undefined, id: string): string {
 const SETTINGS_CHARS_PER_PAGE = 4;
 
 function settingsVerb(id: string, appearance: LocalSettings): string {
+  if (id === "__demo__") return "Toggle demo";
   if (id === "__advanced__") return "Open Advanced";
   if (!id || id === "__shell__") return `Next shell: ${shellLabel(cycleShell(appearance.shell, 1))}`;
   return "Next character";
@@ -149,7 +150,7 @@ export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInpu
     ? Math.max(0, detailLines(sessions[0], input).length - detailCapacity(input.wide)) : 0;
   return {
     ids,
-    awake,
+    isLive: id => snap?.summary?.agents.some(a => a.id === id && isLiveSession(a)) ?? false,
     nameOf: (id) => agentName(snap, id),
     settingsVerb: settingsVerb(selected, input.appearance),
     paged: awake.length >= 10,
@@ -264,7 +265,7 @@ function runtime(minutes: number | null) {
 }
 
 function sessionLabel(agent: Agent) {
-  return agent.display_label || agent.git_branch || agent.worktree || agent.goal || agent.task_summary || SHORT.find(([pattern]) => pattern.test(phrase(agent)))?.[1] || "Coding task";
+  return shortBranch(agent.display_label || agent.git_branch || agent.worktree || "") || agent.goal || agent.task_summary || SHORT.find(([pattern]) => pattern.test(phrase(agent)))?.[1] || "Coding task";
 }
 
 function doneAgoLine(agent: Agent): string | null {
@@ -356,7 +357,7 @@ function footer(hint: string, page: (typeof PAGE_ORDER)[number] | "bot"): string
 
 
 function header(title: string, snap: FeedSnapshot, mid = ""): string {
-  const tag = snap.reconnecting ? `<span class="re" data-k="re">reconnecting…</span>` : "";
+  const tag = snap.demo ? '<button class="demo-tag" data-act="demo" title="Exit Demo">DEMO ×</button>' : snap.reconnecting ? `<span class="re" data-k="re">reconnecting…</span>` : "";
   return `<div class="v-hd"><span class="v-t">${esc(title)}</span>${mid}${tag || usageRings(snap)}</div>`;
 }
 
@@ -382,7 +383,12 @@ function tileNine(bot: BotView, input: ScreenInput, selected: boolean): string {
   );
 }
 
-function tileFour(bot: BotView, input: ScreenInput, selected: boolean, span = false): string {
+function liveCount(bot: BotView) {
+  const n = bot.live.sessions.length, m = bot.live.subagents;
+  return `${n} agent${n === 1 ? "" : "s"} · ${m} subagent${m === 1 ? "" : "s"}`;
+}
+
+function tileFour(bot: BotView, input: ScreenInput, selected: boolean, span: boolean, pair: boolean): string {
   const lead = preview(bot);
   const time = taskClock(lead, input.now, true);
   const sprite = face(bot, input.appearance.characters);
@@ -393,9 +399,9 @@ function tileFour(bot: BotView, input: ScreenInput, selected: boolean, span = fa
   const line = tone(lead) === "err" ? errorText(lead, true) : phrase(lead);
   return (
     `<button type="button" class="${tileClass(lead, selected, span)}" data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" data-tauri-drag-region="false" style="--c:${sprite.color}">` +
-    `<div class="t-top"><span class="t-pet">${character(sprite, 32, visualOf(lead, input.now), "", false)}${alertHtml(lead, input.acked)}</span>` +
+    `<div class="t-top"><span class="t-pet">${character(sprite, pair ? 56 : 32, visualOf(lead, input.now), "", false)}${alertHtml(lead, input.acked)}</span>` +
     `<span class="t-r">${time ? `<span class="t-time">${esc(time)}</span>` : ""}${pip}${minis(bot, input.now, 3, 12)}</span></div>` +
-    `<div class="t-nm one">${esc(bot.bot)}</div><div class="compact-count one">${bot.live.sessions.length} live · ${bot.live.subagents} sub</div>` +
+    `<div class="t-nm one">${esc(bot.bot)}</div><div class="compact-count one">${liveCount(bot)}</div>` +
     `${line ? `<div class="t-ln t-cl${tone(lead) ? ` ${tone(lead)}` : ""}"><span class="one">${esc(line)}</span></div>` : ""}</button>`
   );
 }
@@ -409,14 +415,13 @@ function minis(bot: BotView, now: number, limit: number, size: number) {
 function tileOne(bot: BotView, input: ScreenInput): string {
   const run = preview(bot);
   const sprite = face(bot, input.appearance.characters);
-  const { sessions, subagents } = bot.live;
-  const count = sessions.length;
+
   const line = phrase(run) || chip(run).text;
   return `<button class="${tileClass(run, true)}" data-id="${esc(run.id)}" data-bot="${esc(bot.bot)}" style="--c:${sprite.color}">
     <span class="t-pet">${character(sprite, 72, visualOf(run, input.now), "", false)}${alertHtml(run, input.acked)}</span>
     <span class="big-nm one">${esc(bot.bot)}</span>
     ${minis(bot, input.now, 7, 20)}
-    <span class="counts one">${count} agent${count === 1 ? "" : "s"} · ${subagents} subagent${subagents === 1 ? "" : "s"}</span>
+    <span class="counts one">${liveCount(bot)}</span>
     <span class="one time">${esc(sessionLabel(run))}</span>
     <span class="preview"><span class="ag-dot ${isBusy(run) ? "working" : "error"}"></span><span class="one">${esc(line)}</span><span class="time">${esc(taskClock(run, input.now, false))}</span></span>
   </button>`;
@@ -459,7 +464,7 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode:
   const size = grid.pageSize;
   const shown = awake.length >= 10 ? awake.slice(sheet * size, sheet * size + size) : awake;
   const sections: Sections = {
-    head: header(`WORKING · ${awake.length}`, snap, awake.length >= 10 ? pager(input.device.index, awake.length) : ""),
+    head: header(`WORKING · ${awake.length} bot${awake.length === 1 ? "" : "s"}`, snap, awake.length >= 10 ? pager(input.device.index, awake.length) : ""),
   };
   shown.forEach((bot, i) => {
     const global = sheet * size + i;
@@ -470,7 +475,7 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode:
         ? tileOne(bot, input)
         : grid.bucket === "nine"
           ? tileNine(bot, input, on)
-          : tileFour(bot, input, on, span);
+          : tileFour(bot, input, on, span, grid.bucket === "pair");
     sections[`tile-${preview(bot).id}`] = html;
   });
   sections.foot = footer(hint, "main");
@@ -601,7 +606,7 @@ function agoLabel(ts: string, now: number): string {
 function listRows(bot: BotView, device: Device): Session[] {
   if (device.panel === "history") return bot.history;
   if (device.panel === "agent" || device.panel === "stats") {
-    return bot.history.filter(s => s.run.id === device.selected);
+    return [...bot.live.sessions, ...bot.history].filter(s => s.run.id === device.selected);
   }
   return bot.live.sessions;
 }
@@ -642,6 +647,7 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
   const rows = listRows(bot, device);
   const selected = rows[device.row]?.run ?? preview(bot);
   const sprite = face(bot, input.appearance.characters);
+  const live = history ? "" : `<span class="live-count">LIVE · ${rows.length} agent${rows.length === 1 ? "" : "s"}</span>`;
   const pill = history ? `${rows.length} total` : `${bot.live.sessions.length} live · ${bot.live.subagents} sub`;
   const nav = rows.length > 1 ? `<span class="row-nav"><button data-act="up" aria-label="Previous run">▲</button>${device.row + 1}/${rows.length}<button data-act="down" aria-label="Next run">▼</button></span>` : "";
   const top = `<div class="bp-h"><button class="bot-open" data-act="open"><span class="t-pet">${character(sprite, 22, visualOf(selected, now), "", false)}${alertHtml(selected, input.acked)}</span>
@@ -669,9 +675,9 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
   }
   let end = device.row + 1;
   while (end < blocks.length && used + blocks[end].height <= budget) used += blocks[end++].height;
-  const empty = '<div class="resting">No live sessions<br>NEXT for history</div>';
+  const empty = history ? '<div class="resting">No past sessions yet</div>' : '<div class="resting">No live sessions<br>NEXT for history</div>';
   const body = `<div class="bp ag-body" style="--c:${sprite.color}">${top}<div class="branches">${blocks.slice(start, end).map(b => b.html).join("") || empty}</div></div>`;
-  return { mode: "v bot", sections: { head: header(history ? "HISTORY" : "BOT", snap, nav), body, foot: footer(hint, "bot") } };
+  return { mode: "v bot", sections: { head: header(history ? "HISTORY" : "BOT", snap, live + nav), body, foot: footer(hint, "bot") } };
 }
 
 function detailLines(session: Session, input: ScreenInput) {
@@ -705,7 +711,7 @@ function agentView(snap: FeedSnapshot, session: Session, input: ScreenInput, hin
   const { run } = session;
   const { device, now } = input;
   const stats = device.panel === "stats";
-  const branch = run.git_branch || run.worktree || sessionLabel(run);
+  const branch = shortBranch(run.git_branch || run.worktree || sessionLabel(run));
   const status = logStatus(run, now);
   const action = tone(run) === "err" ? reasonPlain(run) || "Error" : phrase(run) || status.text;
   const title = `<button class="run-title" data-act="${stats ? "back" : "page"}" title="${stats ? "Back to agent" : "Open Stats"}"><span class="t-pet">${mini(run, 20, now)}${alertHtml(run, input.acked)}</span><span class="one grow pet-name">${esc(run.bot)}</span>${statusMark(run)}<span class="time">${esc(runtime(taskMins(run, now)))}</span></button>
@@ -886,7 +892,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
       );
     })
     .join("");
-  const social = input.social;
+  const social = snap.demo ? undefined : input.social;
   const label = social?.stopping ? "OFF pending · retry" : social?.me ? `Sharing ${social.data.sharing ? "ON" : "OFF"} @${social.me}` : "Sign in · GitHub";
   const sharing = social ? `<button class="adv${ids[index] === "__sharing__" ? " sel" : ""}" data-go="__sharing__"><span class="one">${label}</span></button>` : "";
   const advancedOn = ids[index] === "__advanced__";
@@ -898,7 +904,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
         `<div class="set-body">` +
         `<div class="vsl"><span>SHELL</span></div><div class="vtiles${index === 0 ? " sel" : ""}">${tiles}</div>` +
         `<div class="vsl"><span>CHARACTERS</span>${charPager}<em>${POOL.length} to pick from</em></div><div class="vcrs">${rows}</div>` +
-        `<div class="set-actions${social ? " social-actions" : ""}">${sharing}${social?.me ? '<button class="adv" data-social="logout">Sign Out</button>' : ""}<button type="button" class="adv${advancedOn ? " sel" : ""}" data-go="__advanced__" data-tauri-drag-region="false">Advanced…</button></div>` +
+        `<div class="set-actions${social ? " social-actions" : ""}">${sharing}${social?.me ? '<button class="adv" data-social="logout">Sign Out</button>' : ""}<button type="button" class="adv${advancedOn ? " sel" : ""}" data-go="__advanced__" data-tauri-drag-region="false">Advanced…</button><button class="adv${ids[index] === "__demo__" ? " sel" : ""}" data-act="demo">${snap.demo ? "Exit Demo" : "Try Demo"}</button></div>` +
         `</div>`,
       foot: footer(hint, "settings"),
     },
@@ -906,7 +912,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
 }
 
 export function deviceView(snap: FeedSnapshot, input: ScreenInput): { mode: string; sections: Sections } {
-  const social = input.social;
+  const social = snap.demo ? undefined : input.social;
   if (social && (input.device.page === "friends" || social.received)) {
     const { head, body, hint } = socialView(social);
     return { mode: "v friends social", sections: { head, body, foot: footer(hint, "friends") } };
@@ -929,8 +935,10 @@ export function deviceView(snap: FeedSnapshot, input: ScreenInput): { mode: stri
   if (input.device.drill && summary) {
     const bot = bots(summary).find(item => item.bot === input.device.bot);
     if (bot) {
-      const session = bot.history.find(item => item.run.id === input.device.selected);
-      if (session && (input.device.panel === "agent" || input.device.panel === "stats")) return agentView(snap, session, input, hint);
+      if (input.device.panel === "agent" || input.device.panel === "stats") {
+        const session = listRows(bot, input.device)[0];
+        if (session) return agentView(snap, session, input, hint);
+      }
       return treeView(snap, bot, input, hint);
     }
   }
@@ -952,12 +960,14 @@ export function applyEdit(appearance: LocalSettings, snap: FeedSnapshot | undefi
   return { ...appearance, characters };
 }
 
-export function setupView(): Sections {
+export function setupView(index: number, error: string): Sections {
+  const choices = ["Try Demo", "Watch Local Codex<small>(127.0.0.1:8787)</small>", "Connect Remote Server<small>Advanced…</small>"];
   return {
-    head: `<div class="v-hd"><span class="v-t">SETUP</span></div>`,
-    body:
-      `<div class="vemp"><div class="t1" data-k="setup">Paste the server address your bot gave you</div>` +
-      `<div class="gh"><button type="button" class="adv" data-act="advanced" data-tauri-drag-region="false">Advanced…</button></div></div>`,
+    head: `<div class="v-hd"><span class="v-t">WELCOME!</span></div>`,
+    body: `<div class="vemp chooser" data-k="setup">
+      ${choices.map((choice, i) => `<button class="adv${index === i ? " sel" : ""}" data-choice="${i}">${choice}</button>`).join("")}
+      <span class="setup-note">${esc(error || "Paste the server address your bot gave you")}</span></div>`,
+    foot: '<div class="v-ft">NEXT to move · HOME to choose</div>',
   };
 }
 

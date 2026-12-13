@@ -46,11 +46,11 @@ Preconditions:
 - `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports bridge status `live`.
 
 - **Buttons.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive device`. The caps read BACK, HOME, and NEXT. ArrowRight changes the selected name. Enter opens the drill. Next page shows SLEEPING. Home returns to the rows. Back is disabled on Main. The words sit on the caps in Press Start 2P, at least 8px, and stay inside the egg at 100% and at 200%.
-- **Nap.** Main does not contain MUSIC MAKERS or SMB OUTREACH. The nap strip shows an Error alert. One press of C shows both names. Two more presses return to Main.
-- **Activity.** The Dyson row's phrase includes "Running tests" and does not include the cargo command.
+- **Nap.** Main does not contain DATA TOOLS or MAIL CLIENT. The nap strip shows an Error alert. One press of C shows both names. Two more presses return to Main.
+- **Activity.** The Web App row's phrase includes "Running tests" and does not include the cargo command.
 - **Steps.** The same row reads "Step 3 of 5: Run the tests".
-- **Time.** The Dyson row includes "14m". Night Owl's cot reads idle now and has no minute count.
-- **Stuck.** Career Agent's sprite is `st-worried` and the row reads "Waiting for approval".
+- **Time.** The Web App row includes "14m". Night Owl's cot reads idle now and has no minute count.
+- **Stuck.** Api Server's sprite is `st-worried` and the row reads "Waiting for approval".
 - **Alerts.** A Needs you icon is visible. Next page and Home do not clear it. After a reload the icon is back and the bridge `notes` include a body containing "Needs you".
 - **Shells.** Settings starts on Lemon Pop. B selects Smoke, a reload keeps Smoke, and two more presses return to Lemon Pop. The bridge `settings.shell` matches.
 - **Pickers.** A selects the first bot and B changes its character label. A reload keeps the new label. Twelve more presses return to the first label. NOTIFY turns off and back on, and `settings.notifications` follows.
@@ -59,10 +59,10 @@ Preconditions:
 - **Keys.** `device-keys` walks Back, Home, Next page, the arrows, Enter, Space, Esc, and Backspace on every page, and the size keys. The footer is one line, `Enter or click: …`.
 - **Cycle.** From Main, C shows SLEEPING, C shows the server box, and C returns to the rows. The LCD never shows a LOG heading.
 - **Clicks.** Clicking a tile opens its drill, and Back returns to Main. Arrows move spatially. Left and right do not move Sleeping. Enter opens. Next page is not fully transparent. A shell tile and a character row change the saved choice, and the character returns to where it started.
-- **Log.** On Career Agent, B reads Open Career Agent log and the log hides A. The drafter row opens Open drafter log and B reads Back to Career Agent. C shows SLEEPING. Dyson's log shows 10 lines, Next page (2/2), then page 2, and A wraps to 1/2. The LCD has no raw kind, no hostname, no run of eight of the same character, and no 81st character of a capped line. Screen-only shows 15 lines and no pager. Music Makers reads Finished, and Night Owl reads Starting up…. SMB Outreach's header reads Step 4 of 4 · Error with no leading mark, and the error and needs-you rows use a pixel badge. A cast named Kardashev Clock, in needs-you and in error, is the only working bot, so Main hides A. On its page, A reads Next: scout and is hidden once scout is selected, because that would wrap back to Kardashev Clock. ◂ Main stays clear, and Sleeping stays whole beside Open Kardashev Clock log. The error Now line reads Login failed on the CRM, and it is absent when the reason is missing. The token line reads this run · with a space, the step count sits 6px after the pips, and scout's row shows Writing the draft without clipping it. A longer activity on that row hides the status word and shows a colored dot instead.
+- **Log.** On Api Server, B reads Open Api Server log and the log hides A. The drafter row opens Open drafter log and B reads Back to Api Server. C shows SLEEPING. Web App's log shows 10 lines, Next page (2/2), then page 2, and A wraps to 1/2. The LCD has no raw kind, no hostname, no run of eight of the same character, and no 81st character of a capped line. Screen-only shows 15 lines and no pager. Data Tools reads Finished, and Night Owl reads Starting up…. Mail Client's header reads Step 4 of 4 · Error with no leading mark, and the error and needs-you rows use a pixel badge. A cast named Time Tracker, in needs-you and in error, is the only working bot, so Main hides A. On its page, A reads Next: scout and is hidden once scout is selected, because that would wrap back to Time Tracker. ◂ Main stays clear, and Sleeping stays whole beside Open Time Tracker log. The error Now line reads Login failed on the CRM, and it is absent when the reason is missing. The token line reads this run · with a space, the step count sits 6px after the pips, and scout's row shows Writing the draft without clipping it. A longer activity on that row hides the status word and shows a colored dot instead.
 - **Omit.** Night Owl's cot does not say asleep, Idle, Thinking, or show an invented phrase. A recent last activity reads idle now.
 - **Sprites.** `app/src/sprites.json` has the 13 keys in pool order. On this machine they match `design/sprites/sprites.json` and `design/tamagotchi/characters/sprites.json`.
-- **Still.** The Redwood RAG sprite element is still connected after 1500ms. A working sprite's body animation is `bobw`.
+- **Still.** The Docs Bot sprite element is still connected after 1500ms. A working sprite's body animation is `bobw`.
 - **Pause.** Collapsing adds `paused` on the body and the charm sprite's animation play state is `paused`. Opening the charm removes `paused`.
 
 ## Gotchas

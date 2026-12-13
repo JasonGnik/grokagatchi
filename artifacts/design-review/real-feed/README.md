@@ -14,11 +14,11 @@ The geometry drive captured the running webview in Chrome with the mock feed. Ea
 | 7 | [Helper](messy-bot-row-7-100.png) | [Log](messy-log-row-7-100.png) | Working child of row 0 |
 | 8 | [Helper](messy-bot-row-8-100.png) | [Log](messy-log-row-8-100.png) | Finished child of row 0 |
 
-Compare rows 0 and 3 with `lemon-01-bot-agents.png` and the layout of `smoke-01-bot-agents.png` in Design Studio's `reviews/codex-live-popup/v2/agents/png/`. The captures use Lemon Pop. Compare row 1 with `lemon-02-bot-cursor-cloud.png`, and row 0's log with `lemon-03-log-collapsed.png`. For `lemon-04-log-quiet.png`, see the [ten-minute threshold](messy-quiet-10m-screen.png). Only that extra capture uses a controlled clock. The other timestamps reflect the age of the fixtures when the drive ran.
+Compare rows 0 and 3 with `lemon-01-bot-agents.png` and the layout of `smoke-01-bot-agents.png` in the original design review. The captures use Lemon Pop. Compare row 1 with `lemon-02-bot-cursor-cloud.png`, and row 0's log with `lemon-03-log-collapsed.png`. For `lemon-04-log-quiet.png`, see the [ten-minute threshold](messy-quiet-10m-screen.png). Only that extra capture uses a controlled clock. The other timestamps reflect the age of the fixtures when the drive ran.
 
 ## Gate evidence
 
-All three runs of `bash /workspace/codex-live/ember/gate.sh` exited 0 at 70%, 100%, 200% and screen-only. Evidence directories are under `artifacts/verify-codex-live/`.
+All three geometry runs exited 0 at 70%, 100%, 200% and screen-only. Evidence directories are under `artifacts/verify-codex-live/`.
 
 | Fixture | Local run | Coverage per size |
 |---|---|---|

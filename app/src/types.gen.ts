@@ -241,7 +241,7 @@ export interface Agent {
   task_summary?: string | null;
   tokens: Tokens;
   /**
-   * Path below the bot folder, e.g. "wt-sidebar-gaps".
+   * Path below the bot folder, e.g. "wt-live-tree".
    */
   worktree?: string | null;
 }

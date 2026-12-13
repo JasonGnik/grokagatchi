@@ -31,7 +31,7 @@ export class Social {
   async start() {
     if (!configured) return;
     await listen<string>("friends-code", ({ payload }) => {
-      if (!this.pending) return;
+      if (!this.pending || this.local().feed?.demo) return;
       this.pending = false;
       void this.action(async () => {
         this.me = await this.api.finish(payload);
@@ -44,7 +44,7 @@ export class Social {
   }
 
   private async action(run: () => Promise<void>) {
-    if (this.busy || !configured) return;
+    if (this.local().feed?.demo || this.busy || !configured) return;
     this.busy = true;
     this.message = "Connecting…";
     this.render();
@@ -78,7 +78,7 @@ export class Social {
   }
 
   private async sync() {
-    if (this.busy || this.syncing) return;
+    if (this.local().feed?.demo || this.busy || this.syncing) return;
     if (this.stopping) return this.action(() => this.stop());
     if (!this.data.sharing) return;
     this.syncing = true;
@@ -88,7 +88,7 @@ export class Social {
       if (!this.data.sharing || this.busy || generation !== this.generation) return;
       if (this.message === "Sync delayed") this.message = "";
       const { feed, settings } = this.local();
-      if (feed?.status === "live" && feed.summary && Date.now() >= this.nextPush) {
+      if (!feed?.demo && feed?.status === "live" && feed.summary && Date.now() >= this.nextPush) {
         const counts = await this.api.metrics(this.me);
         if (generation !== this.generation) return;
         await this.api.publish(publication(feed, settings, counts, Date.now()));

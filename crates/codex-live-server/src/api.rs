@@ -15,7 +15,6 @@
 use crate::config::{Config, Overrides};
 use crate::events::{ChangeTracker, FeedEvent};
 use crate::host::{self, EVENTS_CONNECTIONS};
-use crate::naming::BotMap;
 use crate::source::SessionSource;
 use crate::summary::{build_summary, restrict_active};
 use axum::extract::{Query, Request, State};
@@ -58,8 +57,7 @@ impl AppState {
         let state = self.clone();
         tokio::task::spawn_blocking(move || {
             let req = state.config.request(o);
-            let bots = BotMap::load(&state.config.bots_path);
-            let summary = build_summary(&state.sources, &req, &bots);
+            let summary = build_summary(&state.sources, &req, &state.config.bots);
             if o.active == Some(true) {
                 let window = o.active_secs.unwrap_or(state.config.active_secs).max(0) * 1000;
                 restrict_active(summary, req.now_ms, window)

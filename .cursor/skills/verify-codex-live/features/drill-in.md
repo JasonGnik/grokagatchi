@@ -6,7 +6,7 @@ Home counts every live session and its working descendants. Bot shows the live t
 
 - `overview-home` checks the hero, one miniature per session, live counts, branch, action and absence of finished counts and tokens.
 - `overview-tree` checks live-only nesting, two sidekicks and the overflow count, stable ID selection across a poll, and scrolling to the fourth session.
-- `overview-history` checks the full window including finished sessions and BACK to Bot.
+- `overview-history` checks only the five past sessions and BACK to Bot.
 - `overview-agent` checks the full branch, all sidekicks including a finished one, timestamped scrollable log, Stats and return.
 - `drill-activity` checks the VT323 action line, minimum 16px type, ellipsis and absence of raw commands.
 - `drill-log` keeps the expanded log closed on Bot and shows a mapped earlier line on Agent without raw event kinds.
@@ -23,4 +23,4 @@ Launch the mock demo, run doctor, then run `node .cursor/skills/verify-codex-liv
 
 ## Gotchas
 
-The four active sessions have six live children and one finished child. The fifth session only appears in History. Night Owl has a database total only. The visible action can ellipsize without changing the underlying text.
+The four active sessions have six live children and one finished child. Five finished sessions appear only in History. Night Owl has a database total only. The visible action can ellipsize without changing the underlying text.

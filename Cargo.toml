@@ -5,11 +5,11 @@ members = ["crates/codex-live-types", "crates/codex-live-server"]
 exclude = ["app/src-tauri"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
-repository = "https://github.com/JasonGnik/codex-live"
+repository = "https://github.com/JasonGnik/grokagatchi"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
