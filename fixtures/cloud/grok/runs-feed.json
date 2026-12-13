@@ -11,7 +11,7 @@
         "branches": [
           {
             "repoUrl": "https://github.com/example/grokagatchi",
-            "branch": "cursor/cloud-agents-feed-ef62"
+            "branch": "docs/update-guide"
           }
         ]
       }

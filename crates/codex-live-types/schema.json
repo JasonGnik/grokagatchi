@@ -233,7 +233,7 @@
           "$ref": "#/definitions/Tokens"
         },
         "worktree": {
-          "description": "Path below the bot folder, e.g. \"wt-sidebar-gaps\".",
+          "description": "Path below the bot folder, e.g. \"wt-live-tree\".",
           "type": [
             "string",
             "null"

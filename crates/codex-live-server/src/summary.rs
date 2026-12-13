@@ -379,7 +379,7 @@ mod tests {
         for path in ["/tmp", "/var/tmp/agent", "/private/tmp/x"] {
             assert!(scratch(path));
         }
-        for path in ["/tmp-project", "/workspace/tmp", "/workspace/design-studio"] {
+        for path in ["/tmp-project", "/workspace/tmp", "/workspace/ui-kit"] {
             assert!(!scratch(path));
         }
     }

@@ -10,7 +10,7 @@
  },
  "bots": {
   "career": {
-   "name": "Career Agent",
+   "name": "Api Server",
    "color": "#00f0ff",
    "dark": "#1f8fc7",
    "eyes": [
@@ -47,7 +47,7 @@
    "theme": "briefcase with a tie"
   },
   "redwood": {
-   "name": "Redwood RAG",
+   "name": "Docs Bot",
    "color": "#ff6b2c",
    "dark": "#d63a10",
    "eyes": [
@@ -84,7 +84,7 @@
    "theme": "book with a monocle"
   },
   "dyson": {
-   "name": "Dyson Swarm",
+   "name": "Web App",
    "color": "#b6ff3b",
    "dark": "#6fc20c",
    "eyes": [
@@ -121,7 +121,7 @@
    "theme": "star-collector drone with solar panels"
   },
   "music": {
-   "name": "Music Makers",
+   "name": "Data Tools",
    "color": "#ff2bd6",
    "dark": "#b3149a",
    "eyes": [
@@ -158,7 +158,7 @@
    "theme": "keyboard creature with headphones"
   },
   "smb": {
-   "name": "SMB Outreach",
+   "name": "Mail Client",
    "color": "#6c8cff",
    "dark": "#3d56d9",
    "eyes": [
@@ -195,7 +195,7 @@
    "theme": "envelope with a flag"
   },
   "kc": {
-   "name": "Kardashev Clock",
+   "name": "Time Tracker",
    "color": "#ffe14a",
    "dark": "#d9a400",
    "eyes": [

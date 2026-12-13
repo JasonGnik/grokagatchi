@@ -20,10 +20,10 @@ Preconditions:
 - `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports bridge status `live` and a `server2` pid running `mock-server.mjs`.
 - The first mock is `--demo`. The second is `--laptop` on its own port. The bridge is started with both `--server` flags.
 
-- **Merged view.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive servers`. The popup shows `FIELD KIT` and `CAREER AGENT`, the words `CLAUDE` and `CODEX`, both `127.0.0.1` hosts, and `62% used`. The text has no `$`. Evidence gains `merged.png`.
+- **Merged view.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive servers`. The popup shows `FIELD KIT` and `API SERVER`, the words `CLAUDE` and `CODEX`, both `127.0.0.1` hosts, and `62% used`. The text has no `$`. Evidence gains `merged.png`.
 
 ## Gotchas
 
 - Ids are namespaced only in the client. `GET /summary` on either server still returns that server's own ids, which is what the feed checks read.
 - The LIVE badge names the first URL. Agents from the second server carry that server's host on the cell.
-- Two sessions with the same bot name and different providers are two cells, so a Claude Redwood session is not hidden behind a Codex one.
+- Two sessions with the same bot name and different providers are two cells, so a Claude Docs Bot session is not hidden behind a Codex one.

@@ -58,8 +58,11 @@ pub fn session_label(branch: Option<&str>, worktree: Option<&str>) -> Option<Str
         LazyLock::new(|| Regex::new(r"[-_]20[0-9]{2}[-_]?[0-9]{2}[-_]?[0-9]{2}$").unwrap());
     [branch, worktree].into_iter().flatten().find_map(|raw| {
         let mut label = raw.trim();
-        while let Some(("refs" | "heads" | "astra" | "sol" | "codex" | "feat" | "feature", rest)) =
-            label.split_once('/')
+        while let Some((
+            "refs" | "heads" | "astra" | "sol" | "codex" | "codex-runs" | "worktrees" | "feat"
+            | "feature",
+            rest,
+        )) = label.split_once('/')
         {
             label = rest;
         }
@@ -84,8 +87,8 @@ pub fn agent_task(path: &str) -> Option<String> {
 #[test]
 fn labels_from_git_and_agent_paths() {
     assert_eq!(
-        session_label(Some("astra/feat/arch-evals-2026-12-12"), None).as_deref(),
-        Some("arch-evals")
+        session_label(Some("worktrees/codex-runs/feat/live-tree-2026-12-12"), None).as_deref(),
+        Some("live-tree")
     );
     assert_eq!(
         session_label(Some("main"), Some("wt-forms-20261212")).as_deref(),
@@ -105,7 +108,7 @@ mod tests {
     #[test]
     fn extracts_the_first_goal_and_caps_it() {
         for raw in [
-            "/poteto-mode\nRepo: /workspace/build\nBranch: codex/big-build\nTASK: Fix the feed. Then ship it",
+            "/poteto-mode\nRepo: /workspace/build\nBranch: feat/live-tree\nTASK: Fix the feed. Then ship it",
             "You are working in /workspace/build on branch codex/main. Context: Fix  the\nfeed",
             "You are in worktree /workspace/build (branch codex/main, from origin/main). Fix the feed",
             "codex/main — Task: Fix the feed; run checks",

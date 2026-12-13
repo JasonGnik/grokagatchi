@@ -4,9 +4,9 @@ The main LCD shows bots that are awake. A sleeping or finished bot is on the nap
 
 ## Sub-features
 
-- `active-only` shows the live Career Agent tree and hides stale bots such as Redwood RAG.
+- `active-only` shows the live Api Server tree and hides stale bots such as Docs Bot.
 - `active-empty` shows the playground scene and "No bots working right now" when every agent is stale, and keeps the weekly limit.
-- `active-recent` starts with Music Makers hidden, and the nap zone brings back the sleepers, including an error alert.
+- `active-recent` starts with Data Tools hidden, and the nap zone brings back the sleepers, including an error alert.
 
 ## How to get to it (user POV)
 
@@ -23,9 +23,9 @@ Preconditions:
 - `active-recent` needs `node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample demo`.
 - `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports bridge status `live`.
 
-- **Active only.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive active` on `fixtures-live`. `GET /summary` includes Redwood RAG. `GET /summary?active=true` keeps Career Agent and its sub-agents, drops Redwood RAG, and keeps the same weekly percent. The popup shows CAREER AGENT, hides REDWOOD, and keeps the weekly energy line. Evidence gains `active.png`.
+- **Active only.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive active` on `fixtures-live`. `GET /summary` includes Docs Bot. `GET /summary?active=true` keeps Api Server and its sub-agents, drops Docs Bot, and keeps the same weekly percent. The popup shows API SERVER, hides DOCS BOT, and keeps the weekly energy line. Evidence gains `active.png`.
 - **Empty.** Run the same drive on `stale`. `GET /summary` still has agents. `GET /summary?active=true` has none and still has a weekly percent. The popup shows "No bots working right now", the weekly energy line, "0 awake", and no bot name. Evidence gains `empty.png`.
-- **Nap zone.** Run the same drive on `demo`. Music Makers and SMB Outreach are absent from Main. The nap strip shows an Error alert. Press C. Music Makers and SMB Outreach appear, and that press acknowledges the alert. Press C until Main returns and Music Makers leaves. Evidence gains `recent.png`.
+- **Nap zone.** Run the same drive on `demo`. Data Tools and Mail Client are absent from Main. The nap strip shows an Error alert. Press C. Data Tools and Mail Client appear, and that press acknowledges the alert. Press C until Main returns and Data Tools leaves. Evidence gains `recent.png`.
 
 ## Gotchas
 

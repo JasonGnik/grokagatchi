@@ -502,8 +502,8 @@ mod tests {
     fn shows_detailed_commands() {
         for (cmd, expected) in [
             (
-                "/bin/sh -c 'cd /workspace/project && git push origin codex/big-build'",
-                "git push origin codex/big-build",
+                "/bin/sh -c 'cd /workspace/project && git push origin feat/live-tree'",
+                "git push origin feat/live-tree",
             ),
             (
                 r#"rg "friends_authorize" /workspace/project/app/src"#,

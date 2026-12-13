@@ -10,7 +10,7 @@
       "git": {
         "branches": [
           {
-            "branch": "cursor/security-feed-boundary-401e",
+            "branch": "fix/auth-retry",
             "prUrl": "https://github.com/example/grokagatchi/pull/11"
           }
         ]

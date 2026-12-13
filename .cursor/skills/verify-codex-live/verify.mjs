@@ -102,6 +102,8 @@ async function killPid(pid) {
 
 function withoutCloudSecrets(env) {
   const next = { ...env };
+  delete next.GROKAGATCHI_BOTS;
+  delete next.BOT_MAP;
   delete next.GITHUB_TOKEN;
   delete next.GH_TOKEN;
   delete next.VERIFY_DASHBOARD_ORIGIN;
@@ -241,7 +243,7 @@ function writeFakeProc(root) {
   fs.writeFileSync(path.join(pidDir, "cmdline"), Buffer.from("/home/box/.local/bin/codex\0exec\0--json\0-\0"));
   fs.writeFileSync(path.join(pidDir, "stat"), "4242 (codex) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100000 0 0");
   fs.writeFileSync(path.join(root, "uptime"), "1500.00 100.00");
-  fs.symlinkSync("/workspace/career-agent/wt-sidebar-gaps", path.join(pidDir, "cwd"));
+  fs.symlinkSync("/workspace/api-server/wt-live-tree", path.join(pidDir, "cwd"));
   fs.symlinkSync(
     `/home/box/.codex/sessions/2026/12/04/rollout-2026-12-04T15-41-43-${parent}.jsonl`,
     path.join(pidDir, "fd", "7"),
@@ -449,7 +451,7 @@ async function launch({ server, sample, runId, evidence, fixture }) {
         geminiDir = path.join(scratch, "gemini");
         grokHome = path.join(scratch, "grok");
         botsPath = path.join(scratch, "bots.json");
-        fs.writeFileSync(botsPath, `${JSON.stringify({ "music-makers": { name: "Music Makers", color: "#11aa77" } })}\n`);
+        fs.writeFileSync(botsPath, `${JSON.stringify({ "data-tools": { name: "Data Tools", color: "#11aa77" } })}\n`);
       }
       const env = withoutCloudSecrets({
         ...process.env,
@@ -771,7 +773,7 @@ async function checkHealth(ctx) {
     throw new Error(JSON.stringify(body));
   }
   if (ctx.instance.serverKind === "binary") {
-    if (body.version !== "0.1.0") throw new Error(`version ${body.version}`);
+    if (body.version !== "0.1.2") throw new Error(`version ${body.version}`);
     const clock = ctx.instance.sample === "stale" ? NOW_MS + 3_600_000 : NOW_MS;
     if (body.now_ms !== clock) throw new Error(`now_ms ${body.now_ms}`);
   } else if (body.version !== "mock") {
@@ -842,14 +844,14 @@ async function checkDelta(ctx) {
         agent.parent_id == null &&
         agent.liveness === "live" &&
         agent.state === "thinking" &&
-        agent.cwd === "/workspace/career-agent/wt-sidebar-gaps",
+        agent.cwd === "/workspace/api-server/wt-live-tree",
     );
-    if (targets.length !== 1) throw new Error(`expected one live thinking Career session, found ${targets.length}`);
+    if (targets.length !== 1) throw new Error(`expected one live thinking Api session, found ${targets.length}`);
     const target = targets[0];
     const opened = await openPopup(ctx.instance);
     browser = opened.browser;
     const page = opened.page;
-    const cell = page.locator("[data-bot='Career Agent']");
+    const cell = page.locator("[data-bot='Api Server']");
     await cell.waitFor({ timeout: 15000 });
     const before = await cell.innerText();
     if (!/Thinking/i.test(before)) throw new Error(`cell shows ${before}`);
@@ -881,7 +883,7 @@ async function checkDelta(ctx) {
     if (leaked.length) throw new Error(leaked.join("; "));
     await fs.promises.writeFile(path.join(ctx.evidence, "delta.json"), `${JSON.stringify(delta, null, 2)}\n`);
     await page.waitForFunction(() => {
-      const node = document.querySelector("[data-bot='Career Agent']");
+      const node = document.querySelector("[data-bot='Api Server']");
       return /Running|Testing/i.test(node?.textContent ?? "");
     }, null, { timeout: 10000 });
     await cell.click();
@@ -1027,7 +1029,7 @@ async function checkOverview(ctx, screen) {
     const tile = page.locator(".vtl");
     if (await tile.locator(".minis svg.spr").count() !== 4 || !await tile.locator(".t-pet svg.spr").isVisible()) throw new Error("missing hero or session sprites");
     const text = await tile.innerText();
-    if (/done today|tokens/i.test(text) || !text.includes("arch-evals-research") || !text.includes("Reviewing changes")) throw new Error(text);
+    if (/done today|tokens/i.test(text) || !text.includes("live-tree") || !text.includes("Reviewing changes")) throw new Error(text);
     if (screen !== "home") {
       await tile.click();
       const pill = await page.locator(".live-pill").innerText();
@@ -1061,7 +1063,7 @@ async function checkOverview(ctx, screen) {
         await openAgent(page);
         const agent = page.locator(".agent");
         if (await agent.getAttribute("data-agent") !== "session-0" || await agent.locator(".hr").count() !== 4 ||
-          !/astra\/arch-evals-research[\s\S]*SUBAGENTS \(4\)[\s\S]*Galileo · Checks[\s\S]*✓[\s\S]*LIVE LOG[\s\S]*\d\d:\d\d/.test(await agent.innerText())) throw new Error(await agent.innerText());
+          !/feat\/live-tree[\s\S]*SUBAGENTS \(4\)[\s\S]*Galileo · Checks[\s\S]*✓[\s\S]*LIVE LOG[\s\S]*\d\d:\d\d/.test(await agent.innerText())) throw new Error(await agent.innerText());
         const before = await agent.locator(".detail-lines").innerText();
         await page.keyboard.press("ArrowDown");
         if (before === await agent.locator(".detail-lines").innerText()) throw new Error("log did not scroll");
@@ -1079,7 +1081,7 @@ async function checkOverview(ctx, screen) {
   } finally {
     await page.locator(".hit[data-act=home]").click();
     await fetch(`${ctx.instance.serverUrl}/cast`, { method: "DELETE" });
-    await page.locator("[data-bot='Dyson Swarm']").waitFor({ timeout: 5000 });
+    await page.locator("[data-bot='Web App']").waitFor({ timeout: 5000 });
   }
 }
 
@@ -1089,7 +1091,7 @@ async function checkSubs(ctx) {
   for (const name of ["explorer", "worker-1", "worker-2"]) {
     if (!body.agents.some((agent) => agent.nickname === name)) throw new Error(`summary has no nickname ${name}`);
   }
-  await ctx.page.locator("[data-bot='Dyson Swarm']").click();
+  await ctx.page.locator("[data-bot='Web App']").click();
   await openAgent(ctx.page);
   const labels = await ctx.page.locator(".hr").evaluateAll((nodes) =>
     nodes.map((node) => ({
@@ -1144,7 +1146,7 @@ async function checkLive(ctx) {
   const host = new URL(ctx.instance.serverUrl).host;
   const lcd = await ctx.page.locator(".lcd").innerText();
   if (lcd.includes(host)) throw new Error("hostname on the LCD");
-  await ctx.page.locator("[data-bot='Dyson Swarm']").click();
+  await ctx.page.locator("[data-bot='Web App']").click();
   await openAgent(ctx.page);
   const before = (await ctx.page.locator(".hr .hs").allTextContents()).join("|");
   await ctx.page.waitForFunction((prev) => {
@@ -1158,19 +1160,19 @@ async function checkLive(ctx) {
   return `${before} -> ${after}`;
 }
 
-async function dyson(instance) {
+async function webApp(instance) {
   const { body } = await summaryOf(instance);
-  const agent = body.agents.find((item) => item.bot === "Dyson Swarm" && item.parent_id == null);
-  if (!agent) throw new Error("summary has no Dyson Swarm lead");
+  const agent = body.agents.find((item) => item.bot === "Web App" && item.parent_id == null);
+  if (!agent) throw new Error("summary has no Web App lead");
   return agent;
 }
 
 async function checkActivity(ctx) {
-  const agent = await dyson(ctx.instance);
-  if (!agent.plain_activity) throw new Error("Dyson has no plain activity");
+  const agent = await webApp(ctx.instance);
+  if (!agent.plain_activity) throw new Error("Web has no plain activity");
   const loaded = await ctx.page.evaluate(() => document.fonts.check('16px "VT323"'));
   if (!loaded) throw new Error("VT323 did not load");
-  await ctx.page.locator("[data-bot='Dyson Swarm']").click();
+  await ctx.page.locator("[data-bot='Web App']").click();
   const now = await ctx.page.locator(".bp .ln", { hasText: "Now" }).innerText();
   if (!now.includes(agent.plain_activity)) throw new Error(now);
   if (/exec_|apply_patch|cargo test/.test(now)) throw new Error(`raw event on the LCD: ${now}`);
@@ -1186,10 +1188,10 @@ async function checkActivity(ctx) {
 }
 
 async function checkLog(ctx) {
-  const agent = await dyson(ctx.instance);
+  const agent = await webApp(ctx.instance);
   const edited = [...agent.recent_log].reverse().find((entry) => entry.kind === "edit");
   if (!edited) throw new Error("demo log has no edit");
-  await ctx.page.locator("[data-bot='Dyson Swarm']").click();
+  await ctx.page.locator("[data-bot='Web App']").click();
   const text = await ctx.page.locator(".lcd").innerText();
   if (/\bLOG\b/.test(text)) throw new Error("the log opened by itself");
   if (/exec_|apply_patch|tool_result|session_start/.test(text)) throw new Error("a raw event is on the LCD");
@@ -1204,8 +1206,8 @@ async function checkLog(ctx) {
 }
 
 async function checkModel(ctx) {
-  const agent = await dyson(ctx.instance);
-  await ctx.page.locator("[data-bot='Dyson Swarm']").click();
+  const agent = await webApp(ctx.instance);
+  await ctx.page.locator("[data-bot='Web App']").click();
   await openAgent(ctx.page);
   await openStats(ctx.page);
   const text = await ctx.page.locator(".lcd").innerText();
@@ -1216,8 +1218,8 @@ async function checkModel(ctx) {
 }
 
 async function checkDrillTokens(ctx) {
-  const agent = await dyson(ctx.instance);
-  await ctx.page.locator("[data-bot='Dyson Swarm']").click();
+  const agent = await webApp(ctx.instance);
+  await ctx.page.locator("[data-bot='Web App']").click();
   await openAgent(ctx.page);
   await openStats(ctx.page);
   const line = await ctx.page.locator(".tok").innerText();
@@ -1394,7 +1396,7 @@ async function checkSave(ctx) {
 
 async function checkUpgrade(ctx) {
   const rust = cargoLib("previous_build_keeps_its_server");
-  return `${rust}; an old window.json keeps the previous address and a fresh dir stays empty`;
+  return `${rust}; saved URLs survive migration and window-only installs stay empty`;
 }
 
 async function checkConnect(ctx) {
@@ -1430,7 +1432,7 @@ async function checkConnect(ctx) {
       return after > before;
     }, 5000);
     const lcd = await ctx.page.locator(".lcd").innerText();
-    if (/tail380a71|codex-live-box|ts\.net|https?:/i.test(lcd)) throw new Error(lcd);
+    if (/tail[0-9a-f]+|[a-z]+-live-box|ts\.net|https?:/i.test(lcd)) throw new Error(lcd);
     return `polls ${before} -> ${after}; Setup left for Main`;
   } catch (error) {
     await fetch(`${ctx.instance.bridgeUrl}/invoke/set_servers`, {
@@ -1441,6 +1443,71 @@ async function checkConnect(ctx) {
     throw error;
   } finally {
     await context.close().catch(() => {});
+  }
+}
+
+async function checkFirstRun({ page, instance }, demo) {
+  const command = async (name, args = {}) => {
+    const response = await fetch(instance.bridgeUrl + "/invoke/" + name, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args),
+    });
+    if (!response.ok) throw new Error(name);
+  };
+  try {
+    await command("clear_servers");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    const chooser = page.locator("[data-k=setup]");
+    await chooser.waitFor({ timeout: 5000 });
+    await assertGeometry(page);
+    if (!demo) {
+      for (const label of ["Try Demo", "Watch Local Codex", "Connect Remote Server"]) {
+        if (!(await chooser.locator(".sel").innerText()).includes(label)) throw new Error(label);
+        await page.locator(".hit[data-act=page]").click();
+      }
+      if (!(await chooser.innerText()).includes("127.0.0.1:8787")) throw new Error("missing local address");
+      await page.locator(".hit[data-act=home]").click();
+      await page.locator(".demo-tag").waitFor({ timeout: 5000 });
+      return "NEXT cycles all three choices and HOME starts Demo";
+    }
+    await chooser.getByText("Try Demo").click();
+    await page.locator(".demo-tag").waitFor({ timeout: 5000 });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.locator(".demo-tag").waitFor({ timeout: 5000 });
+    if (await page.locator(".vtl").count() !== 2) throw new Error("expected two demo bots");
+    await assertGeometry(page);
+    await page.locator('[data-bot="Api Server"]').click();
+    await assertGeometry(page);
+    await page.locator(".ag-row .hr").last().click();
+    await page.locator('.agent[data-agent="demo-retry"]').waitFor({ timeout: 3000 });
+    await page.keyboard.press("Escape");
+    await page.locator(".ag-row .hr").first().click();
+    const detail = page.locator('.agent[data-agent="demo-tree"]');
+    const log = await detail.locator(".event").first().innerText({ timeout: 3000 });
+    await waitFor("advancing demo", async () => (await detail.locator(".event").first().innerText()) !== log, 8000);
+    await assertGeometry(page);
+    await page.keyboard.press("Escape");
+    await page.locator(".live-pill").click();
+    if (await page.locator(".ag-row").count() !== 2 || await page.locator(".ag-row .ag-dot.working").count()) throw new Error("history must contain only past runs");
+    await page.locator(".run-title").first().click();
+    await page.locator(".hit[data-act=page]").click();
+    if (await page.locator(".metric").count() !== 4) throw new Error("missing demo stats");
+    await assertGeometry(page);
+    await page.locator("[data-dot=settings]").click();
+    await page.getByText("Exit Demo", { exact: true }).click();
+    await chooser.waitFor({ timeout: 3000 });
+    await command("set_servers", { servers: [instance.serverUrl] });
+    await page.locator(".vtl").first().waitFor({ timeout: 5000 });
+    await page.locator("[data-dot=settings]").click();
+    await page.locator(".set-actions [data-act=demo]").click();
+    await page.locator(".demo-tag").waitFor({ timeout: 3000 });
+    const paused = (await getJson(instance.bridgeUrl + "/health")).body;
+    if (paused.status !== "connecting" || paused.server) throw new Error("demo left a server connected");
+    await page.locator(".demo-tag").click();
+    await page.locator('[data-bot="Web App"]').waitFor({ timeout: 5000 });
+    return "Demo survived reload, advanced offline, exited to setup and restored a saved server";
+  } finally {
+    await command("set_servers", { servers: [instance.serverUrl] });
+    await page.locator(".vtl").first().waitFor({ timeout: 5000 });
   }
 }
 
@@ -1457,13 +1524,13 @@ async function checkSetup(ctx) {
     await ctx.page.reload({ waitUntil: "domcontentloaded" });
     await ctx.page.locator("[data-k=setup]", { hasText: "Paste the server address your bot gave you" }).waitFor({ timeout: 15000 });
     const lcd = await ctx.page.locator(".lcd").innerText();
-    if (/tail380a71|codex-live-box|ts\.net|https?:/i.test(lcd)) throw new Error(lcd);
+    if (/tail[0-9a-f]+|[a-z]+-live-box|ts\.net|https?:/i.test(lcd)) throw new Error(lcd);
     await ctx.page.locator(".vemp button", { hasText: "Advanced" }).click();
     await ctx.page.locator("#advanced #servers").waitFor({ timeout: 15000 });
     const listed = await ctx.page.locator("#advanced #servers").inputValue();
     if (listed.trim()) throw new Error(`fresh list is not empty: ${listed}`);
     await ctx.page.locator("#advanced [data-adv=test]").waitFor();
-    if ((await ctx.page.locator(".lcd").innerText()).match(/tail380a71|codex-live-box|ts\.net/)) {
+    if ((await ctx.page.locator(".lcd").innerText()).match(/tail[0-9a-f]+|[a-z]+-live-box|ts\.net/)) {
       throw new Error("opening Advanced put a host on the LCD");
     }
     await ctx.page.locator("#advanced #servers").fill(url);
@@ -1521,7 +1588,7 @@ async function checkProviders(ctx) {
   if (got.text.includes("ping") || got.text.includes("do-not-read") || got.text.includes("costUsd") || got.text.includes("$")) {
     throw new Error("summary leaked prompt text, a bait file, or a price");
   }
-  const music = got.body.agents.find((agent) => agent.provider === "gemini" && agent.bot === "Music Makers");
+  const music = got.body.agents.find((agent) => agent.provider === "gemini" && agent.bot === "Data Tools");
   if (!music || music.color !== "#11aa77") throw new Error(`music color ${music?.color}`);
   await ctx.page.locator(".u-chip").first().waitFor({ timeout: 15000 });
   const chipLabels = await ctx.page.locator(".u-chip").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label") ?? ""));
@@ -1549,10 +1616,10 @@ async function checkProviders(ctx) {
   const main = await ctx.page.locator(".lcd").innerText();
   const host = new URL(ctx.instance.serverUrl).host;
   if (main.includes(host)) throw new Error("hostname on the LCD");
-  for (const word of ["MUSIC MAKERS", "CLAUDE", "GEMINI"]) {
+  for (const word of ["DATA TOOLS", "CLAUDE", "GEMINI"]) {
     if (main.toUpperCase().includes(word)) throw new Error(`main shows ${word}`);
   }
-  if (!main.includes("CAREER AGENT") && !main.includes("Career Agent")) throw new Error(main);
+  if (!main.includes("API SERVER") && !main.includes("Api Server")) throw new Error(main);
   await ctx.page.locator(".hit[data-act=page]").click();
   const nap = await ctx.page.locator(".lcd").innerText();
   if (!nap.toUpperCase().includes("SLEEPING")) throw new Error(nap);
@@ -1562,11 +1629,11 @@ async function checkProviders(ctx) {
 
 async function checkMerged(ctx) {
   await ctx.page.locator("[data-bot='Field Kit']").waitFor({ timeout: 15000 });
-  await ctx.page.locator("[data-bot='Career Agent']").waitFor({ timeout: 15000 });
+  await ctx.page.locator("[data-bot='Api Server']").waitFor({ timeout: 15000 });
   const text = await ctx.page.locator(".lcd").innerText();
   const host1 = new URL(ctx.instance.serverUrl).host;
   const host2 = new URL(ctx.instance.server2Url).host;
-  for (const word of ["Field Kit", "Career Agent"]) {
+  for (const word of ["Field Kit", "Api Server"]) {
     if (!text.includes(word)) throw new Error(`popup missing ${word}`);
   }
   if (text.includes(host1) || text.includes(host2)) throw new Error("a server host is on the LCD");
@@ -1708,8 +1775,8 @@ async function activeSummaryOf(instance) {
 async function checkActiveOnly(ctx) {
   const full = await summaryOf(ctx.instance);
   const active = await activeSummaryOf(ctx.instance);
-  if (!full.body.agents.some((agent) => agent.bot === "Redwood RAG")) throw new Error("full summary has no Redwood RAG");
-  if (active.agents.some((agent) => agent.bot !== "Career Agent")) {
+  if (!full.body.agents.some((agent) => agent.bot === "Docs Bot")) throw new Error("full summary has no Docs Bot");
+  if (active.agents.some((agent) => agent.bot !== "Api Server")) {
     throw new Error(`active bots ${[...new Set(active.agents.map((agent) => agent.bot))].join(", ")}`);
   }
   if (active.agents.length < 2) throw new Error(`only ${active.agents.length} active agents`);
@@ -1718,12 +1785,12 @@ async function checkActiveOnly(ctx) {
   if (!active.agents.some((agent) => agent.parent_id === lead.id)) throw new Error("no sub-agent of the active parent");
   if (active.weekly_limit_percent !== full.body.weekly_limit_percent) throw new Error("weekly limit changed");
   if (active.counts.agents !== active.agents.length) throw new Error("counts.agents disagrees");
-  await ctx.page.locator("[data-bot='Career Agent']").waitFor({ timeout: 15000 });
+  await ctx.page.locator("[data-bot='Api Server']").waitFor({ timeout: 15000 });
   const text = await ctx.page.locator(".lcd").innerText();
-  if (text.includes("REDWOOD")) throw new Error("popup shows Redwood RAG");
+  if (text.includes("DOCS")) throw new Error("popup shows Docs Bot");
   if (!(await ctx.page.locator(".u-chip[aria-label*='Codex'][aria-label*='% left this week']").count())) throw new Error("weekly limit chip is not on the popup");
   await capture(ctx.page, ctx.evidence, "active");
-  return `${active.agents.length} active of ${full.body.agents.length}; career awake`;
+  return `${active.agents.length} active of ${full.body.agents.length}; Api Server awake`;
 }
 
 async function checkActiveEmpty(ctx) {
@@ -1743,20 +1810,20 @@ async function checkActiveEmpty(ctx) {
 }
 
 async function checkActiveRecent(ctx) {
-  await ctx.page.locator("[data-bot='Dyson Swarm']").waitFor({ timeout: 15000 });
+  await ctx.page.locator("[data-bot='Web App']").waitFor({ timeout: 15000 });
   const before = await ctx.page.locator(".lcd").innerText();
-  if (before.includes("MUSIC MAKERS") || before.includes("Music Makers")) throw new Error("a finished bot is on main");
-  if (!before.includes("SMB Outreach")) throw new Error("the error bot is sleeping");
+  if (before.includes("DATA TOOLS") || before.includes("Data Tools")) throw new Error("a finished bot is on main");
+  if (!before.includes("Mail Client")) throw new Error("the error bot is sleeping");
   await ctx.page.locator(".vtl.err .alert[aria-label='Error']").first().waitFor({ timeout: 15000 });
   await ctx.page.locator(".hit[data-act=page]").click();
-  await ctx.page.locator("[data-bot='Music Makers']").waitFor({ timeout: 15000 });
-  if ((await ctx.page.locator(".lcd").innerText()).includes("SMB Outreach")) throw new Error("an error bot is on Sleeping");
+  await ctx.page.locator("[data-bot='Data Tools']").waitFor({ timeout: 15000 });
+  if ((await ctx.page.locator(".lcd").innerText()).includes("Mail Client")) throw new Error("an error bot is on Sleeping");
   await capture(ctx.page, ctx.evidence, "recent");
   await ctx.page.locator(".hit[data-act=page]").click();
   await ctx.page.locator(".hit[data-act=page]").click();
   await ctx.page.locator(".hit[data-act=page]").click();
   await ctx.page.locator(".v-t", { hasText: "WORKING" }).waitFor({ timeout: 15000 });
-  return "errors stay on main; Sleeping lists Music Makers";
+  return "errors stay on main; Sleeping lists Data Tools";
 }
 
 async function postInvoke(instance, cmd, args = {}) {
@@ -2026,14 +2093,14 @@ async function checkDeviceButtons(ctx) {
 
 async function checkDeviceNap(ctx) {
   await ctx.page.reload({ waitUntil: "domcontentloaded" });
-  await ctx.page.locator("[data-bot='Dyson Swarm']").waitFor({ timeout: 15000 });
+  await ctx.page.locator("[data-bot='Web App']").waitFor({ timeout: 15000 });
   const main = await ctx.page.locator(".lcd").innerText();
-  if (/Music Makers/i.test(main)) throw new Error("a finished bot is on main");
-  if (!main.includes("SMB Outreach")) throw new Error("the error bot is not on main");
+  if (/Data Tools/i.test(main)) throw new Error("a finished bot is on main");
+  if (!main.includes("Mail Client")) throw new Error("the error bot is not on main");
   await ctx.page.locator(".vtl.err").first().waitFor({ timeout: 15000 });
   await ctx.page.locator(".hit[data-act=page]").click();
-  await ctx.page.locator("[data-bot='Music Makers']").waitFor({ timeout: 15000 });
-  if ((await ctx.page.locator(".lcd").innerText()).includes("SMB Outreach")) throw new Error("an error bot is sleeping");
+  await ctx.page.locator("[data-bot='Data Tools']").waitFor({ timeout: 15000 });
+  if ((await ctx.page.locator(".lcd").innerText()).includes("Mail Client")) throw new Error("an error bot is sleeping");
   await ctx.page.locator(".hit[data-act=page]").click();
   await ctx.page.locator(".hit[data-act=page]").click();
   await ctx.page.locator(".hit[data-act=page]").click();
@@ -2041,21 +2108,21 @@ async function checkDeviceNap(ctx) {
 }
 
 async function checkDeviceActivity(ctx) {
-  const text = await ctx.page.locator("[data-bot='Dyson Swarm']").innerText();
+  const text = await ctx.page.locator("[data-bot='Web App']").innerText();
   if (!text.includes("Running tests")) throw new Error(text);
   if (text.toLowerCase().includes("cargo")) throw new Error(text);
   return text.trim();
 }
 
 async function checkDeviceSteps(ctx) {
-  const text = await ctx.page.locator("[data-bot='Dyson Swarm']").innerText();
+  const text = await ctx.page.locator("[data-bot='Web App']").innerText();
   if (!text.includes("3/5")) throw new Error(text);
-  return "3/5 on the Dyson tile";
+  return "3/5 on the Web tile";
 }
 
 async function checkDeviceTime(ctx) {
-  const dyson = await ctx.page.locator("[data-bot='Dyson Swarm']").innerText();
-  if (!dyson.includes("14m") && !dyson.includes("14 min")) throw new Error(dyson);
+  const webApp = await ctx.page.locator("[data-bot='Web App']").innerText();
+  if (!webApp.includes("14m") && !webApp.includes("14 min")) throw new Error(webApp);
   await ctx.page.locator(".hit[data-act=page]").click();
   const owl = await ctx.page.locator(".vcot", { hasText: "Night Owl" }).innerText();
   if (owl.includes("NaN") || /\d+\s*m/.test(owl) || owl.includes("0 min")) throw new Error(owl);
@@ -2063,14 +2130,14 @@ async function checkDeviceTime(ctx) {
   await ctx.page.locator(".hit[data-act=page]").click();
   await ctx.page.locator(".hit[data-act=page]").click();
   await ctx.page.locator(".hit[data-act=page]").click();
-  return "14 min on Dyson; Night Owl reads idle now";
+  return "14 min on Web; Night Owl reads idle now";
 }
 
 async function checkDeviceStuck(ctx) {
-  await ctx.page.locator("[data-bot='Career Agent'] .t-pet .spr.st-worried").waitFor({ timeout: 15000 });
-  const text = await ctx.page.locator("[data-bot='Career Agent']").innerText();
+  await ctx.page.locator("[data-bot='Api Server'] .t-pet .spr.st-worried").waitFor({ timeout: 15000 });
+  const text = await ctx.page.locator("[data-bot='Api Server']").innerText();
   if (!text.includes("Waiting for approval")) throw new Error(text);
-  return "Career Agent is worried";
+  return "Api Server is worried";
 }
 
 async function checkDeviceAlerts(ctx) {
@@ -2240,13 +2307,13 @@ async function checkDeviceSprites(ctx) {
 }
 
 async function checkDeviceStill(ctx) {
-  const spr = await ctx.page.locator("[data-bot='Redwood RAG'] .t-pet .spr").elementHandle();
-  if (!spr) throw new Error("no Redwood sprite");
+  const spr = await ctx.page.locator("[data-bot='Docs Bot'] .t-pet .spr").elementHandle();
+  if (!spr) throw new Error("no Docs sprite");
   await sleep(1500);
-  if (!(await spr.evaluate((el) => el.isConnected))) throw new Error("the Redwood sprite was replaced while its row was unchanged");
+  if (!(await spr.evaluate((el) => el.isConnected))) throw new Error("the Docs sprite was replaced while its row was unchanged");
   const name = await ctx.page.locator(".spr.st-working .sb").first().evaluate((el) => getComputedStyle(el).animationName);
   if (name !== "bobw") throw new Error(`idle loop ${name}`);
-  return "Redwood stayed put; the working bob still loops";
+  return "Docs stayed put; the working bob still loops";
 }
 
 async function checkNewTokens(ctx) {
@@ -2281,7 +2348,7 @@ async function checkSubStatus(ctx) {
   }
   if (!subs.some((agent) => agent.started_at)) throw new Error("no sub-agent has a start time");
   if (ctx.instance.sample === "demo") {
-    await ctx.page.locator("[data-bot='Dyson Swarm']").click();
+    await ctx.page.locator("[data-bot='Web App']").click();
     await ctx.page.locator(".hr[data-status]").first().waitFor({ timeout: 15000 });
     const shown = await ctx.page.locator(".hr").evaluateAll((nodes) =>
       nodes.map((node) => ({
@@ -2662,9 +2729,9 @@ async function checkDeviceLayout(ctx) {
       if (count === 4 && !klass.includes("quad")) throw new Error(klass);
       if (count === 9 && !klass.includes("nine")) throw new Error(klass);
       if (count === 4 || count === 9) {
-        const smb = await ctx.page.locator("[data-bot='SMB Outreach']").innerText();
-        if (count === 4 && !smb.includes("Login failed on the CRM")) throw new Error(smb);
-        if (count === 9 && (!smb.includes("Login failed") || smb.includes("on the CRM"))) throw new Error(smb);
+        const mail = await ctx.page.locator("[data-bot='Mail Client']").innerText();
+        if (count === 4 && !mail.includes("Login failed on the CRM")) throw new Error(mail);
+        if (count === 9 && (!mail.includes("Login failed") || mail.includes("on the CRM"))) throw new Error(mail);
       }
       if (/\b0 min\b|idle 0m|0m ago/.test(text)) throw new Error(text);
       if (count === 12) {
@@ -2677,7 +2744,7 @@ async function checkDeviceLayout(ctx) {
     }
     await cast(4);
     await ctx.page.locator(".hit[data-act=page]").click();
-    if ((await ctx.page.locator(".lcd").innerText()).includes("SMB Outreach")) throw new Error("error bot is on Sleeping");
+    if ((await ctx.page.locator(".lcd").innerText()).includes("Mail Client")) throw new Error("error bot is on Sleeping");
     await ctx.page.locator(".hit[data-act=page]").click();
     await ctx.page.locator(".hit[data-act=page]").click();
     await ctx.page.locator(".hit[data-act=page]").click();
@@ -2859,29 +2926,31 @@ async function checkDeviceLog(ctx) {
   try {
     await closeAdvanced(page);
     await reachMain(page);
-    await page.locator("[data-bot='Career Agent']").click();
+    await page.locator("[data-bot='Api Server']").click();
     await page.locator(".bp").waitFor({ timeout: 15000 });
     const open = await hintText(page);
     if (open !== "Enter: agent · NEXT: history") throw new Error(open);
     await openAgent(page);
     await page.keyboard.press("Enter");
     await page.locator(".v-t", { hasText: "LOG" }).waitFor({ timeout: 15000 });
-    if (await hintText(page)) throw new Error(`career log hint ${await hintText(page)}`);
+    if (await hintText(page)) throw new Error(`Api Server log hint ${await hintText(page)}`);
     const dot = await page.locator(".v-dots button.on").first().getAttribute("data-dot");
     if (dot !== "main") throw new Error("the log left the Main dot");
     await page.locator(".hit[data-act=back]").click();
     await page.locator(".bp").waitFor({ timeout: 15000 });
     await page.keyboard.press("Escape");
+    await page.locator(".ag-row .hr", { hasText: "drafter" }).click();
+    await page.locator(".agent").waitFor({ timeout: 3000 });
     await page.locator(".hr", { hasText: "drafter" }).hover();
     if ((await hintText(page)) !== "Enter or click: open drafter log") throw new Error(await hintText(page));
     await page.locator(".hr", { hasText: "drafter" }).click();
-    await page.locator(".lg-of", { hasText: "Career Agent" }).waitFor({ timeout: 15000 });
+    await page.locator(".lg-of", { hasText: "Api Server" }).waitFor({ timeout: 15000 });
     if (await hintText(page)) throw new Error(await hintText(page));
     await page.locator(".hit[data-act=home]").click();
     await page.locator(".vtl").first().waitFor({ timeout: 15000 });
     await reachMain(page);
 
-    await page.locator("[data-bot='Dyson Swarm']").click();
+    await page.locator("[data-bot='Web App']").click();
     await page.locator(".bp-h .bot-open").click();
     await page.locator(".agent").waitFor();
     await page.keyboard.press("Enter");
@@ -2893,11 +2962,11 @@ async function checkDeviceLog(ctx) {
     if (!rowBox || rowBox.height < 10 || !footBox || !appBox) throw new Error("log row has no box");
     if (rowBox.y < appBox.y || rowBox.y + rowBox.height > appBox.y + appBox.height + 1) throw new Error("log row sits outside the LCD");
     if (footBox.y < rowBox.y + rowBox.height) throw new Error("footer covers the log");
-    if (!(await page.locator(".lg-nm").innerText()).includes("DYSON")) throw new Error("log header has no name");
+    if (!(await page.locator(".lg-nm").innerText()).includes("WEB")) throw new Error("log header has no name");
     const first = await page.locator(".lcd").innerText();
     if (/exec_|apply_patch|tool_result|session_start|1200 tokens|box\.local|spawn_agent/.test(first)) throw new Error(`raw kind on the log: ${first}`);
     if (/\b0m ago\b/.test(first) || !first.includes("just now")) throw new Error("log time column is wrong");
-    if (await hintText(page)) throw new Error(`dyson log hint ${await hintText(page)}`);
+    if (await hintText(page)) throw new Error(`Web App log hint ${await hintText(page)}`);
     if (!(await page.locator(".v-pg").innerText()).includes("1/2")) throw new Error("log pager missing");
     await page.locator(".pg[data-log='1']").click();
     await page.waitForFunction(() => (document.querySelector(".v-pg")?.textContent ?? "").includes("2/2"));
@@ -2928,7 +2997,7 @@ async function checkDeviceLog(ctx) {
   await reachMain(page);
   await page.locator(".hit[data-act=page]").click();
   await page.locator(".v-t", { hasText: "SLEEPING" }).waitFor({ timeout: 15000 });
-  await page.locator("[data-bot='Music Makers']").click();
+  await page.locator("[data-bot='Data Tools']").click();
   await openAgent(page);
   await page.keyboard.press("Enter");
   const music = await page.locator(".lcd").innerText();
@@ -2947,7 +3016,7 @@ async function checkDeviceLog(ctx) {
   await page.locator(".vtl").first().waitFor({ timeout: 15000 });
 
   await reachMain(page);
-  await page.locator("[data-bot='SMB Outreach']").click();
+  await page.locator("[data-bot='Mail Client']").click();
   await page.locator(".hit[data-act=page]").click();
   await page.locator(".bp-h .bot-open").click();
     await page.locator(".agent").waitFor();
@@ -2974,9 +3043,9 @@ async function checkDeviceLog(ctx) {
         const tiles = [...document.querySelectorAll(".vtl")];
         return tiles.length === 1 && (tiles[0].textContent ?? "").includes(word);
       }, marker, { timeout: 15000 });
-      if ((await hintText(page)) !== "Enter or click: open Kardashev Clock") throw new Error(await hintText(page));
+      if ((await hintText(page)) !== "Enter or click: open Time Tracker") throw new Error(await hintText(page));
       if (await page.locator(".v-k, .bp-back, .nav-back").count()) throw new Error("an old control is on the grid");
-      await page.locator("[data-bot='Kardashev Clock']").click();
+      await page.locator("[data-bot='Time Tracker']").click();
       await page.locator(".bp").waitFor({ timeout: 15000 });
       await openAgent(page);
       if ((await hintText(page)) !== "Enter: log · NEXT: stats") throw new Error(await hintText(page));
@@ -3050,7 +3119,7 @@ async function checkDeviceLog(ctx) {
       }),
     });
     if (!bare.ok) throw new Error(`bare error cast ${bare.status}`);
-    await page.locator("[data-bot='Kardashev Clock']").click();
+    await page.locator("[data-bot='Time Tracker']").click();
     await page.locator(".bp").waitFor({ timeout: 15000 });
     await openAgent(page);
     await page.waitForFunction(() => !document.querySelector(".bp [data-k=now]"), null, { timeout: 15000 });
@@ -3142,7 +3211,7 @@ async function checkDeviceReconnect(ctx) {
   await ctx.page.locator("[data-k=re]", { hasText: "reconnecting…" }).waitFor({ timeout: 5000 });
   const lcd = await ctx.page.locator(".lcd").innerText();
   const host = new URL(ctx.instance.serverUrl).host;
-  if (!lcd.includes("Career") && !lcd.includes("Dyson") && !lcd.includes("Redwood")) throw new Error(lcd);
+  if (!lcd.includes("Api") && !lcd.includes("Web") && !lcd.includes("Docs")) throw new Error(lcd);
   if (lcd.includes(host) || /https?:/i.test(lcd) || lcd.toLowerCase().includes("timed out") || lcd.includes("error sending")) {
     throw new Error(lcd);
   }
@@ -3538,6 +3607,12 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems, agen
     });
     await page.locator(".live-pill").click();
     await page.locator(".v-t", { hasText: "HISTORY" }).waitFor({ timeout: 3000 });
+    const liveIds = new Set(agents.filter(a => expected.has(a.id) && (
+      ["working", "thinking"].includes(a.state) || (a.liveness === "live" && !a.ended_at && a.state !== "done")
+    )).map(a => a.id));
+    const pastCount = expected.size - liveIds.size;
+    if (await page.locator(".live-pill").innerText() !== pastCount + " total") problems.push("incorrect history count");
+    await geometryAt(page, `${label} bot ${b} history`, problems);
     const rows = Math.max(expected.size, await page.locator(".ag-row").count(), 1);
     if (!expected.size || (sample.startsWith("messy-real") && expected.size < 6)) problems.push(`[${label}] missing expected agents`);
     const opened = [];
@@ -3545,17 +3620,24 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems, agen
     let quietIndex = -1;
     let helperIndex = rows;
     for (let r = 0; r < rows; r++) {
-      if (r > 0) {
+      // History and Live have independent selection indices. Walk every ID across both.
+      if (r === pastCount) {
+        await page.locator(".live-pill").click();
+        await page.locator(".live-count").waitFor({ timeout: 3000 });
+      }
+      const localRow = r < pastCount ? r : r - pastCount;
+      if (localRow > 0) {
         await page.keyboard.press("ArrowDown");
         await page.waitForTimeout(60);
       }
       const selected = page.locator(".ag-row.sel");
       const sel = await selected.evaluateAll((els) => els.length === 1 ? els[0].dataset.row : null);
-      if (sel !== String(r) || !(await selected.isVisible())) {
-        problems.push(`[${label} bot ${b}] selected row ${sel}, wanted ${r}`);
+      if (sel !== String(localRow) || !(await selected.isVisible())) {
+        problems.push(`[${label} bot ${b}] selected row ${sel}, wanted ${localRow}`);
         break;
       }
       const agentId = await selected.getAttribute("data-id");
+      if (liveIds.has(agentId) !== (r >= pastCount)) problems.push("session in wrong panel " + agentId);
       if (!expected.delete(agentId)) problems.push(`[${label} bot ${b}] unexpected or duplicate agent at row ${r}`);
       await selected.evaluate((el) => {
         const rect = el.getBoundingClientRect();
@@ -3622,7 +3704,7 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems, agen
       for (let r = rows - 1; r > quietIndex; r--) await page.locator(".row-nav [data-act=up]").click({ timeout: 2000 });
       const quiet = agents.find((agent) => agent.id === "messy-opencode-quiet");
       if (label === "screen") await page.clock.setFixedTime(new Date(quiet.last_activity_ms + 599000));
-      await page.locator(`.ag-row[data-row="${quietIndex}"] .run-title`).click({ timeout: 2000 });
+      await page.locator(`.ag-row[data-row="${quietIndex - pastCount}"] .run-title`).click({ timeout: 2000 });
       await page.locator(".hint").click();
       if (await page.locator(".lg").getAttribute("data-agent", { timeout: 2000 }) !== quiet.id) problems.push(`[${label}] wrong log by mouse`);
       if (label === "screen") {
@@ -3730,6 +3812,8 @@ const CHECKS = [
   { feature: "settings", id: "settings-reject", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkReject },
   { feature: "settings", id: "settings-quit", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkQuit },
   { feature: "settings", id: "settings-save", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkSave },
+  { feature: "settings", id: "settings-chooser", when: "--server mock --sample demo", applies: demo, browser: "page", run: ctx => checkFirstRun(ctx, false) },
+  { feature: "settings", id: "settings-demo", when: "--server mock --sample demo", applies: demo, browser: "page", run: ctx => checkFirstRun(ctx, true) },
   { feature: "settings", id: "settings-setup", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkSetup },
   { feature: "settings", id: "settings-upgrade", when: "--server mock --sample demo", applies: demo, browser: null, run: checkUpgrade },
   { feature: "settings", id: "settings-connect", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkConnect },

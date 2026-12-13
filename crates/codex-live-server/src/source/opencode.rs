@@ -362,10 +362,10 @@ mod tests {
              CREATE TABLE part (id text primary key, message_id text not null, session_id text not null, time_created integer not null, time_updated integer not null, data text not null);",
         )
         .unwrap();
-        conn.execute("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, agent, model, time_created, time_updated, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write) VALUES ('s1','p',NULL,'main','/workspace/codex-big-build','DO NOT LEAK PROMPT','1','builder','opencode-model',1799999700000,1799999900000,1000,200,50,300,20)", []).unwrap();
-        conn.execute("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, agent, model, time_created, time_updated, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write) VALUES ('s2','p','s1','child','/workspace/codex-big-build','child prompt text','1','helper','opencode-model',1799999800000,1799999950000,100,20,0,10,0)", []).unwrap();
+        conn.execute("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, agent, model, time_created, time_updated, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write) VALUES ('s1','p',NULL,'main','/workspace/sample-app','DO NOT LEAK PROMPT','1','builder','opencode-model',1799999700000,1799999900000,1000,200,50,300,20)", []).unwrap();
+        conn.execute("INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, agent, model, time_created, time_updated, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write) VALUES ('s2','p','s1','child','/workspace/sample-app','child prompt text','1','helper','opencode-model',1799999800000,1799999950000,100,20,0,10,0)", []).unwrap();
         conn.execute("INSERT INTO todo (session_id, content, status, priority, position, time_created, time_updated) VALUES ('s1','Fit the popup rows','in_progress','high',1,1799999800000,1799999800000)", []).unwrap();
-        let part = serde_json::json!({"type":"tool","tool":"read","state":{"status":"completed","input":{"filePath":"/workspace/codex-big-build/app/src/view.ts","prompt":"secret prompt"},"title":"Read /workspace/codex-big-build/app/src/view.ts"}});
+        let part = serde_json::json!({"type":"tool","tool":"read","state":{"status":"completed","input":{"filePath":"/workspace/sample-app/app/src/view.ts","prompt":"secret prompt"},"title":"Read /workspace/sample-app/app/src/view.ts"}});
         conn.execute("INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES ('p1','m1','s1',1799999900000,1799999900000,?)", [part.to_string()]).unwrap();
         let bash = serde_json::json!({"type":"tool","tool":"bash","state":{"status":"running","input":{"command":"cargo test -- --secret should-not-leak"},"title":"cargo test -- --secret should-not-leak"}});
         conn.execute("INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES ('p2','m2','s2',1799999950000,1799999950000,?)", [bash.to_string()]).unwrap();
@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(snap.agents.len(), 2);
         let parent = snap.agents.iter().find(|a| a.id == "s1").unwrap();
         let child = snap.agents.iter().find(|a| a.id == "s2").unwrap();
-        assert_eq!(parent.bot, "Grokagatchi");
+        assert_eq!(parent.bot, "Sample App");
         assert_eq!(child.parent_id.as_deref(), Some("s1"));
         assert_eq!(parent.children, vec!["s2".to_string()]);
         assert_eq!(parent.steps[0].status, StepStatus::Current);

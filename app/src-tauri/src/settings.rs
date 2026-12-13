@@ -136,7 +136,7 @@ mod tests {
         let mut settings = LocalSettings::default();
         assert_eq!(settings.shell, "lemon-pop");
         assert!(settings.characters.is_empty());
-        settings.characters.insert("dyson".into(), "pip".into());
+        settings.characters.insert("web-app".into(), "pip".into());
         save_path(&path, &settings).unwrap();
         assert_eq!(load_path(&path), settings);
         let _ = std::fs::remove_dir_all(&dir);

@@ -1,9 +1,8 @@
-use clap::Parser;
 use codex_live_server::api::{router, AppState};
 use codex_live_server::config::{Config, Overrides};
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
-    let config = Config::parse();
+    let config = Config::load();
     let sources = config.sources();
     let state = AppState::new(config.clone(), sources);
 

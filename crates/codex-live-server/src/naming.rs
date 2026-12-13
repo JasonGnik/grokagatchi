@@ -1,7 +1,4 @@
 //! Bot display names from a session's working directory.
-//!
-//! The built-in folder map is the default. A user file (`BOTS_PATH`, otherwise
-//! `<config dir>/codex-live/bots.json`) overlays `{folder: {name, color}}`.
 
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -12,21 +9,6 @@ struct BotStyle {
     name: String,
     color: Option<String>,
 }
-
-const BOT_NAMES: &[(&str, &str)] = &[
-    ("design-studio", "Design Studio"),
-    ("career-agent", "Career Agent"),
-    ("redwood-rag", "Redwood RAG"),
-    ("redwood-rag-work", "Redwood RAG"),
-    ("dyson-swarm", "Dyson Swarm"),
-    ("music-makers", "Music Makers"),
-    ("smb-outreach", "SMB Outreach"),
-    ("kardashev-clock", "Kardashev Clock"),
-    ("grokagatchi", "Grokagatchi"),
-    ("codex-live", "Grokagatchi"),
-    ("codex-big-build", "Grokagatchi"),
-    ("codex-live-repo", "Grokagatchi"),
-];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotName {
@@ -40,57 +22,87 @@ pub struct BotMap {
     folders: HashMap<String, BotStyle>,
 }
 
-#[derive(Debug, Deserialize)]
-struct Overlay {
-    name: Option<String>,
-    color: Option<String>,
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Overlay {
+    Name(String),
+    Style {
+        name: Option<String>,
+        color: Option<String>,
+    },
 }
 
 impl BotMap {
     pub fn defaults() -> Self {
-        let folders = BOT_NAMES
-            .iter()
-            .map(|(dir, name)| {
-                (
-                    (*dir).to_string(),
-                    BotStyle {
-                        name: (*name).to_string(),
-                        color: None,
-                    },
-                )
-            })
-            .collect();
-        Self { folders }
+        Self {
+            folders: HashMap::new(),
+        }
     }
 
-    /// Missing or unreadable file keeps the defaults. Invalid JSON keeps the defaults.
+    pub fn configured(path: Option<&Path>, inline: Option<&str>, fallback: &Path) -> Self {
+        if let Some(path) = path {
+            return Self::load(path);
+        }
+        match inline {
+            Some(value) => Self::parse(value, true).unwrap_or_else(Self::invalid),
+            None => Self::load(fallback),
+        }
+    }
+
+    fn invalid() -> Self {
+        eprintln!("Warning: invalid bot name map, using folder titles");
+        Self::defaults()
+    }
+
     pub fn load(path: &Path) -> Self {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text, false).unwrap_or_else(Self::invalid),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::defaults(),
+            Err(e) => {
+                eprintln!("Warning: cannot read bot name map ({e}), using folder titles");
+                Self::defaults()
+            }
+        }
+    }
+
+    fn parse(text: &str, inline: bool) -> Option<Self> {
+        let entries: HashMap<String, Overlay> = if inline && !text.trim_start().starts_with('{') {
+            text.split(',')
+                .map(|pair| {
+                    let (key, name) = pair.split_once('=')?;
+                    Some((key.trim().to_owned(), Overlay::Name(name.to_owned())))
+                })
+                .collect::<Option<_>>()?
+        } else {
+            serde_json::from_str(text).ok()?
+        };
         let mut map = Self::defaults();
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return map;
-        };
-        let Ok(over) = serde_json::from_str::<HashMap<String, Overlay>>(&text) else {
-            return map;
-        };
-        for (folder, overlay) in over {
-            let name = overlay
-                .name
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| {
-                    map.folders
-                        .get(&folder)
-                        .map(|s| s.name.clone())
-                        .unwrap_or_else(|| folder.clone())
-                });
+        for (folder, overlay) in entries {
+            let (name, color) = match overlay {
+                Overlay::Name(name) => (name, None),
+                Overlay::Style { name, color } => (
+                    name.or_else(|| color.as_ref().map(|_| title_case_slug(&folder)))?,
+                    color,
+                ),
+            };
+            if folder.trim().is_empty()
+                || folder.trim() != folder
+                || folder.contains(char::is_control)
+                || folder.contains(['/', '\\'])
+                || name.trim().is_empty()
+                || name.contains(char::is_control)
+            {
+                return None;
+            }
             map.folders.insert(
                 folder,
                 BotStyle {
-                    name,
-                    color: overlay.color.and_then(|c| valid_color(&c)),
+                    name: name.trim().to_owned(),
+                    color: color.and_then(|c| valid_color(&c)),
                 },
             );
         }
-        map
+        Some(map)
     }
 
     /// First folder under `workspace` -> mapped display name (else the folder name);
@@ -104,19 +116,19 @@ impl BotMap {
             let mut parts = rest.split('/').filter(|p| !p.is_empty());
             if let Some(first) = parts.next() {
                 let repo_path = Path::new(&ws).join(first);
-                let remote_style =
-                    repo_slug_from_git(&repo_path).and_then(|slug| self.folders.get(&slug));
+                let main = main_repo_folder(&repo_path);
+                let folder = main.as_deref().unwrap_or(first);
                 let style = self
                     .folders
                     .get(first)
+                    .or_else(|| self.style_for_folder(folder))
                     .or_else(|| {
-                        main_repo_folder(&repo_path).and_then(|main| self.style_for_folder(&main))
-                    })
-                    .or(remote_style)
-                    .or_else(|| self.prefix_style(first));
-                let bot = style
-                    .map(|s| s.name.clone())
-                    .unwrap_or_else(|| first.to_string());
+                        if self.folders.is_empty() {
+                            return None;
+                        }
+                        repo_slug_from_git(&repo_path).and_then(|slug| self.folders.get(&slug))
+                    });
+                let bot = style.map_or_else(|| title_case_slug(folder), |s| s.name.clone());
                 let color = style.and_then(|s| s.color.clone());
                 let tail: Vec<&str> = parts.collect();
                 let worktree = (!tail.is_empty()).then(|| tail.join("/"));
@@ -131,9 +143,10 @@ impl BotMap {
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| cwd.to_string());
+        let bot = main_repo_folder(Path::new(cwd)).unwrap_or(bot);
         let style = self.folders.get(&bot);
         BotName {
-            bot: style.map_or(bot, |s| s.name.clone()),
+            bot: style.map_or_else(|| title_case_slug(&bot), |s| s.name.clone()),
             worktree: None,
             color: style.and_then(|s| s.color.clone()),
         }
@@ -146,7 +159,7 @@ impl BotMap {
     }
 
     /// Longest mapped folder that `folder` extends with a `-` or `_` suffix,
-    /// e.g. `grokagatchi-v011` -> `grokagatchi`. Keeps scratch worktrees under
+    /// e.g. `web-app-preview` -> `web-app`. Keeps scratch worktrees under
     /// the bot that owns them instead of minting a fake bot.
     fn prefix_style(&self, folder: &str) -> Option<&BotStyle> {
         self.folders
@@ -168,9 +181,6 @@ impl BotMap {
         }
         if let Some(style) = self.folders.get(slug) {
             return style.name.clone();
-        }
-        if let Some(base) = slug.strip_suffix("-work") {
-            return self.bot_for_repo_slug(base);
         }
         title_case_slug(slug)
     }
@@ -267,7 +277,7 @@ fn valid_color(color: &str) -> Option<String> {
     }
 }
 
-/// First folder under `workspace` -> mapped display name, using the built-in map.
+/// First folder under `workspace` -> mapped display name, using folder titles.
 pub fn bot_name(cwd: &str, workspace: &Path) -> BotName {
     BotMap::defaults().resolve(cwd, workspace)
 }
@@ -282,29 +292,59 @@ mod tests {
     }
 
     #[test]
-    fn maps_known_folders() {
-        for (dir, want) in BOT_NAMES {
-            assert_eq!(name(&format!("/workspace/{dir}")).0, *want);
+    fn folder_titles_and_overrides() {
+        for (dir, want) in [
+            ("api-server", "Api Server"),
+            ("web-app", "Web App"),
+            ("docs-bot", "Docs Bot"),
+            ("grokagatchi", "Grokagatchi"),
+        ] {
+            assert_eq!(name(&format!("/workspace/{dir}")).0, want);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bots.json");
+        std::fs::write(&file, r#"{"web-app":"Site"}"#).unwrap();
+        for (path, inline, want) in [
+            (Some(file.as_path()), Some("web-app=UI"), "Site"),
+            (None, Some("web-app=UI,docs-bot=Docs"), "UI"),
+            (None, Some(r#"{"web-app":"JSON"}"#), "JSON"),
+            (None, None, "Site"),
+            (None, Some("bad"), "Web App"),
+            (None, Some("web-app=  "), "Web App"),
+        ] {
+            let map = BotMap::configured(path, inline, &file);
+            assert_eq!(map.bot_for_repo_slug("web-app"), want);
+            assert_eq!(
+                map.resolve(
+                    "/Users/example/code/web-app",
+                    Path::new("/Users/example/code")
+                )
+                .bot,
+                want
+            );
         }
     }
 
     #[test]
     fn scratch_worktree_folders_map_to_their_bot() {
-        assert_eq!(name("/workspace/grokagatchi-v011").0, "Grokagatchi");
+        let map = BotMap::parse("web-app=Site", true).unwrap();
         assert_eq!(
-            name("/workspace/grokagatchi-smoke-fix/app").0,
-            "Grokagatchi"
+            map.resolve("/workspace/web-app-preview", Path::new("/workspace"))
+                .bot,
+            "Site"
         );
-        assert_eq!(name("/workspace/codex-big-build").0, "Grokagatchi");
-        assert_eq!(name("/workspace/career-agent-wt2").0, "Career Agent");
-        assert_eq!(name("/workspace/grokagatchiv2").0, "grokagatchiv2");
+        assert_eq!(
+            map.resolve("/workspace/web-appv2", Path::new("/workspace"))
+                .bot,
+            "Web Appv2"
+        );
     }
 
     #[test]
     fn linked_worktree_uses_main_repo_folder() {
         let root = std::env::temp_dir().join(format!("naming-wt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let main_git = root.join("career-agent/.git");
+        let main_git = root.join("api-server/.git");
         let wt_meta = main_git.join("worktrees/odd-name");
         std::fs::create_dir_all(&wt_meta).unwrap();
         std::fs::write(wt_meta.join("commondir"), "../..\n").unwrap();
@@ -312,7 +352,7 @@ mod tests {
         std::fs::create_dir_all(&wt).unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_meta.display())).unwrap();
         let b = bot_name(&wt.join("src").to_string_lossy(), &root);
-        assert_eq!(b.bot, "Career Agent");
+        assert_eq!(b.bot, "Api Server");
         assert_eq!(b.worktree.as_deref(), Some("src"));
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -320,12 +360,12 @@ mod tests {
     #[test]
     fn exposes_worktree() {
         assert_eq!(
-            name("/workspace/career-agent/wt-sidebar-gaps"),
-            ("Career Agent".into(), Some("wt-sidebar-gaps".into()))
+            name("/workspace/api-server/wt-live-tree"),
+            ("Api Server".into(), Some("wt-live-tree".into()))
         );
         assert_eq!(
-            name("/workspace/redwood-rag-work/a/b"),
-            ("Redwood RAG".into(), Some("a/b".into()))
+            name("/workspace/docs-bot/a/b"),
+            ("Docs Bot".into(), Some("a/b".into()))
         );
     }
 
@@ -333,7 +373,7 @@ mod tests {
     fn unknown_folder_uses_folder_name() {
         assert_eq!(
             name("/workspace/definitely-unknown-zzzz/wt-x"),
-            ("definitely-unknown-zzzz".into(), Some("wt-x".into()))
+            ("Definitely Unknown Zzzz".into(), Some("wt-x".into()))
         );
     }
 
@@ -341,9 +381,6 @@ mod tests {
     fn repo_slug_maps_grokagatchi_and_title_case() {
         let map = BotMap::defaults();
         assert_eq!(map.bot_for_repo_slug("grokagatchi"), "Grokagatchi");
-        assert_eq!(map.bot_for_repo_slug("codex-live"), "Grokagatchi");
-        assert_eq!(map.bot_for_repo_slug("codex-big-build"), "Grokagatchi");
-        assert_eq!(map.bot_for_repo_slug("codex-live-repo"), "Grokagatchi");
         assert_eq!(map.bot_for_repo_slug("my-bot"), "My Bot");
     }
 
@@ -354,20 +391,20 @@ mod tests {
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         std::fs::write(
             repo.join(".git/config"),
-            "[remote \"origin\"]\n\turl = git@github.com:JasonGnik/codex-live.git\n",
+            "[remote \"origin\"]\n\turl = git@github.com:example/sample-app.git\n",
         )
         .unwrap();
-        let map = BotMap::defaults();
+        let map = BotMap::parse("sample-app=Sample", true).unwrap();
         let got = map.resolve(&repo.join("wt-feature").to_string_lossy(), dir.path());
-        assert_eq!(got.bot, "Grokagatchi");
+        assert_eq!(got.bot, "Sample");
         assert_eq!(got.worktree.as_deref(), Some("wt-feature"));
     }
 
     #[test]
     fn outside_workspace_uses_basename() {
-        assert_eq!(name("/tmp"), ("tmp".into(), None));
-        assert_eq!(name("/home/box/proj"), ("proj".into(), None));
-        assert_eq!(name("/workspacex/foo"), ("foo".into(), None));
+        assert_eq!(name("/tmp"), ("Tmp".into(), None));
+        assert_eq!(name("/home/box/proj"), ("Proj".into(), None));
+        assert_eq!(name("/workspacex/foo"), ("Foo".into(), None));
     }
 
     #[test]
@@ -376,17 +413,17 @@ mod tests {
         let path = dir.path().join("bots.json");
         std::fs::write(
             &path,
-            "{\"career-agent\":{\"name\":\"Career Desk\",\"color\":\"#0Af\"},\"new-bot\":{\"name\":\"New Bot\",\"color\":\"nope\"}}",
+            "{\"api-server\":{\"name\":\"Api Desk\",\"color\":\"#0Af\"},\"new-bot\":{\"name\":\"New Bot\",\"color\":\"nope\"}}",
         )
         .unwrap();
         let map = BotMap::load(&path);
-        let career = map.resolve("/workspace/career-agent/wt", Path::new("/workspace"));
-        assert_eq!(career.bot, "Career Desk");
-        assert_eq!(career.color.as_deref(), Some("#0af"));
-        assert_eq!(career.worktree.as_deref(), Some("wt"));
-        let redwood = map.resolve("/workspace/redwood-rag-work", Path::new("/workspace"));
-        assert_eq!(redwood.bot, "Redwood RAG");
-        assert_eq!(redwood.color, None);
+        let api = map.resolve("/workspace/api-server/wt", Path::new("/workspace"));
+        assert_eq!(api.bot, "Api Desk");
+        assert_eq!(api.color.as_deref(), Some("#0af"));
+        assert_eq!(api.worktree.as_deref(), Some("wt"));
+        let docs = map.resolve("/workspace/docs-bot", Path::new("/workspace"));
+        assert_eq!(docs.bot, "Docs Bot");
+        assert_eq!(docs.color, None);
         let new_bot = map.resolve("/workspace/new-bot", Path::new("/workspace"));
         assert_eq!(new_bot.bot, "New Bot");
         assert_eq!(new_bot.color, None);
@@ -394,15 +431,15 @@ mod tests {
         std::fs::write(&broken, "not json").unwrap();
         assert_eq!(
             BotMap::load(&broken)
-                .resolve("/workspace/career-agent", Path::new("/workspace"))
+                .resolve("/workspace/api-server", Path::new("/workspace"))
                 .bot,
-            "Career Agent"
+            "Api Server"
         );
         assert_eq!(
             BotMap::load(&dir.path().join("missing.json"))
-                .resolve("/workspace/dyson-swarm", Path::new("/workspace"))
+                .resolve("/workspace/web-app", Path::new("/workspace"))
                 .bot,
-            "Dyson Swarm"
+            "Web App"
         );
     }
 }

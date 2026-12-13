@@ -42,22 +42,6 @@ export const STATES = ["working", "thinking", "idle", "done", "error"];
 
 export const LIVENESS = ["live", "recent", "inactive"];
 
-/** First folder under WORKSPACE, as the server's naming table publishes it. */
-export const BOT_NAMES = [
-  ["codex-big-build", "Grokagatchi"],
-  ["codex-live-repo", "Grokagatchi"],
-  ["codex-live", "Grokagatchi"],
-  ["grokagatchi", "Grokagatchi"],
-  ["design-studio", "Design Studio"],
-  ["redwood-rag", "Redwood RAG"],
-  ["career-agent", "Career Agent"],
-  ["redwood-rag-work", "Redwood RAG"],
-  ["dyson-swarm", "Dyson Swarm"],
-  ["music-makers", "Music Makers"],
-  ["smb-outreach", "SMB Outreach"],
-  ["kardashev-clock", "Kardashev Clock"],
-];
-
 export const TOKEN_KEYS = [
   "cached_input",
   "uncached_input",
@@ -270,8 +254,8 @@ export function botFromCwd(cwd, workspace = "/workspace") {
     const rest = cwd.slice(prefix.length).split("/").filter(Boolean);
     if (rest.length === 0) return { bot: cwd, worktree: null };
     const [first, ...tail] = rest;
-    const mapped = BOT_NAMES.find(([dir]) => dir === first);
-    return { bot: mapped ? mapped[1] : first, worktree: tail.length ? tail.join("/") : null };
+    const title = first.split(/[-_]/).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+    return { bot: title, worktree: tail.length ? tail.join("/") : null };
   }
   const base = cwd.split("/").filter(Boolean).pop() ?? cwd;
   return { bot: base, worktree: null };

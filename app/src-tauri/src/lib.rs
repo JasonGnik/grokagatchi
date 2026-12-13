@@ -46,12 +46,29 @@ fn set_servers(
     servers: Vec<String>,
 ) -> Result<Config, String> {
     let config = Config {
-        version: config::VERSION,
         servers: config::normalize(servers)?,
+        ..Config::default()
     };
+    save_connection(app, state, config)
+}
+
+#[tauri::command]
+fn set_mode(app: AppHandle, state: State<AppState>, mode: config::Mode) -> Result<Config, String> {
+    let config = Config {
+        mode,
+        ..state.config.lock().unwrap().clone()
+    };
+    save_connection(app, state, config)
+}
+
+fn save_connection(
+    app: AppHandle,
+    state: State<AppState>,
+    config: Config,
+) -> Result<Config, String> {
     config::save(&app, &config)?;
     *state.config.lock().unwrap() = config.clone();
-    state.servers.send_replace(config.servers.clone());
+    state.servers.send_replace(config.active_servers().to_vec());
     let _ = app.emit("config", &config);
     Ok(config)
 }
@@ -355,6 +372,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_config,
             set_servers,
+            set_mode,
             test_server,
             feed_snapshot,
             retry_now,
@@ -376,9 +394,13 @@ pub fn run() {
         ])
         .setup(|app| {
             let config = config::load(app.handle());
-            let (servers, rx) = watch::channel(config.servers.clone());
+            let (servers, rx) = watch::channel(config.active_servers().to_vec());
             let (recent_tx, recent_rx) = watch::channel(true);
-            let lead = config.servers.first().map(String::as_str).unwrap_or("");
+            let lead = config
+                .active_servers()
+                .first()
+                .map(String::as_str)
+                .unwrap_or("");
             let shared: feed::Shared = Arc::new(Mutex::new(feed::initial(lead)));
             let retry = Arc::new(feed::WakeSignal::new());
 

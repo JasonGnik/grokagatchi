@@ -1,4 +1,4 @@
-/* App layout around Design Studio's playground.css (sprites, states and keyframes live there). */
+/* App layout around playground.css (sprites, states and keyframes live there). */
 :root {
   --fp: "Press Start 2P", monospace;
   --fm: "IBM Plex Mono", monospace;
@@ -764,3 +764,18 @@ body[data-panel="advanced"] #device { display: none; }
   @keyframes settle { from { transform: translateY(3px); } }
 }
 #app.v .bot-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 5px; }
+
+#app.v .chooser .adv { width: 90%; height: 42px; flex-direction: column; color: var(--txt); font-size: 19px; }
+#app.v .chooser .sel { color: #ffe14a; background: #222019; }
+#app.v .chooser small, #app.v .setup-note { color: var(--soft); font-size: 14px; }
+#app.v .demo-tag { order: -1; margin-right: auto; color: #b6ff3b; white-space: nowrap; }
+#app.v .live-count { font-size: 14px; white-space: nowrap; }
+#app.v.settings .set-actions { display: flex; gap: 6px; }
+#app.v.pair .vtl { padding: 6px; align-items: center; justify-content: center; gap: 5px; text-align: center; }
+#app.v.pair .vtl > * { max-width: 100%; }
+#app.v.pair .t-top { flex-direction: column; }
+#app.v.pair .t-r { max-width: 100%; justify-content: center; gap: 3px; }
+#app.v.pair .t-cl { flex: none; height: 32px; }
+#app.v .compact-count { letter-spacing: -0.5px; }
+#app.v.pair .compact-count { letter-spacing: -0.6px; }
+#app.v.pair .t-nm { font-size: 19px; height: 20px; line-height: 20px; }

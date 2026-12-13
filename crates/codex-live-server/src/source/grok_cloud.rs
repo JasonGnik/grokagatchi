@@ -1952,10 +1952,10 @@ mod tests {
         fn get(&self, url: &str, bearer: Option<&str>) -> GetResponse {
             assert_eq!(bearer, Some(GH));
             self.urls.lock().unwrap().push(url.to_string());
-            let file = if url.contains("cloud-agents-feed-ef62") {
+            let file = if url.contains("update-guide") {
                 "commits-feed-empty.json"
-            } else if url.contains("security-feed-boundary-401e") {
-                "commits-security-401e.json"
+            } else if url.contains("auth-retry") {
+                "commits-retry.json"
             } else if url.contains("done-work") {
                 "commits-done.json"
             } else {
@@ -2049,7 +2049,7 @@ mod tests {
         agent
             .recent_log
             .iter()
-            .any(|line| line.text.contains("RunLine"))
+            .any(|line| line.text.contains("retry"))
     }
 
     #[test]
@@ -2084,7 +2084,7 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .any(|url| url.contains("security-feed-boundary-401e")));
+            .any(|url| url.contains("auth-retry")));
     }
 
     #[test]
@@ -2111,7 +2111,7 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .any(|url| url.contains("security-feed-boundary-401e")));
+            .any(|url| url.contains("auth-retry")));
         let again = src.snapshot(&subject_req());
         let again_security = again
             .agents
@@ -2151,16 +2151,14 @@ mod tests {
         let urls = github.urls.lock().unwrap().clone();
         let feed_fetches = urls
             .iter()
-            .filter(|url| url.contains("cloud-agents-feed-ef62"))
+            .filter(|url| url.contains("update-guide"))
             .count();
         assert_eq!(
             feed_fetches, 1,
             "first poll must mark the feed branch fetched"
         );
         assert!(
-            !urls
-                .iter()
-                .any(|url| url.contains("security-feed-boundary")),
+            !urls.iter().any(|url| url.contains("auth-retry")),
             "second branch must wait until feed runs are swept"
         );
         let mut later = subject_req();
@@ -2177,13 +2175,12 @@ mod tests {
         );
         let urls = github.urls.lock().unwrap();
         assert!(
-            urls.iter()
-                .any(|url| url.contains("security-feed-boundary-401e")),
+            urls.iter().any(|url| url.contains("auth-retry")),
             "fetched {urls:?}"
         );
         assert_eq!(
             urls.iter()
-                .filter(|url| url.contains("cloud-agents-feed-ef62"))
+                .filter(|url| url.contains("update-guide"))
                 .count(),
             1,
             "must not refetch the feed branch while it is fresh and swept"

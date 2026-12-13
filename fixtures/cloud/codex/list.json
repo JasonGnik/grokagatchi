@@ -2,6 +2,7 @@
   "tasks": [
     {
       "id": "task-pending",
+      "repository": "grokagatchi",
       "title": "Fix the feed",
       "status": "pending",
       "updated_at": "2026-12-04T18:00:00.000Z",
@@ -14,6 +15,7 @@
     },
     {
       "id": "task-ready",
+      "repository": "grokagatchi",
       "title": "one two three four five six seven eight nine ten eleven twelve thirteen",
       "status": "ready",
       "updated_at": "2026-12-04T21:49:55.000Z",

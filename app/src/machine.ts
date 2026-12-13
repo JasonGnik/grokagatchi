@@ -82,7 +82,7 @@ export const CONTROLS: readonly ControlRow[] = [
 
 export interface ActionContext {
   ids: string[];
-  awake: string[];
+  isLive: (id: string) => boolean;
   nameOf: (id: string) => string;
   /** What Enter does to the selected settings row, before the footer prefixes it. */
   settingsVerb: string;
@@ -263,7 +263,7 @@ function openSelection(device: Device, ctx: ActionContext): Step {
   if (device.page === "settings") return changeSettings(device, ctx, 1);
   const id = ctx.ids[device.index];
   if (!id) return noop(device);
-  return done(openBot(device, id, device.index, ctx.nameOf(id)));
+  return done(openBot(device, id, device.index, ctx.nameOf(id), ctx.isLive(id)));
 }
 
 function changeSettings(device: Device, ctx: ActionContext, dir: 1 | -1): Step {
@@ -347,8 +347,8 @@ function moveMain(device: Device, ctx: ActionContext, dx: number, dy: number): D
   return { ...device, index: cellAt(device.index, grid.columns, dx, dy, count) };
 }
 
-export function openBot(device: Device, id: string, index: number, bot: string): Device {
-  return { ...freshDevice(device.page, index), drill: id, bot, panel: device.page === "sleeping" ? "history" : undefined };
+function openBot(device: Device, id: string, index: number, bot: string, live: boolean): Device {
+  return { ...freshDevice(device.page, index), drill: id, bot, panel: device.page === "sleeping" && !live ? "history" : undefined };
 }
 
 export function selectRow(device: Device, row: number, rows: string[]): Device {

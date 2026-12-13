@@ -409,7 +409,7 @@ mod tests {
             .find(|a| a.id == "11111111-1111-4111-8111-111111111111")
             .expect("main session");
         assert_eq!(main.provider, Provider::Claude);
-        assert_eq!(main.bot, "Redwood RAG");
+        assert_eq!(main.bot, "Docs Bot");
         assert_eq!(main.model.as_deref(), Some("claude-sonnet-4-5"));
         assert_eq!(main.git_branch.as_deref(), Some("main"));
         assert_eq!(main.tokens.cached_input, 1900);
