@@ -693,7 +693,9 @@ function detailLines(session: Session, input: ScreenInput) {
   const steps = run.steps ?? [];
   const current = steps.findIndex(step => step.status === "current");
   if (current >= 0) lines.push(`<div class="ln">${pips(steps)}<span class="step-count">${current + 1}/${steps.length} · </span><span class="one">${esc(steps[current].label)}</span></div>`);
-  lines.push(`<div class="section-title">SUBAGENTS (${descendants.length})</div>`);
+  const busy = descendants.reduce((n, child) => n + Number(isBusy(child.run)), 0);
+  const count = descendants.length ? `<span class="busy-count">${busy} busy</span>` : "";
+  lines.push(`<div class="section-title">SUBAGENTS (${descendants.length})${count}</div>`);
   for (const child of descendants) lines.push(sidekick(child, input, true));
   lines.push('<div class="section-title">LIVE LOG</div>');
   const log = logLayout(run, input.wide).lines;
@@ -715,16 +717,30 @@ function agentView(snap: FeedSnapshot, session: Session, input: ScreenInput, hin
   const { device, now } = input;
   const stats = device.panel === "stats";
   const branch = shortBranch(run.git_branch || run.worktree || sessionLabel(run));
-  const status = logStatus(run, now);
-  const action = tone(run) === "err" ? reasonPlain(run) || "Error" : phrase(run) || status.text;
-  const title = `<button class="run-title" data-act="${stats ? "back" : "page"}" title="${stats ? "Back to agent" : "Open Stats"}"><span class="t-pet">${mini(run, 20, now)}${alertHtml(run, input.acked)}</span><span class="one grow pet-name">${esc(run.bot)}</span>${statusMark(run)}<span class="time">${esc(runtime(taskMins(run, now)))}</span></button>
+  const activity = phrase(run);
+  const active = !stats && activity && isBusy(run) && !tone(run);
+  const mark = statusMark(run);
+  const elapsed = `<span class="time">${esc(runtime(taskMins(run, now)))}</span>`;
+  const title = `<button class="run-title" data-act="${stats ? "back" : "page"}" title="${stats ? "Back to agent" : "Open Stats"}"><span class="t-pet">${mini(run, 20, now)}${alertHtml(run, input.acked)}</span><span class="one grow pet-name">${esc(run.bot)}</span>${active ? "" : mark + elapsed}</button>
     <div class="one branch" title="${esc(branch)}">${esc(branch)}</div>`;
-  const offset = device.offset ?? 0;
-  const lines = detailLines(session, input);
-  const cap = detailCapacity(input.wide);
-  const nav = !stats && lines.length > cap ? `<span class="row-nav"><button data-act="up" aria-label="Scroll up">▲</button>${offset + 1}/${lines.length - cap + 1}<button data-act="down" aria-label="Scroll down">▼</button></span>` : "";
-  const content = stats ? statsBody(run) :
-    `${tone(run) === "err" ? `<div class="step"><span class="vchip err">Error</span>${nowLine(run)}</div>` : `<div class="one step">${esc(action)}</div>`}<div class="detail-lines">${lines.slice(offset, offset + cap).join("")}</div>`;
+  let nav = "", content;
+  if (stats) {
+    content = statsBody(run);
+  } else {
+    const offset = device.offset ?? 0;
+    const lines = detailLines(session, input);
+    const cap = detailCapacity(input.wide);
+    if (lines.length > cap) nav = `<span class="row-nav"><button data-act="up" aria-label="Scroll up">▲</button>${offset + 1}/${lines.length - cap + 1}<button data-act="down" aria-label="Scroll down">▼</button></span>`;
+    let step;
+    if (active) {
+      step = `<div class="step current">${mark}<span class="one grow">${esc(activity)}</span>${elapsed}</div>`;
+    } else if (tone(run) === "err") {
+      step = `<div class="step"><span class="vchip err">Error</span>${nowLine(run)}</div>`;
+    } else {
+      step = `<div class="one step">${esc(activity || logStatus(run, now).text)}</div>`;
+    }
+    content = `${step}<div class="detail-lines">${lines.slice(offset, offset + cap).join("")}</div>`;
+  }
   const body = `<div class="bp ag-body agent" data-agent="${esc(run.id)}" style="--c:${spriteByKey(defaultCharacter(run.id))!.color}">${title}${content}</div>`;
   return { mode: "v bot", sections: { head: header(stats ? "STATS" : "AGENT", snap, nav), body, foot: footer(hint, "bot") } };
 }
