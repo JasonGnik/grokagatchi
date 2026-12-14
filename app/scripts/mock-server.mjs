@@ -237,7 +237,7 @@ function demo(step) {
     [0, "edit", "the reply"],
   ]);
   const docs = agent("demo-docs", "Docs Bot", "thinking", [842100, 61300, 22410, 9870], {
-    plain_activity: "Thinking",
+    plain_activity: "Editing README.md",
   });
   sub(docs, 1, "indexer", "working", 301400, 0, "Reading the index");
   agent("demo-time", "Time Tracker", "idle", [476000, 39500, 14300, 7700]);
@@ -374,7 +374,7 @@ function castSummary(count) {
     clone.attention = "none";
     clone.state = "working";
     clone.status = "working";
-    clone.plain_activity = "Writing";
+    clone.plain_activity = i % 2 ? "Reading feed.rs" : "Running tests";
     clone.started_at = new Date(Date.now() - (i + 1) * 60_000).toISOString();
     base.agents.push(clone);
   }
@@ -427,10 +427,11 @@ function overviewSummary(poll) {
   for (const [index, label] of labels.entries()) {
     const id = "session-" + index;
     const finished = index >= 4;
+    const last = Date.now() - (index === poll ? 12000 : 30000);
     const run = {
       ...seed, id, bot: "Api Server", display_label: label, git_branch: "feat/" + label,
       started_at: new Date(now - (finished ? 30 + index : 5 - index) * 60000).toISOString(),
-      last_activity_ms: now - (index === poll ? 0 : 30000),
+      last_activity_ms: last, last_activity_at: new Date(last).toISOString(),
       state: finished ? "done" : "thinking", status: finished ? "done" : "thinking",
       plain_activity: finished ? "Finished" : index === poll ? "Reviewing changes" : "Running tests",
       children: [], steps: [], liveness: finished ? "recent" : "live",

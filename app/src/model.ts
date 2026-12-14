@@ -75,6 +75,16 @@ export function preview(bot: BotView): Agent {
   return bot.alerts[0] ?? bot.live.sessions.find(s => isBusy(s.run))?.run ?? bot.live.sessions[0]?.run ?? bot.history[0].run;
 }
 
+// Keep the navigation ID stable while the freshest live session changes.
+export function latestSession(bot: BotView): Agent {
+  let latest = preview(bot);
+  if (bot.alerts.length) return latest;
+  for (const { run } of bot.live.sessions) {
+    if (isBusy(run) && run.last_activity_ms > latest.last_activity_ms) latest = run;
+  }
+  return latest;
+}
+
 export interface Limit {
   provider: Provider;
   percent: number | null;

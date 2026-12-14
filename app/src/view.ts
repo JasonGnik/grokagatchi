@@ -5,7 +5,7 @@ import { PAGE_ORDER, selectionHint, type ActionContext } from "./machine";
 import { gridFor, pageCount, sheetOf } from "./layout";
 import {
   bots, shortBranch, isLiveSession,
-  preview, isBusy, type Session, type LiveSubagent,
+  preview, latestSession, isBusy, type Session, type LiveSubagent,
   ctWhen,
   displayName,
   esc,
@@ -202,14 +202,17 @@ function tone(agent: Agent): string {
   return "";
 }
 
-function shortLabel(agent: Agent): string {
-  if (agent.attention === "needs_you") return "Needs you";
-  if (agent.state === "error" || agent.attention === "error") return errorText(agent, false);
-  const line = phrase(agent);
-  const hit = SHORT.find(([pattern]) => pattern.test(line));
-  if (hit) return hit[1];
-  const word: Record<string, string> = { working: "Working", thinking: "Thinking", idle: "Idle", done: "Done", error: "Error" };
-  return word[agent.state] ?? "";
+function homeAction(run: Agent, compact = false): string {
+  if (tone(run) === "err") return errorText(run, !compact);
+  const line = phrase(run) || chip(run).text;
+  if (!compact) return line;
+  return line.replace(/^Waiting for approval$/, "Needs you").replace(/^Waiting for subagents$/, "Waiting: subs")
+    .replace(/^Editing /, "Edit ").replace(/^Reading /, "Read ").replace(/^Running tests$/, "Testing");
+}
+
+function activityTime(run: Agent): string {
+  return Number.isFinite(run.last_activity_ms) && run.last_activity_ms > 0
+    ? `<span class="t-time" data-activity-id="${esc(run.id)}"></span>` : "";
 }
 
 function goalTitle(agent: Agent): string {
@@ -373,35 +376,39 @@ function tileClass(agent: Agent, selected: boolean, span = false): string {
 
 function tileNine(bot: BotView, input: ScreenInput, selected: boolean): string {
   const lead = preview(bot);
-  const time = taskClock(lead, input.now, false);
+  const run = latestSession(bot);
   const sprite = face(bot, input.appearance.characters);
   return (
     `<button type="button" class="${tileClass(lead, selected)}" data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" data-tauri-drag-region="false" style="--c:${sprite.color}">` +
-    `<div class="t-top"><span class="t-pet">${character(sprite, 20, visualOf(lead, input.now), "", false)}${alertHtml(lead, input.acked)}</span>` +
-    `${minis(bot, input.now, 1, 12)}${time ? `<span class="t-time">${time}</span>` : ""}</div>` +
-    `<div class="t-nm one">${esc(bot.bot)}</div><div class="t-ln one${tone(lead) ? ` ${tone(lead)}` : ""}">${esc(shortLabel(lead))}</div></button>`
+    `<div class="t-top"><span class="t-pet">${character(sprite, 16, visualOf(run, input.now), "", false)}${alertHtml(lead, input.acked)}</span>` +
+    `${activityTime(run)}</div>` +
+    `<div class="t-nm one">${esc(bot.bot)}</div><div class="compact-count one">${liveCount(bot, "small")}</div><div class="t-ln one${tone(lead) ? ` ${tone(lead)}` : ""}">${esc(homeAction(run, true))}</div></button>`
   );
 }
 
-function liveCount(bot: BotView) {
+function liveCount(bot: BotView, size: "small" | "medium" | "large") {
   const n = bot.live.sessions.length, m = bot.live.subagents;
-  return `${n} agent${n === 1 ? "" : "s"} · ${m} subagent${m === 1 ? "" : "s"}`;
+  if (size === "small" || (size === "medium" && n >= 10 && m >= 10)) {
+    return `${n} ses · ${m} sub`;
+  }
+  if (size === "medium") return `${n} session${n === 1 ? "" : "s"} · ${m} sub${m === 1 ? "" : "s"}`;
+  return `${n} session${n === 1 ? "" : "s"} · ${m} subagent${m === 1 ? "" : "s"}`;
 }
 
 function tileFour(bot: BotView, input: ScreenInput, selected: boolean, span: boolean, pair: boolean): string {
   const lead = preview(bot);
-  const time = taskClock(lead, input.now, true);
+  const run = latestSession(bot);
   const sprite = face(bot, input.appearance.characters);
-  const steps = lead.steps ?? [];
+  const steps = run.steps ?? [];
   const current = steps.findIndex((step) => step.status === "current");
   const at = current >= 0 ? current + 1 : steps.filter((step) => step.status === "done").length;
-  const pip = steps.length ? `<span class="pipl">${pips(steps)}${at}/${steps.length}</span>` : "";
-  const line = tone(lead) === "err" ? errorText(lead, true) : phrase(lead);
+  const progress = steps.length ? `<span class="pipl"><span class="one">${esc(taskClock(run, input.now, false))}</span>${steps.length <= 6 ? pips(steps) : ""}${at}/${steps.length}</span>` : "";
+  const line = homeAction(run);
   return (
     `<button type="button" class="${tileClass(lead, selected, span)}" data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" data-tauri-drag-region="false" style="--c:${sprite.color}">` +
-    `<div class="t-top"><span class="t-pet">${character(sprite, pair ? 56 : 32, visualOf(lead, input.now), "", false)}${alertHtml(lead, input.acked)}</span>` +
-    `<span class="t-r">${time ? `<span class="t-time">${esc(time)}</span>` : ""}${pip}${minis(bot, input.now, 3, 12)}</span></div>` +
-    `<div class="t-nm one">${esc(bot.bot)}</div><div class="compact-count one">${liveCount(bot)}</div>` +
+    `<div class="t-top"><span class="t-pet">${character(sprite, pair ? 56 : 32, visualOf(run, input.now), "", false)}${alertHtml(lead, input.acked)}</span>` +
+    `<span class="t-r">${activityTime(run)}${progress || minis(bot, input.now, 3, 12)}</span></div>` +
+    `<div class="t-nm one">${esc(bot.bot)}</div><div class="compact-count one">${liveCount(bot, "medium")}</div>` +
     `${line ? `<div class="t-ln t-cl${tone(lead) ? ` ${tone(lead)}` : ""}"><span class="one">${esc(line)}</span></div>` : ""}</button>`
   );
 }
@@ -413,17 +420,19 @@ function minis(bot: BotView, now: number, limit: number, size: number) {
 }
 
 function tileOne(bot: BotView, input: ScreenInput): string {
-  const run = preview(bot);
+  const lead = preview(bot);
+  const run = latestSession(bot);
   const sprite = face(bot, input.appearance.characters);
 
   const line = phrase(run) || chip(run).text;
-  return `<button class="${tileClass(run, true)}" data-id="${esc(run.id)}" data-bot="${esc(bot.bot)}" style="--c:${sprite.color}">
+  const branch = shortBranch(run.display_label || run.git_branch || run.worktree || "");
+  return `<button class="${tileClass(lead, true)}" data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" style="--c:${sprite.color}">
     <span class="t-pet">${character(sprite, 72, visualOf(run, input.now), "", false)}${alertHtml(run, input.acked)}</span>
     <span class="big-nm one">${esc(bot.bot)}</span>
     ${minis(bot, input.now, 7, 20)}
-    <span class="counts one">${liveCount(bot)}</span>
-    <span class="one time">${esc(sessionLabel(run))}</span>
-    <span class="preview"><span class="ag-dot ${isBusy(run) ? "working" : "error"}"></span><span class="one">${esc(line)}</span><span class="time">${esc(taskClock(run, input.now, false))}</span></span>
+    <span class="counts one">${liveCount(bot, "large")}</span>
+    ${branch ? `<span class="one time">${esc(branch)}</span>` : ""}
+    <span class="preview"><span class="ag-dot ${isBusy(run) ? "working" : "error"}"></span><span class="one">${esc(line)}</span>${activityTime(run)}</span>
   </button>`;
 }
 
