@@ -34,7 +34,7 @@ Preconditions:
 - **Upgrade.** `previous_build_keeps_its_server_and_a_fresh_install_does_not` reads the older files. A saved URL is kept. A previous launch without a saved URL opens the chooser. A fresh directory stays empty.
 - **Connect.** With the device on Setup, a second page opens Advanced, pastes the launched URL, and presses Test, then Save. Test shows Connected within 5 seconds. The device page leaves Setup and shows WORKING, and the bridge's poll count goes up.
 
-Choose Try Demo with HOME or the mouse. Reload and open Api Server, a child preview, History and Stats. Exit Demo in Settings. The drive restores its original mock URL.
+Choose Try Demo with HOME or the mouse. Reload and open Starpatch, a child preview, History and Stats. Exit Demo in Settings. The drive restores its original mock URL.
 
 ## Gotchas
 
