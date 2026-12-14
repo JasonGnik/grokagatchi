@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
 
-/// Largest transcript we'll read. Bigger files are skipped, not an error.
+/// Largest transcript read in full. Claude samples larger files.
 pub const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 pub fn denied_name(name: &str) -> bool {
