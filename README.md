@@ -96,7 +96,7 @@ The server skips missing provider directories.
 | Provider | Where the sessions are | What the header can show |
 | --- | --- | --- |
 | Codex (desktop app or CLI) | `$CODEX_HOME` (default `~/.codex`) | Weekly limit, only from a recorded `token_count` window |
-| Claude Code (CLI or Claude desktop app’s Code tab) | `$CLAUDE_DIR` (default `~/.claude`, sessions in `projects/`) | For session files over 16 MB, token counts cover the newest part of the file. Claude does not store a limit window in these files |
+| Claude Code (CLI or Claude desktop app’s Code tab) | `$CLAUDE_DIR` (default `~/.claude`, sessions in `projects/`) | Token counts. For session files over 16 MB, they cover the newest part of the file. Claude does not store a limit window in these files |
 | Gemini CLI | `$GEMINI_DIR` (default `~/.gemini`, chats in `tmp/`) | Token counts. `input` includes cached tokens; cached is split out |
 | Grok Build | `$GROK_HOME` (default `~/.grok`, sessions in `sessions/`) | Token counts from `usage.json`. `costUsdTicks` is ignored. The TUI `/usage` limit is not a file |
 
