@@ -2705,11 +2705,11 @@ async function checkDeviceLayout(ctx) {
     y: getComputedStyle(el).overflowY,
   }));
   if (overflow.x !== "hidden" || overflow.y !== "hidden") throw new Error(`LCD scrolls ${overflow.x}/${overflow.y}`);
-  async function cast(count) {
+  async function cast(count, indexed) {
     const res = await fetch(`${ctx.instance.serverUrl}/cast`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ count }),
+      body: JSON.stringify({ count, indexed }),
     });
     if (!res.ok) throw new Error(`cast ${count} ${res.status}`);
     await ctx.page.locator("#app").waitFor({ timeout: 15000 });
@@ -2744,6 +2744,14 @@ async function checkDeviceLayout(ctx) {
       }
       if (count === 0 && !text.includes("No bots working right now")) throw new Error(text);
     }
+    await cast(0, 12);
+    const empty = ctx.page.locator(".vemp");
+    const text = await empty.innerText();
+    if (!text.includes("No recent sessions") || !text.includes("12 indexed") || text.includes("sleeping")) throw new Error(text);
+    await assertGeometry(ctx.page);
+    await capture(ctx.page, ctx.evidence, "indexed");
+    await cast(0, 0);
+    if (!(await empty.innerText()).includes("No bots working right now")) throw new Error("empty index showed a window hint");
     await cast(4);
     await ctx.page.locator(".hit[data-act=page]").click();
     if ((await ctx.page.locator(".lcd").innerText()).includes("Mail Client")) throw new Error("error bot is on Sleeping");

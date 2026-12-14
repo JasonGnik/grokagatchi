@@ -64,6 +64,10 @@ createServer((req, res) => {
       summary = payload.layout === "overview" ? overviewSummary(payload.poll) : payload.layout === "stress"
         ? stressSummary(payload.attention === "error" ? "error" : "needs_you", payload.reason !== false, payload.activity)
         : castSummary(Number(payload.count));
+      if (payload.indexed !== undefined) {
+        summary = applyActive({ ...summary, agents: [] });
+        summary.counts.threads_total = payload.indexed;
+      }
       push();
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, agents: summary.agents.length }));

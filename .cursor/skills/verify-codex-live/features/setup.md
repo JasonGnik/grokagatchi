@@ -8,9 +8,9 @@ A person sends one prompt to their Grok Bot. The agent runs `scripts/install-ser
 
 ## How to get to it (user POV)
 
-- Send the prompt in the README section "Set up with your Grok Bot".
+- Follow Quick Start C in the README to clone the repo and run the installer as the Codex user.
 - Install Tailscale on the laptop from the official download page and sign in.
-- Open the Tailscale login URL the agent sends, once, with that same account. The account in the Tailscale menu matches `account=` from `scripts/status.sh`.
+- Open the installer’s Tailscale login URL, once, with that same account. The account in the Tailscale menu matches `account=` from `scripts/status.sh`.
 - Download the app. Open Settings, then Advanced, paste the tailnet URL, and press Test. On a Mac, clear the quarantine flag or right-click Open.
 - Anyone on the same tailnet can read the feed. Tighten that later by narrowing the tailnet policy so only the intended user can connect on tcp:443.
 
@@ -26,5 +26,5 @@ Preconditions:
 ## Gotchas
 
 - This check proves the scripts and the workflows declare the install path. The container job is what proves `/health` answers and that a second run does not restart the server.
-- `--no-tunnel` is the smoke test. A setup for a person does not pass it.
+- Use `--no-tunnel` for local previews, private tunnels and the smoke test.
 - The scripts refuse a bind that is not `127.0.0.1`. They do not call Funnel, sudo, or `codex login`.
