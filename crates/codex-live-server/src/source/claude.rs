@@ -602,6 +602,7 @@ mod tests {
         let session = "55555555-5555-4555-8555-555555555555";
         let first = format!("{session}:a123456");
         let second = format!("{session}:c345678");
+        assert_eq!(agents[session].bot, agents[DESKTOP].bot);
         assert_eq!(agents[session].children, [first.as_str()]);
         assert_eq!(agents[first.as_str()].parent_id.as_deref(), Some(session));
         assert_eq!(agents[first.as_str()].children, [second.as_str()]);

@@ -1,0 +1,1 @@
+{"isSidechain":false,"cwd":"/workspace/demo-claude-desktop","sessionId":"55555555-5555-4555-8555-555555555555","gitBranch":"main","entrypoint":"claude-desktop","type":"assistant","timestamp":"2026-12-04T21:45:00Z","message":{"id":"m0","model":"claude-sonnet-4-5","usage":{"input_tokens":10,"output_tokens":5},"content":[{"type":"text"}]}}
