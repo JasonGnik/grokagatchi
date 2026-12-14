@@ -647,8 +647,8 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
   const rows = listRows(bot, device);
   const selected = rows[device.row]?.run ?? preview(bot);
   const sprite = face(bot, input.appearance.characters);
-  const live = history ? "" : `<span class="live-count">LIVE · ${rows.length} agent${rows.length === 1 ? "" : "s"}</span>`;
-  const pill = history ? `${rows.length} total` : `${bot.live.sessions.length} live · ${bot.live.subagents} sub`;
+  const live = history ? "" : `<span class="live-count">${rows.length} live session${rows.length === 1 ? "" : "s"}</span>`;
+  const pill = history ? `${rows.length} total` : `${bot.live.subagents} subagent${bot.live.subagents === 1 ? "" : "s"}`;
   const nav = rows.length > 1 ? `<span class="row-nav"><button data-act="up" aria-label="Previous run">▲</button>${device.row + 1}/${rows.length}<button data-act="down" aria-label="Next run">▼</button></span>` : "";
   const top = `<div class="bp-h"><button class="bot-open" data-act="open"><span class="t-pet">${character(sprite, 22, visualOf(selected, now), "", false)}${alertHtml(selected, input.acked)}</span>
     <span class="one grow pet-name">${esc(bot.bot)}</span></button><button class="live-pill" data-act="page">${pill}</button></div>`;

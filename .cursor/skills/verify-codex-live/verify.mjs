@@ -1033,7 +1033,8 @@ async function checkOverview(ctx, screen) {
     if (screen !== "home") {
       await tile.click();
       const pill = await page.locator(".live-pill").innerText();
-      if (pill !== "4 live · 6 sub") throw new Error(pill);
+      const sessions = await page.locator(".live-count").innerText();
+      if (sessions !== "4 live sessions" || pill !== "6 subagents") throw new Error(`${sessions} · ${pill}`);
       const first = page.locator(".ag-row.sel");
       if (await first.getAttribute("data-id") !== "session-0" || await first.locator(".hr").count() !== 2 ||
           !/Hilbert · Providers[\s\S]*Franklin · Drafts[\s\S]*\+1 more/.test(await first.innerText())) throw new Error(await first.innerText());
@@ -3469,7 +3470,7 @@ async function checkCloudActiveNap(ctx) {
   }
   await openCloudBot(ctx.page, "Grokagatchi");
   const tree = await ctx.page.locator(".lcd").innerText();
-  if (!tree.includes("2 live · 0 sub") || await ctx.page.locator(".hr, .tok").count()) throw new Error(tree);
+  if (!tree.includes("2 live sessions") || !tree.includes("0 subagents") || await ctx.page.locator(".hr, .tok").count()) throw new Error(tree);
   await ctx.page.locator('.ag-row[data-id="grok:bc-working"] .run-title').click();
   const detail = await ctx.page.locator(".agent").innerText();
   await openStats(ctx.page);

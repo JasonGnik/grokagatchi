@@ -5,7 +5,7 @@ Home counts every live session and its working descendants. Bot shows the live t
 ## Sub-features
 
 - `overview-home` checks the hero, one miniature per session, live counts, branch, action and absence of finished counts and tokens.
-- `overview-tree` checks live-only nesting, two sidekicks and the overflow count, stable ID selection across a poll, and scrolling to the fourth session.
+- `overview-tree` checks the “4 live sessions” header and “6 subagents” badge, live-only nesting, two sidekicks and the overflow count, stable ID selection across a poll, and scrolling to the fourth session.
 - `overview-history` checks only the five past sessions and BACK to Bot.
 - `overview-agent` checks the full branch, all sidekicks including a finished one, timestamped scrollable log, Stats and return.
 - `drill-activity` checks the VT323 action line, minimum 16px type, ellipsis and absence of raw commands.
