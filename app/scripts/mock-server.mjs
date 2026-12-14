@@ -197,7 +197,7 @@ function demo(step) {
     [14, "plan", "the parser change"],
     [13, "edit", "the job filter"],
     [12, "lint", ""],
-    [11, "spawn", "Zeno"],
+    [11, "spawn", "explorer"],
     [10, "spawn", "drafter"],
     [9, "edit", "feed.rs"],
     [8, "run", "cargo test, 2 failed"],
@@ -420,7 +420,7 @@ function overviewSummary(poll) {
   const seed = base.agents.find(agent => agent.id === "demo-web");
   const now = overviewClock;
   const labels = ["live-tree", "auth-retry", "add-search", "release", "old-task", "add-index", "fix-layout", "test-cache", "update-guide"];
-  const names = ["Hilbert", "Franklin", "Kant", "Volta", "Peirce", "Ampere"];
+  const names = ["Bitbug", "Quillbit", "Zipzap", "Coglet", "Looplet", "Sparko"];
   const tasks = ["Providers", "Drafts", "Forms", "Scores", "Reports", "CLI"];
   const agents = [];
   let child = 0;
@@ -446,7 +446,7 @@ function overviewSummary(poll) {
       agents.push(sub);
     }
   }
-  agents.push({ ...agents[1], id: "finished-child", nickname: "Galileo", state: "done", status: "done",
+  agents.push({ ...agents[1], id: "finished-child", nickname: "Tickbit", state: "done", status: "done",
     agent_task: "Checks", liveness: "recent", ended_at: new Date(now).toISOString() });
   agents[0].children.push("finished-child");
   base.agents = poll ? agents.reverse() : agents;

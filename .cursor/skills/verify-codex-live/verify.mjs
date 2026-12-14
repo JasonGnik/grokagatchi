@@ -1045,8 +1045,8 @@ async function checkOverview(ctx, screen) {
       if (sessions !== "4 live sessions" || pill !== "6 subagents") throw new Error(`${sessions} · ${pill}`);
       const first = page.locator(".ag-row.sel");
       if (await first.getAttribute("data-id") !== "session-0" || await first.locator(".hr").count() !== 2 ||
-          !/Hilbert · Providers[\s\S]*Franklin · Drafts[\s\S]*\+1 more/.test(await first.innerText())) throw new Error(await first.innerText());
-      if ((await page.locator(".bp").innerText()).includes("Galileo")) throw new Error("finished child in live tree");
+          !/Bitbug · Providers[\s\S]*Quillbit · Drafts[\s\S]*\+1 more/.test(await first.innerText())) throw new Error(await first.innerText());
+      if ((await page.locator(".bp").innerText()).includes("Tickbit")) throw new Error("finished child in live tree");
       if (screen === "tree") {
         await page.keyboard.press("ArrowDown");
         await castOverview(ctx, 1);
@@ -1072,7 +1072,7 @@ async function checkOverview(ctx, screen) {
         await openAgent(page);
         const agent = page.locator(".agent");
         if (await agent.getAttribute("data-agent") !== "session-0" || await agent.locator(".hr").count() !== 4 ||
-          !/feat\/live-tree[\s\S]*SUBAGENTS \(4\)[\s\S]*Galileo · Checks[\s\S]*✓[\s\S]*LIVE LOG[\s\S]*\d\d:\d\d/.test(await agent.innerText())) throw new Error(await agent.innerText());
+          !/feat\/live-tree[\s\S]*SUBAGENTS \(4\)[\s\S]*Tickbit · Checks[\s\S]*✓[\s\S]*LIVE LOG[\s\S]*\d\d:\d\d/.test(await agent.innerText())) throw new Error(await agent.innerText());
         if (!await agent.locator(".step .ag-dot.working").isVisible() ||
           !/Reviewing changes\s+\d+m/.test(await agent.locator(".step").innerText()) ||
           await agent.locator(".busy-count").innerText() !== "3 busy" ||
@@ -1505,7 +1505,7 @@ async function checkFirstRun({ page, instance }, demo) {
     await page.locator(".demo-tag").waitFor({ timeout: 5000 });
     if (await page.locator(".vtl").count() !== 2) throw new Error("expected two demo bots");
     await assertGeometry(page);
-    await page.locator('[data-bot="Api Server"]').click();
+    await page.locator('[data-bot="Starpatch"]').click();
     await assertGeometry(page);
     await page.locator(".ag-row .hr").last().click();
     await page.locator('.agent[data-agent="demo-retry"]').waitFor({ timeout: 3000 });
