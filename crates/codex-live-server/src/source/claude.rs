@@ -27,6 +27,7 @@ use serde::Deserialize;
 use serde_json::{value::RawValue, Value};
 use std::collections::HashSet;
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
@@ -239,8 +240,34 @@ struct Acc {
     observation: Observation,
 }
 
+/// Return a metadata-only prefix and the complete events to process.
+/// For oversized files usage counts cover only the tail, with no extrapolation.
+fn read_transcript(path: &Path) -> Option<(String, String)> {
+    const HEAD: usize = 256 * 1024;
+    const TAIL: usize = 8 * 1024 * 1024;
+
+    let mut file = read::regular_file(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len <= read::MAX_BYTES {
+        return Some((String::new(), read::bounded_text(file, read::MAX_BYTES)?));
+    }
+
+    // Trim before decoding because either cut can split a UTF-8 character.
+    let mut head = vec![0; HEAD];
+    file.read_exact(&mut head).ok()?;
+    head.truncate(head.iter().rposition(|&b| b == b'\n').unwrap_or(0));
+
+    // Include the preceding byte so a line starting exactly at the cut survives.
+    let mut tail = vec![0; TAIL + 1];
+    file.seek(SeekFrom::Start(len - tail.len() as u64)).ok()?;
+    file.read_exact(&mut tail).ok()?;
+    let first = tail.iter().position(|&b| b == b'\n')? + 1;
+    tail.drain(..first);
+    Some((String::from_utf8(head).ok()?, String::from_utf8(tail).ok()?))
+}
+
 fn parse_file(path: &Path) -> Option<Observed> {
-    let text = read::read_capped(path)?;
+    let (head, text) = read_transcript(path)?;
     let (mut session, mut parent, mut agent) = (None, None, None);
     let mut acc = Acc {
         cwd: String::new(),
@@ -260,6 +287,26 @@ fn parse_file(path: &Path) -> Option<Observed> {
         used: false,
         observation: Observation::default(),
     };
+    let mut head_session = None;
+    let mut head_cwd = None;
+    for line in head.lines() {
+        let Ok(event) = serde_json::from_str::<Event>(line) else {
+            continue;
+        };
+        head_session = head_session.or_else(|| nonempty(event.session_id));
+        head_cwd = head_cwd.or_else(|| nonempty(event.cwd));
+        acc.branch = acc.branch.or_else(|| nonempty(event.git_branch));
+        acc.started = acc
+            .started
+            .or_else(|| parse_iso_ms(event.timestamp.as_deref()?).filter(|&ms| ms > 0));
+        if head_session.is_some()
+            && head_cwd.is_some()
+            && acc.branch.is_some()
+            && acc.started.is_some()
+        {
+            break;
+        }
+    }
     for line in text.lines() {
         let Ok(event) = serde_json::from_str::<Event>(line) else {
             continue;
@@ -288,10 +335,13 @@ fn parse_file(path: &Path) -> Option<Observed> {
             }
         }
     }
+    if let Some(cwd) = head_cwd {
+        acc.cwd = cwd;
+    }
     if acc.cwd.is_empty() || acc.last == 0 {
         return None;
     }
-    let identity = identity(path, session, parent, agent)?;
+    let identity = identity(path, head_session.or(session), parent, agent)?;
     let mtime = mtime_ms(path).filter(|m| *m > 0);
     Some(Observed {
         id: identity.id,
@@ -445,6 +495,70 @@ mod tests {
     use crate::source::SnapshotRequest;
     const DESKTOP: &str = "33333333-3333-4333-8333-333333333333";
     const CLI: &str = "44444444-4444-4444-8444-444444444444";
+
+    #[test]
+    fn oversized_session_keeps_parent_and_counts_only_tail_usage() {
+        use std::io::Write;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("projects/-workspace-demo-large");
+        let children = project.join("root/subagents");
+        fs::create_dir_all(&children).unwrap();
+        let path = project.join("demo.jsonl");
+        let mut file = fs::File::create(&path).unwrap();
+        file.write_all(br#"{"type":"mode","sessionId":"root"}
+{"type":"queue-operation","timestamp":"2026-12-04T20:00:00Z"}
+{"type":"assistant","cwd":"/workspace/demo-large","gitBranch":"main","message":{"usage":{"input_tokens":999}}}
+"#).unwrap();
+        let padding = format!(
+            r#"{{"type":"last-prompt","padding":"{}"}}"#,
+            "x".repeat(8192)
+        );
+        for _ in 0..read::MAX_BYTES / 8192 {
+            writeln!(file, "{padding}").unwrap();
+        }
+        file.write_all(br#"{"type":"assistant","timestamp":"2026-12-04T21:49:30Z","message":{"id":"m1","model":"demo","usage":{"input_tokens":11,"cache_read_input_tokens":22,"output_tokens":3},"content":[{"type":"tool_use","name":"Read","input":{"file_path":"demo.rs"}}]}}
+"#).unwrap();
+        fs::write(children.join("agent-helper.jsonl"), r#"{"sessionId":"root","isSidechain":true,"agentId":"helper","cwd":"/workspace/demo-large","timestamp":"2026-12-04T21:49:20Z"}"#).unwrap();
+
+        let snap = source(tmp.path()).snapshot(&req());
+        let main = snap.agents.iter().find(|a| a.id == "root").unwrap();
+        assert_eq!(main.cwd, "/workspace/demo-large");
+        assert_eq!(main.bot, "Demo Large");
+        assert_eq!(main.git_branch.as_deref(), Some("main"));
+        assert_eq!(
+            parse_iso_ms(&main.started_at),
+            parse_iso_ms("2026-12-04T20:00:00Z")
+        );
+        assert_eq!(main.state, codex_live_types::AgentState::Working);
+        assert!(main.recent_log.iter().any(|l| l.kind == LogKind::Read));
+        assert_eq!(main.tokens.uncached_input, 11);
+        assert_eq!(main.tokens.cached_input, 22);
+        assert_eq!(main.tokens.output, 3);
+        assert_eq!(main.tokens.total, 36);
+        assert_eq!(main.children, ["root:helper"]);
+        let child = snap.agents.iter().find(|a| a.id == "root:helper").unwrap();
+        assert_eq!(child.parent_id.as_deref(), Some(main.id.as_str()));
+    }
+
+    #[test]
+    fn oversized_session_falls_back_to_tail_after_a_long_first_line() {
+        use std::io::Write;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("demo.jsonl");
+        let mut file = fs::File::create(&path).unwrap();
+        file.seek(SeekFrom::Start(read::MAX_BYTES)).unwrap();
+        file.write_all(
+            br#"
+{"sessionId":"tail","cwd":"/workspace/demo-tail","timestamp":"2026-12-04T21:49:30Z"}"#,
+        )
+        .unwrap();
+
+        let row = parse_file(&path).unwrap();
+        assert_eq!(row.id, "tail");
+        assert_eq!(row.cwd, "/workspace/demo-tail");
+    }
 
     #[test]
     fn desktop_and_cli_agents_form_distinct_trees() {
