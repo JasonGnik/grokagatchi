@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- Each subagent in Claude Code and the Claude desktop app now has its own ID and links back to the session or subagent that started it. This also works for subagents that run inside workflows.
+- The server no longer skips Claude session files over 16 MB. It reads the start and the newest part of each large file. Token counts cover only the newest part.
+- New setup guides show how to get started with just the Codex app or the Claude desktop app. You don’t need to install a CLI, set up a tunnel, or set `WORKSPACE`.
+
 ## 0.1.4
 
 - Sessions that Codex interrupted or that timed out now show a grey “Stopped” label. Only real failures show a red “Error” label.

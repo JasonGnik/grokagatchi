@@ -11,21 +11,21 @@ Click a pet to see its agents, the subagents they spawn, and what each one is do
 
 ### A. Try Demo · zero setup
 
-Install just the app from [v0.1.4](https://github.com/JasonGnik/grokagatchi/releases/tag/v0.1.4) and choose **Try Demo**. Two pets and three sessions work offline. Click **DEMO** to return to setup or your saved feed.
+Install just the app from [v0.1.5](https://github.com/JasonGnik/grokagatchi/releases/tag/v0.1.5) and choose **Try Demo**. Two pets and three sessions work offline. Click **DEMO** to return to setup or your saved feed.
 
 | Platform | Desktop app (choose one) | Server for local sessions |
 | --- | --- | --- |
-| Mac · Apple Silicon | `Grokagatchi_0.1.4_aarch64.dmg` | `codex-live-server-aarch64-apple-darwin` |
-| Mac · Intel | `Grokagatchi_0.1.4_x64.dmg` | `codex-live-server-x86_64-apple-darwin` |
-| Windows x64 | `Grokagatchi_0.1.4_x64_en-US.msi` or `Grokagatchi_0.1.4_x64-setup.exe` | `codex-live-server-x86_64-pc-windows-msvc.exe` |
-| Linux x86-64 | `Grokagatchi_0.1.4_amd64.AppImage` or `Grokagatchi_0.1.4_amd64.deb` | `codex-live-server-x86_64-unknown-linux-gnu` |
+| Mac · Apple Silicon | `Grokagatchi_0.1.5_aarch64.dmg` | `codex-live-server-aarch64-apple-darwin` |
+| Mac · Intel | `Grokagatchi_0.1.5_x64.dmg` | `codex-live-server-x86_64-apple-darwin` |
+| Windows x64 | `Grokagatchi_0.1.5_x64_en-US.msi` or `Grokagatchi_0.1.5_x64-setup.exe` | `codex-live-server-x86_64-pc-windows-msvc.exe` |
+| Linux x86-64 | `Grokagatchi_0.1.5_amd64.AppImage` or `Grokagatchi_0.1.5_amd64.deb` | `codex-live-server-x86_64-unknown-linux-gnu` |
 | Linux ARM64 | Server only | `codex-live-server-aarch64-unknown-linux-gnu` |
 
 Builds are unsigned. Only approve downloads you trust.
 
 - **Mac** · Check  → About This Mac. Open the DMG and drag Grokagatchi into Applications. If Gatekeeper blocks it, right-click **Grokagatchi in Applications** → **Open** → **Open**. If needed, clear the app’s quarantine flag with `xattr -dr com.apple.quarantine /Applications/Grokagatchi.app`.
 - **Windows** · Run the MSI or setup EXE. For SmartScreen, choose **More info → Run anyway**.
-- **Linux** · Run `chmod +x Grokagatchi_0.1.4_amd64.AppImage` and open it, or install the DEB with your package manager.
+- **Linux** · Run `chmod +x Grokagatchi_0.1.5_amd64.AppImage` and open it, or install the DEB with your package manager.
 
 ### B. Codex or Claude Code on this Mac or PC · no tunnel
 
