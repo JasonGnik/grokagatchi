@@ -3,6 +3,8 @@
 A tiny Tamagotchi-style desktop pet for watching your Codex CLI sessions in real time.<br>
 Click a pet to see its agents, the subagents they spawn, and what each one is doing.
 
+**Demo needs only the app.** To watch your own Codex sessions, **install the Codex CLI and sign in on the machine that runs the server**.
+
 <p align="center"><img src="docs/media/grokagatchi-demo.gif" width="400" alt="Grokagatchi Demo moving from two working pets to the Api Server tree and a session’s live log"></p>
 
 ## Quick Start
@@ -29,7 +31,9 @@ Builds are unsigned. Only approve downloads you trust.
 
 Install the app above. Download the matching server and `SHA256SUMS` from the same release into Downloads. Run the server as your Codex CLI user.
 
-**Mac or Linux** · In Terminal, set `server` to your filename and adjust the projects folder.
+`WORKSPACE` is the parent folder of your project folders (default `/workspace`). Grokagatchi uses their folder names to [name your bots](#bot-names).
+
+**Mac or Linux** · In Terminal, replace the server filename and `$HOME/code` with yours.
 
 ```bash
 cd "$HOME/Downloads"
@@ -53,13 +57,14 @@ Leave the terminal open, choose **Watch Local Codex** and give `codex` a task in
 
 ### C. Codex on a remote Linux box
 
-Install the app on your laptop. On the box, run this from a [repo checkout](docs/SETUP-FOR-AGENTS.md) as the Codex user.
+Install the app on your laptop. On the box, run as the Codex user. The installer uses Tailscale by default. For a [local preview or private tunnel](docs/SETUP-FOR-AGENTS.md), add `--no-tunnel` to the installer command.
 
 ```bash
+git clone https://github.com/JasonGnik/grokagatchi.git && cd grokagatchi
 bash scripts/install-server.sh
 ```
 
-The default uses Tailscale (free for personal use). For a **local preview or your own private tunnel**, add `--no-tunnel` and [verify locally](docs/SETUP-FOR-AGENTS.md#verify).
+If your projects live outside `/workspace`, add `--workspace "$HOME/code"` with your project parent folder.
 
 For Tailscale, [install it on your laptop](https://tailscale.com/download), sign in and privately open the installer’s one-time `login_url` with that account. Run `bash scripts/status.sh` on the box. Once online, check `account=` matches the laptop. In **Connect Remote Server**, paste the HTTPS `tailnet_url` → **Test → Save**.
 
@@ -78,7 +83,7 @@ The installer accepts the same `--bind` flag. A Tailscale HTTPS URL stays unchan
 
 **Health OK but empty?** “No bots working right now” is normal with zero sessions. Check [health and summary](docs/SETUP-FOR-AGENTS.md#verify). Start a Codex task and check the server uses the CLI’s `CODEX_HOME` (default `~/.codex`) for `state_5.sqlite` and `sessions/`. Linux scans only processes owned by the server’s Unix user.
 
-**`threads_total > 0` but `agents: 0`?** The index includes older threads. Plain `/summary` and the app include live threads and unarchived sessions updated in the last 24 hours (`WINDOW_HOURS`). Try `/summary?window_hours=300` to check for older sessions. Main shows awake bots, Sleeping shows the rest. The separate [active filter](#desktop-widget) defaults to 120 seconds.
+**“No recent sessions” (`threads_total > 0`, `agents: 0`)?** The app and `/summary` show live Codex threads and unarchived ones updated in the index within 24 hours by default (`WINDOW_HOURS`). Copying session files won’t refresh that timestamp. Try `/summary?window_hours=300` to check for older sessions. Main shows awake bots, Sleeping shows the rest. The separate [active filter](#desktop-widget) defaults to 120 seconds.
 
 ## Supported tools
 
@@ -133,7 +138,7 @@ The window remembers its logical position and whether it was the shell or the ch
 
 To watch multiple machines, enter one URL per line in **Settings → Advanced**. The app merges the feeds and keeps your addresses off the LCD.
 
-The widget asks for the full 24-hour window (`/events?delta=true`) so the nap zone can list sleepers. The main LCD stays awake-only. `GET /summary?active=true` still returns the active set: a process that is alive, a session updated within 120 seconds (`ACTIVE_SECS`), or a sub-agent of an active parent. A cloud agent is in that set while its run is working, even when the last timestamp is older than 120 seconds. The weekly limit stays in the header either way. When nothing is awake the LCD says "No bots working right now".
+The widget asks for the full 24-hour window (`/events?delta=true`) so the nap zone can list sleepers. The main LCD stays awake-only. `GET /summary?active=true` still returns the active set: a process that is alive, a session updated within 120 seconds (`ACTIVE_SECS`), or a sub-agent of an active parent. A cloud agent is in that set while its run is working, even when the last timestamp is older than 120 seconds. The weekly limit stays in the header either way.
 
 Saved addresses survive upgrades. Demo pauses subscriptions until you exit.
 

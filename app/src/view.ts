@@ -438,9 +438,12 @@ function pager(index: number, count: number): string {
 }
 
 function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
-  const { awake, asleep } = splitBots(snap.summary!, input.now);
+  const summary = snap.summary!;
+  const { awake, asleep } = splitBots(summary, input.now);
   const grid = gridFor(awake.length);
   if (!awake.length) {
+    const indexed = summary.counts.threads_total;
+    const outsideWindow = !summary.agents.length && indexed > 0;
     const last = asleep[0];
     const ago = last ? onTask(preview(last).last_activity_at, input.now) : null;
     const pets = asleep
@@ -453,8 +456,8 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode:
         head: header("WORKING 0", snap),
         scene:
           `<div class="vemp">${pets ? `<div class="slp">${pets}<i class="zz z1">z</i><i class="zz z2">z</i></div>` : ""}` +
-          `<div class="t1">No bots working right now</div>` +
-          `<div class="t2">${asleep.length} sleeping</div>` +
+          `<div class="t1">${outsideWindow ? "No recent sessions" : "No bots working right now"}</div>` +
+          `<div class="t2">${outsideWindow ? `${indexed} indexed` : `${asleep.length} sleeping`}</div>` +
           `${last ? `<div class="t2">Last: ${esc(last.bot)}${ago != null ? `, ${idleAgo(ago)}` : ""}</div>` : ""}</div>`,
         foot: footer(hint, "main"),
       },
