@@ -250,7 +250,11 @@ impl Accumulator {
             self.anonymous_pending = self.anonymous_pending.saturating_sub(1);
         }
         let still_running = !self.pending_calls.is_empty() || self.anonymous_pending > 0;
-        let event = if still_running {
+        // Command cleanup can arrive after the terminal turn event. Keep its
+        // timestamp and log entry without replacing the outcome.
+        let event = if self.turn == TurnState::Finished {
+            LastEvent::None
+        } else if still_running {
             LastEvent::ToolRunning
         } else {
             LastEvent::ToolFinished
@@ -910,6 +914,40 @@ mod tests {
             json!({"type": "turn_aborted", "reason": "interrupted"}),
         );
         assert_eq!(parse(&[ab]).last_event, LastEvent::Aborted);
+    }
+
+    #[test]
+    fn late_command_completion_preserves_turn_outcome_until_next_start() {
+        for (end, expected) in [
+            ("turn_aborted", LastEvent::Aborted),
+            ("task_complete", LastEvent::TurnComplete),
+        ] {
+            let mut events = vec![
+                line(
+                    "2026-12-04T10:00:00.000Z",
+                    "event_msg",
+                    json!({"type": end}),
+                ),
+                line(
+                    "2026-12-04T10:00:00.004Z",
+                    "event_msg",
+                    json!({"type": "item_completed", "item": {
+                        "type": "CommandExecution", "id": "test", "command": "cargo test",
+                        "status": "failed"
+                    }}),
+                ),
+            ];
+            let result = parse(&events);
+            assert_eq!(result.last_event, expected);
+            assert_eq!(result.log.last().unwrap().kind, LogKind::Tool);
+
+            events.push(line(
+                "2026-12-04T10:00:01.000Z",
+                "event_msg",
+                json!({"type": "task_started"}),
+            ));
+            assert_eq!(parse(&events).last_event, LastEvent::AwaitingModel);
+        }
     }
 
     #[test]
