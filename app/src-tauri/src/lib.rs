@@ -6,7 +6,9 @@
 mod config;
 mod desktop;
 mod feed;
+mod local_server;
 mod settings;
+mod updater;
 mod urls;
 mod window;
 
@@ -20,7 +22,7 @@ use window::{Placement, WindowChrome, WindowSnapshot};
 
 struct AppState {
     config: Mutex<Config>,
-    servers: watch::Sender<Vec<String>>,
+    local: local_server::Controller,
     /// `true` (the default) is the last 24 hours, so the nap zone can list sleepers.
     /// `false` asks the server for active agents only.
     recent: watch::Sender<bool>,
@@ -66,9 +68,10 @@ fn save_connection(
     state: State<AppState>,
     config: Config,
 ) -> Result<Config, String> {
+    let mut saved = state.config.lock().unwrap();
     config::save(&app, &config)?;
-    *state.config.lock().unwrap() = config.clone();
-    state.servers.send_replace(config.active_servers().to_vec());
+    *saved = config.clone();
+    state.local.select(&config);
     let _ = app.emit("config", &config);
     Ok(config)
 }
@@ -92,6 +95,7 @@ fn feed_snapshot(state: State<AppState>) -> feed::FeedSnapshot {
 
 #[tauri::command]
 fn retry_now(state: State<AppState>) {
+    state.local.retry();
     state.retry.poke();
 }
 
@@ -360,6 +364,8 @@ fn friends_authorize(project: String, challenge: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::Updates::default())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -370,6 +376,9 @@ pub fn run() {
 
     builder
         .invoke_handler(tauri::generate_handler![
+            updater::update_status,
+            updater::install_update,
+            updater::dismiss_update,
             get_config,
             set_servers,
             set_mode,
@@ -394,7 +403,9 @@ pub fn run() {
         ])
         .setup(|app| {
             let config = config::load(app.handle());
-            let (servers, rx) = watch::channel(config.active_servers().to_vec());
+            let (servers, rx) = watch::channel(Ok(Vec::new()));
+            let local = local_server::Controller::new(servers);
+            local.select(&config);
             let (recent_tx, recent_rx) = watch::channel(true);
             let lead = config
                 .active_servers()
@@ -417,7 +428,7 @@ pub fn run() {
             let appearance = settings::ensure(app.handle());
             app.manage(AppState {
                 config: Mutex::new(config),
-                servers,
+                local,
                 recent: recent_tx,
                 retry: retry.clone(),
                 feed: shared.clone(),
@@ -425,6 +436,7 @@ pub fn run() {
                 appearance: Mutex::new(appearance),
                 resize_gen: AtomicU64::new(0),
             });
+            tauri::async_runtime::spawn(updater::run(app.handle().clone()));
             tauri::async_runtime::spawn(feed::run(
                 app.handle().clone(),
                 rx,
@@ -496,6 +508,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Grokagatchi")
         .run(|_app, _event| {
+            if matches!(
+                _event,
+                tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
+            ) {
+                _app.state::<AppState>().local.shutdown();
+            }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = _event {
                 for url in urls {

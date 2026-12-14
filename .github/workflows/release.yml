@@ -1,6 +1,7 @@
 name: Release
 
 on:
+  workflow_dispatch:
   push:
     tags: ["v*"]
 
@@ -77,23 +78,15 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             bundles: app,dmg
-            artifacts: app/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
           - os: macos-15-intel
             target: x86_64-apple-darwin
             bundles: app,dmg
-            artifacts: app/src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             bundles: msi,nsis
-            artifacts: |
-              app/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
-              app/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             bundles: appimage,deb
-            artifacts: |
-              app/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
-              app/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -117,14 +110,48 @@ jobs:
       - name: Install frontend dependencies
         working-directory: app
         run: npm ci
-      - name: Build unsigned popup bundles
+      - name: Prepare bundled server
         working-directory: app
-        run: npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        run: npm run sidecar -- --target ${{ matrix.target }}
+      - name: Build popup and sign updater artifacts
+        working-directory: app
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing TAURI_SIGNING_PRIVATE_KEY secret}"
+          : "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:?Missing TAURI_SIGNING_PRIVATE_KEY_PASSWORD secret}"
+          echo '{"bundle":{"createUpdaterArtifacts":true}}' > updater.json
+          npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config updater.json
+      - name: Stage installers and require signatures
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          mkdir stage
+          out="app/src-tauri/target/$TARGET/release/bundle"
+          case "$TARGET" in
+            *-apple-darwin)
+              cp "$out"/dmg/*.dmg stage/
+              name="stage/Grokagatchi_${version}_${TARGET%%-*}.app.tar.gz"
+              cp "$out"/macos/*.app.tar.gz "$name"
+              cp "$out"/macos/*.app.tar.gz.sig "$name.sig"
+              ;;
+            *-windows-*)
+              cp "$out"/nsis/*.exe "$out"/nsis/*.exe.sig "$out"/msi/*.msi "$out"/msi/*.msi.sig stage/
+              ;;
+            *-linux-*)
+              cp "$out"/deb/*.deb "$out"/appimage/*.AppImage "$out"/appimage/*.AppImage.sig stage/
+              ;;
+          esac
+          for sig in stage/*.sig; do test -s "$sig"; done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codex-live-popup-${{ matrix.target }}
           if-no-files-found: error
-          path: ${{ matrix.artifacts }}
+          path: stage/*
 
   release:
     needs: [server, popup]
@@ -132,10 +159,23 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           merge-multiple: false
+      - name: Generate updater manifest
+        run: |
+          node --test scripts/latest-json.test.mjs
+          version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          tag=dry-run
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            tag="$GITHUB_REF_NAME"
+          fi
+          node scripts/latest-json.mjs dist "$version" "$tag"
       - name: Write SHA256SUMS
         run: |
           python3 - <<'PY'
@@ -164,7 +204,13 @@ jobs:
                   handle.write(f"{digest}  {name}\n")
           print(f"SHA256SUMS {len(entries)} files")
           PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-assets
+          path: dist/
+          if-no-files-found: error
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        if: startsWith(github.ref, 'refs/tags/') && github.event_name == 'push'
         with:
           files: dist/**/*
           draft: false

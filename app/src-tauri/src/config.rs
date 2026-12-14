@@ -1,11 +1,12 @@
 //! Saved server list (`<app config dir>/config.json`).
 //!
-//! An empty list always opens setup, even on upgrades.
+//! Servers mode with an empty list opens setup.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
+pub const LEGACY_LOCAL: &str = "http://127.0.0.1:8787";
 pub const VERSION: u32 = 2;
 const PREVIOUS_BUNDLE: &str = "dev.jasongnik.codexlive";
 
@@ -15,6 +16,7 @@ pub enum Mode {
     #[default]
     Servers,
     Demo,
+    Local,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -42,7 +44,7 @@ impl Default for Config {
 impl Config {
     pub fn active_servers(&self) -> &[String] {
         match self.mode {
-            Mode::Demo => &[],
+            Mode::Demo | Mode::Local => &[],
             Mode::Servers => &self.servers,
         }
     }
@@ -74,8 +76,13 @@ pub fn load_dir(dir: &Path) -> Config {
         .ok()
         .and_then(|text| serde_json::from_str::<Config>(&text).ok())
         .unwrap_or_default();
+    let legacy = config.mode == Mode::Servers && config.servers == [LEGACY_LOCAL];
+    if legacy {
+        config.mode = Mode::Local;
+        config.servers.clear();
+    }
     config.servers = kept(config.servers);
-    if source != file || config.version < VERSION {
+    if legacy || source != file || config.version < VERSION {
         config.version = VERSION;
         let _ = write(&file, &config);
     }
@@ -231,5 +238,35 @@ mod tests {
         write(&app.join("config.json"), &Config::default()).unwrap();
         assert!(load_dir(&app).servers.is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrate_only_exact_saved_local_choice() {
+        let dir = scratch("local-mode");
+        let file = dir.join("config.json");
+        for (mode, servers, expected) in [
+            (Mode::Servers, vec![LEGACY_LOCAL], Mode::Local),
+            (Mode::Demo, vec![LEGACY_LOCAL], Mode::Demo),
+            (Mode::Servers, vec!["https://remote.example"], Mode::Servers),
+            (
+                Mode::Servers,
+                vec![LEGACY_LOCAL, "https://remote.example"],
+                Mode::Servers,
+            ),
+            (Mode::Servers, vec!["http://127.0.0.1:9999"], Mode::Servers),
+        ] {
+            write(
+                &file,
+                &Config {
+                    mode,
+                    servers: servers.into_iter().map(String::from).collect(),
+                    ..Config::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(load_dir(&dir).mode, expected);
+            assert_eq!(load_dir(&dir).mode, expected);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

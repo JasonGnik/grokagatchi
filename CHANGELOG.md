@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Watch Local Codex starts a bundled read-only server for Codex and Claude Code, or reuses a healthy local server.
+- The desktop app offers signed updates and installs them with your approval.
+
+### Fixed
+
+- Updated the installation guide with the macOS 15 Gatekeeper steps.
+
 ## 0.1.5
 
 - Each subagent in Claude Code and the Claude desktop app now has its own ID and links back to the session or subagent that started it. This also works for subagents that run inside workflows.

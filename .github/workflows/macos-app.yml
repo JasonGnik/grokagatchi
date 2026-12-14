@@ -28,6 +28,9 @@ jobs:
       - name: Test the feed client
         working-directory: app/src-tauri
         run: cargo test
+      - name: Prepare bundled server
+        working-directory: app
+        run: npm run sidecar -- --target aarch64-apple-darwin
       - name: Build unsigned Apple Silicon app and dmg
         working-directory: app
         run: npm run tauri build -- --target aarch64-apple-darwin --bundles app,dmg
