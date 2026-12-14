@@ -1,6 +1,8 @@
 //! Claude Code sessions: `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`.
 //! Modern subagents live in `<session-id>/subagents/agent-<agentId>.jsonl` beside optional `.meta.json` files.
 //!
+//! Workflow agents live two levels deeper in `workflows/wf_<id>/agent<id>.jsonl`.
+//!
 //! Each line is one event (`type`, `timestamp`, `cwd`, `message`). Assistant `message.usage`
 //! is per API call: `input_tokens` is fresh input, `cache_read_input_tokens` is cached input,
 //! `cache_creation_input_tokens` is a cache write. Cache writes are not reported as cached
@@ -58,7 +60,7 @@ impl SessionSource for ClaudeSource {
         let (proc_ok, procs) = procfs::tool_processes(self.proc_root.as_deref(), &["claude"]);
         let mut rows = Vec::new();
         let mut files = 0u32;
-        walk_jsonl(&projects, &mut |path| {
+        walk_jsonl(&projects, 0, &mut |path| {
             files += 1;
             if let Some(row) = parse_file(path) {
                 rows.push(row);
@@ -109,7 +111,20 @@ impl SessionSource for ClaudeSource {
     }
 }
 
-fn walk_jsonl(dir: &Path, visit: &mut dyn FnMut(&Path)) {
+fn workflow_dir(dir: &Path) -> bool {
+    dir.parent()
+        .is_some_and(|p| p.ends_with("subagents/workflows"))
+        && dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.starts_with("wf_"))
+}
+
+fn walk_jsonl(dir: &Path, depth: usize, visit: &mut dyn FnMut(&Path)) {
+    // projects/<project>/<session>/subagents/workflows/wf_<id>
+    const MAX_DEPTH: usize = 5;
+    let workflows = dir.ends_with("subagents/workflows");
+    let workflow = workflow_dir(dir);
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -124,9 +139,18 @@ fn walk_jsonl(dir: &Path, visit: &mut dyn FnMut(&Path)) {
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if kind.is_dir() && !dir.ends_with("subagents") {
-            walk_jsonl(&path, visit);
-        } else if kind.is_file() && name.ends_with(".jsonl") {
+        if kind.is_dir() && depth < MAX_DEPTH && !workflow {
+            if dir.ends_with("subagents") && name != "workflows"
+                || workflows && !workflow_dir(&path)
+            {
+                continue;
+            }
+            walk_jsonl(&path, depth + 1, visit);
+        } else if kind.is_file()
+            && name.ends_with(".jsonl")
+            && !workflows
+            && (!workflow || name.starts_with("agent"))
+        {
             visit(&path);
         }
     }
@@ -197,12 +221,20 @@ fn identity(
 ) -> Option<Identity> {
     let stem = path.file_stem()?.to_str()?;
     let dir = path.parent()?;
-    if let Some(suffix) = stem
-        .strip_prefix("agent-")
-        .filter(|s| !s.is_empty() && dir.ends_with("subagents"))
-    {
-        let session = session.or_else(|| Some(dir.parent()?.file_name()?.to_str()?.to_owned()))?;
-        let agent = agent.unwrap_or_else(|| suffix.to_owned());
+    let subagents = if workflow_dir(dir) {
+        dir.parent()?.parent()?
+    } else {
+        dir
+    };
+    if subagents.ends_with("subagents") && stem.starts_with("agent") {
+        let session =
+            session.or_else(|| Some(subagents.parent()?.file_name()?.to_str()?.to_owned()))?;
+        let agent = agent.or_else(|| {
+            let suffix = stem
+                .strip_prefix("agent-")
+                .or_else(|| stem.strip_prefix("agent"))?;
+            nonempty(Some(suffix.to_owned()))
+        })?;
         let meta = read_meta(path).unwrap_or_default();
         let parent_id = nonempty(meta.parent_agent_id)
             .filter(|p| p != &agent)
@@ -558,6 +590,25 @@ mod tests {
         let row = parse_file(&path).unwrap();
         assert_eq!(row.id, "tail");
         assert_eq!(row.cwd, "/workspace/demo-tail");
+    }
+
+    #[test]
+    fn workflow_agents_use_line_or_filename_ids_and_link_to_their_parents() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude");
+        let snap = source(&root).snapshot(&req());
+        let agents: std::collections::HashMap<_, _> =
+            snap.agents.iter().map(|a| (a.id.as_str(), a)).collect();
+        assert_eq!(agents.len(), snap.agents.len());
+        let session = "55555555-5555-4555-8555-555555555555";
+        let first = format!("{session}:a123456");
+        let second = format!("{session}:c345678");
+        assert_eq!(agents[session].children, [first.as_str()]);
+        assert_eq!(agents[first.as_str()].parent_id.as_deref(), Some(session));
+        assert_eq!(agents[first.as_str()].children, [second.as_str()]);
+        assert_eq!(
+            agents[second.as_str()].parent_id.as_deref(),
+            Some(first.as_str())
+        );
     }
 
     #[test]
