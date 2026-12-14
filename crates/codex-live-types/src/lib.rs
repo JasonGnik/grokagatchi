@@ -427,9 +427,7 @@ pub struct Health {
     pub process_scan: bool,
     pub now_ms: i64,
     pub version: String,
-    /// Non-secret cloud-source problems (CLI missing, not logged in, key rejected).
-    /// Empty when every configured cloud source is quiet. Omitted on the wire then,
-    /// so a feed with no cloud key keeps the previous health shape.
+    /// Codex setup hints and cloud-source problems. Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }

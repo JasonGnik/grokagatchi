@@ -24,7 +24,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use codex_live_types::{Health, Summary};
+use codex_live_types::{Health, Provider, Summary};
 use futures_util::stream::{self, Stream};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -137,13 +137,22 @@ async fn health(State(state): State<AppState>) -> Json<Health> {
         tokio::task::spawn_blocking(move || sources.iter().map(|s| s.health()).collect::<Vec<_>>())
             .await
             .unwrap_or_default();
-    let present: Vec<_> = checks.iter().filter(|h| h.present).collect();
-    let all = |f: fn(&crate::source::SourceHealth) -> bool| present.iter().all(|h| f(h));
-    let db_readable = all(|h| h.store_readable);
+    // Missing Codex inputs matter for setup, but an empty feed is healthy.
+    let ok = !checks.is_empty() && checks.iter().all(|h| !h.present || h.store_readable);
+    let inputs: Vec<_> = state
+        .sources
+        .iter()
+        .zip(&checks)
+        .filter(|(s, h)| s.provider() == Provider::Codex || h.present)
+        .map(|(_, h)| h)
+        .collect();
+    let all = |f: fn(&crate::source::SourceHealth) -> bool| {
+        !inputs.is_empty() && inputs.iter().all(|h| f(h))
+    };
     let warnings = checks.iter().filter_map(|h| h.warning.clone()).collect();
     Json(Health {
-        ok: db_readable,
-        db_readable,
+        ok,
+        db_readable: all(|h| h.store_readable),
         sessions_dir: all(|h| h.sessions_dir),
         process_scan: all(|h| h.process_scan),
         now_ms: state.config.now_ms.unwrap_or_else(crate::time::now_ms),

@@ -1,44 +1,30 @@
 # Set up Grokagatchi
 
-You are an agent setting up Grokagatchi on the computer where this person's coding agents already run. Do the server steps below yourself. Most people do not have Tailscale on their laptop yet, so you also walk them through that. The words to send are in [Relay to the user](#relay-to-the-user). There is no relay service and no pairing service. The laptop reaches the server only over Tailscale.
+On the Linux box where Codex runs, use the same Unix account. You need `git`, `curl`, `python3` and `tar`. Skip the clone if you already have a checkout.
 
-The server is `codex-live-server`. It is read-only. It binds `127.0.0.1:8787` and never writes a session. The desktop app is Grokagatchi. It runs on the human's own Mac, Windows, or Linux machine and talks to this server over the tailnet.
+```bash
+git clone https://github.com/JasonGnik/grokagatchi.git
+cd grokagatchi
+```
+
+Choose one mode. The installer verifies the server against `SHA256SUMS`, starts it on loopback and installs a watchdog.
+
+- **Local preview or your own private tunnel** · Run `bash scripts/install-server.sh --no-tunnel --bind 127.0.0.1:18787`, then [verify](#verify). Expect `tunnel=skipped`. For laptop access, forward the port privately and use the laptop end in **Settings → Advanced**.
+- **Remote with Tailscale** · Run `bash scripts/install-server.sh`, then follow [pairing](#pairing). Agents setting up remote access for someone should complete pairing and [relay the laptop steps](#relay-to-the-user) unless asked for local-only setup or a separate tunnel.
 
 ## Hard rules
 
-- Stay on the tailnet. Do not run Tailscale Funnel. Do not bind `0.0.0.0`. Do not open a public port, a firewall rule, or an SSH reverse tunnel to the internet.
-- Do not pass `--no-tunnel`. That flag is only for the automated smoke test. A setup is finished when `scripts/status.sh` prints `tunnel=online` and a `tailnet_url`.
+- Keep the read-only feed on loopback. Never use Tailscale Funnel, bind `0.0.0.0`, open a public port or expose the feed through a public tunnel.
 - Do not run `codex login`. Do not log in to Claude, Gemini, or Grok. The sessions are already on disk.
 - Do not read or print credential files or auth material. That includes `auth.json`, `.credentials.json`, `oauth_creds.json`, `settings.json`, `.claude.json`, `google_accounts.json`, anything under `~/.codex` whose name looks like a secret, and `~/.grokagatchi/tailscale/tailscaled.state`. Do not cat log files from `~/.grokagatchi/log`.
 - Do not ask the human for a Tailscale auth key. The login URL is the one-time step.
 - Root is not required. Do not use sudo. systemd is not required.
 
-Anyone on the same tailnet can read the feed. Serve is HTTPS on the tailnet (port 443) and forwards to `127.0.0.1:8787`. The default policy allows every device on the tailnet. To tighten that later, edit https://login.tailscale.com/admin/acls so this machine is not part of an allow-everyone grant, and add a grant for the laptop's user on `tcp:443`. A narrower grant does not override a broader one that remains. Grant syntax is https://tailscale.com/docs/reference/syntax/grants .
+Anyone on the same tailnet can read the feed. [Restrict access to the intended user on TCP 443](../README.md#private-access).
 
-## Steps
+## Pairing
 
-1. Confirm you are on the Linux computer where the agents run. `git`, `curl`, `python3`, and `tar` need to be on `PATH`. The script downloads the prebuilt server asset first, verifies it against `SHA256SUMS`, and falls back to Cargo if the asset cannot be downloaded or the verified binary cannot run. A checksum failure always stops the install. The fallback needs Rust 1.85 or newer. Install it with rustup, then re-run:
-
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-```
-
-2. Use the checkout containing this guide. Clone main if needed. Do not create a tag.
-
-```bash
-git clone --branch main https://github.com/JasonGnik/grokagatchi.git
-cd grokagatchi
-```
-
-3. Install and start the server, userspace tailscaled, tailnet serve, and the watchdog:
-
-```bash
-bash scripts/install-server.sh --tunnel
-```
-
-The explicit `--tunnel` overrides a saved smoke-test setting. The script is safe to run again. A second run does not restart a healthy server.
-
-4. Read stdout. It is the status. stderr is progress and is not what you send the human.
+After a preview, use `bash scripts/install-server.sh --tunnel` to override the saved mode. A plain rerun keeps the saved mode. Read the status on stdout.
 
 ```
 health=ok
@@ -59,22 +45,18 @@ tailnet=<tailnet name>
 RELAY_TO_HUMAN tailnet_url https://<host>.<tailnet>.ts.net
 ```
 
-`account=` is the Tailscale login name for this server. `tailnet=` is the tailnet name. Neither line is a key. Compare them with the account in the Tailscale menu on the laptop. `bash scripts/status.sh` prints the same lines.
+Open `login_url` privately with the laptop account. Agents must send this link to the user to open. Anyone with the link can attach the server to their tailnet.
 
-5. If you got a `login_url`, send it to the human and wait. They open it once, themselves. It is a one-time bearer link: anyone who opens it can attach this server to that tailnet, so they must not forward it. Then run:
+Run `bash scripts/status.sh` until you see `tunnel=online` and `tailnet_url`. The watchdog applies Serve within about 15 seconds. Compare `account=` and `tailnet=` with the laptop menu. If the URL is still missing after a minute, enable Serve and [HTTPS certificates](https://login.tailscale.com/admin/dns) and rerun the installer.
 
-```bash
-bash scripts/status.sh
-```
+## Installer options
 
-Repeat until `tunnel=online` and a `tailnet_url` line is present. Give the human a minute after they say they finished. The watchdog applies serve within about 15 seconds of the node coming online. If `tunnel=online` and there is still no `tailnet_url`, run `bash scripts/install-server.sh` once more and read stdout again. On a brand-new tailnet, Serve and HTTPS certificates may still be off. The human turns both on in the Tailscale admin console. HTTPS certificates are at https://login.tailscale.com/admin/dns . Then run the install again.
-
-6. Send the human the message in [Relay to the user](#relay-to-the-user). Check whether the release assets exist. Send only the applicable laptop instructions below, along with `account=` and `tailnet=` from `scripts/status.sh` so they sign the laptop into the same Tailscale account.
-
-Useful flags, all optional:
+The watchdog reuses the saved bind address, tunnel mode, workspace and Codex home.
 
 | Flag | Meaning |
 | --- | --- |
+| `--workspace "$HOME/code"` | Parent of your projects (default `/workspace`). |
+| `--codex-home DIR` | Codex data directory (default `~/.codex`). |
 | `--hostname NAME` | Tailnet machine name. Default `grokagatchi`. |
 | `--bind 127.0.0.1:PORT` | Loopback port. Anything except `127.0.0.1` is refused. |
 | `--state-dir DIR` | Dedicated empty directory or a marked installation. Default `~/.grokagatchi`. |
@@ -86,7 +68,7 @@ Useful flags, all optional:
 
 ## Relay to the user
 
-Send the following in plain words. Fill in the login URL, the tailnet URL, and the `account=` and `tailnet=` lines from `bash scripts/status.sh`. If the server is not logged in yet, send the first three parts as soon as you have `RELAY_TO_HUMAN login_url`, then send the fourth part when `tunnel=online` and you have `RELAY_TO_HUMAN tailnet_url`. Leave out the "server is logged in as" sentence until `account=` is present, then run `scripts/status.sh` and include it so they can check the menu. Do not send `http://127.0.0.1:8787` as the URL to paste. The app is on another computer.
+Send the login link privately when available. Once online, send the account, tailnet and HTTPS URL from `bash scripts/status.sh`. Omit placeholders until available. Laptop loopback cannot reach the remote box directly.
 
 ---
 
@@ -102,21 +84,9 @@ Open this one-time link so the server joins your tailnet: `<login_url>`
 
 Open it yourself. Do not forward it. It is a bearer link, and anyone who opens it can attach the server to that tailnet.
 
-Use the same Tailscale account you just signed the laptop into. People often have more than one Google or GitHub account, and each one is its own tailnet. Open the Tailscale menu on the laptop and read the account shown there. It has to match the server. The server is logged in as `<account>` on the tailnet `<tailnet>`.
+Use the laptop account for both devices. Check the laptop menu matches `<account>` on `<tailnet>`. If they differ, tell me so we can share the node or sign in again.
 
-If those names differ, the app cannot see the server. Either share the server into the laptop's tailnet, or I will sign the server in again.
-
-Node sharing keeps the server on its current account and lets your laptop see that one machine. From the tailnet that owns the server, open https://login.tailscale.com/admin/machines , choose the server, and share it with the tailnet your laptop is on. Tailscale's description is https://tailscale.com/docs/features/sharing .
-
-Or tell me to sign the server in again. I will run `tailscale up --force-reauth` and send you a new link. Open that link while the Tailscale menu shows the account you want.
-
-Download Grokagatchi from https://github.com/JasonGnik/grokagatchi/releases/latest . Choose the matching Mac architecture’s `.dmg`, Windows `.msi` or `.exe`, or Linux `.AppImage` or `.deb`.
-
-On a Mac, the app is unsigned. Right-click it, choose Open, then Open again. Or run: `xattr -dr com.apple.quarantine "/Applications/Grokagatchi.app"`
-
-Choose Connect Remote Server, or Settings → Advanced if already configured. Paste this URL into Server URL, press Test, then Save:
-
-`<tailnet_url>`
+[Install Grokagatchi](https://github.com/JasonGnik/grokagatchi#quick-start). Choose **Connect Remote Server** or **Settings → Advanced**. Paste `<tailnet_url>` into Server URL → **Test → Save**.
 
 Anyone on your tailnet can open this feed. To limit it to yourself later, edit the tailnet policy so this machine is not in an allow-everyone grant, and grant only your user `tcp:443` on it: https://login.tailscale.com/admin/acls
 
@@ -126,14 +96,14 @@ When they ask you to sign the server in again, run `bash scripts/install-server.
 
 ## Verify
 
-From the repo:
+On the server, use the exact `bind=` printed by install or `bash scripts/status.sh`. For `--bind 127.0.0.1:18787` run both checks below. Replace 18787 in both URLs if you chose another port (default 8787).
 
 ```bash
-bash scripts/status.sh
-curl -fsS http://127.0.0.1:8787/health
+curl -fsS http://127.0.0.1:18787/health
+curl -fsS http://127.0.0.1:18787/summary
 ```
 
-`health=ok` and a JSON body with `"ok":true` means the server is up. `tunnel=online` plus a `tailnet_url` means the desktop app can use it. `tunnel=needs_login` means you are still waiting on the human.
+Expect `"ok":true` and a schema 6 summary. [Zero agents is normal](../README.md#troubleshooting). For Tailscale, wait for `tunnel=online` and a `tailnet_url`.
 
 State lives in `~/.grokagatchi`:
 
@@ -145,8 +115,6 @@ State lives in `~/.grokagatchi`:
 | `bots.json` | Optional [folder names](../README.md#bot-names) loaded at startup. Back up this file before uninstalling. |
 | `run/*.pid` | Server, tailscaled, watchdog |
 | `tailscale/` | Tailscale state. Do not read it. |
-
-The server is started with `CODEX_HOME=$HOME/.codex`, `WORKSPACE=/workspace`, and `BIND=127.0.0.1:8787`. A missing provider directory is normal. It is not a failed setup.
 
 ## After the box is replaced
 
@@ -175,13 +143,7 @@ The app shows `server speaks schema vN, this app expects vM` when the server and
 
 ### Port in use
 
-A first run that finds `127.0.0.1:8787` already taken stops and leaves that process alone. Re-run with a different loopback port:
-
-```bash
-bash scripts/install-server.sh --bind 127.0.0.1:8799
-```
-
-The address has to stay on `127.0.0.1`. The tailnet URL does not change. It is still `https://<host>.<tailnet>.ts.net` with no port in it. Serve is updated so that hostname forwards to the new loopback port. The tailnet hostname stays the one from `--hostname`.
+Leave the existing process alone. Rerun your installer command with `--bind 127.0.0.1:18787` and [verify that port](#verify). [Update the local app URL](../README.md#troubleshooting) or keep your existing Tailscale HTTPS URL.
 
 ### No release binary
 
@@ -189,14 +151,14 @@ If the selected release does not have this platform's server asset, the script b
 
 ## How the script decides
 
-OS and CPU detection is only in `scripts/platform.sh`. The server release asset name is exactly `codex-live-server-<rust-target>` or `codex-live-server-<rust-target>.exe`, for example `codex-live-server-x86_64-unknown-linux-gnu`, `codex-live-server-aarch64-unknown-linux-gnu`, `codex-live-server-aarch64-apple-darwin`, and `codex-live-server-x86_64-pc-windows-msvc.exe`. The script checks that asset against `SHA256SUMS` from the same release before it marks the file executable or runs it. `--release-base` has to be `https://`.
+`scripts/platform.sh` selects the [server asset](../README.md#quick-start) for your OS and CPU.
 
 Tailscale is a pinned official static tarball from `pkgs.tailscale.com`, checked against `tailscale_<version>_<arch>.tgz.sha256` before it is unpacked, and run as the current user:
 
 ```bash
 tailscaled --tun=userspace-networking --state=... --socket=... --statedir=...
 tailscale up --hostname=<name>
-tailscale serve --bg http://127.0.0.1:8787
+tailscale serve --bg http://127.0.0.1:<chosen-port>
 ```
 
 `tailscale up` runs only when the node is not already logged in. An existing login URL is printed again and not replaced. `--force-reauth` is the exception: it runs `tailscale up --force-reauth` even when the node is already logged in, so the human can put the server on the laptop's account. `serve --bg` runs only when serve is not already pointed at this port.

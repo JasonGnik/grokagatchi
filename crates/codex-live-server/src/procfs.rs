@@ -65,6 +65,9 @@ pub fn tool_processes(proc_root: Option<&Path>, binaries: &[&str]) -> (bool, Vec
             continue;
         };
         let dir = entry.path();
+        if !owned_by_user(&dir) {
+            continue;
+        }
         let Ok(cmdline) = fs::read(dir.join("cmdline")) else {
             continue;
         };
@@ -188,6 +191,9 @@ pub fn scan(proc_root: &Path, runs_dir: &Path) -> ProcScan {
             continue;
         };
         let dir = entry.path();
+        if !owned_by_user(&dir) {
+            continue;
+        }
         let Ok(cmdline) = fs::read(dir.join("cmdline")) else {
             continue;
         };
@@ -281,8 +287,7 @@ fn alive_pid_files(proc_root: &Path, runs_dir: &Path) -> Vec<(u32, String)> {
                 continue;
             };
             let proc_dir = proc_root.join(pid.to_string());
-            if let Some(cwd) = proc_dir
-                .is_dir()
+            if let Some(cwd) = owned_by_user(&proc_dir)
                 .then(|| read_link(&proc_dir.join("cwd")))
                 .flatten()
             {
@@ -293,6 +298,27 @@ fn alive_pid_files(proc_root: &Path, runs_dir: &Path) -> Vec<(u32, String)> {
     out.sort();
     out.dedup();
     out
+}
+
+#[cfg(target_os = "linux")]
+fn owned_by_user(dir: &Path) -> bool {
+    let Ok(status) = fs::read(dir.join("status")) else {
+        return false;
+    };
+    // The process name can contain non-UTF8 bytes. Only parse the real UID.
+    let uid = status
+        .split(|&b| b == b'\n')
+        .find_map(|line| line.strip_prefix(b"Uid:"))
+        .and_then(|line| std::str::from_utf8(line).ok())
+        .and_then(|line| line.split_whitespace().next())
+        .and_then(|id| id.parse::<u32>().ok());
+    // SAFETY: getuid has no preconditions.
+    uid == Some(unsafe { libc::getuid() })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn owned_by_user(dir: &Path) -> bool {
+    dir.is_dir()
 }
 
 fn read_small(path: &Path) -> Option<String> {
@@ -411,6 +437,27 @@ mod tests {
         fs::write(runs.join("proj/task1/pid"), "77\n").unwrap();
         fs::write(runs.join("proj/task2/pid"), "99999\n").unwrap();
 
+        #[cfg(target_os = "linux")]
+        {
+            let uid = unsafe { libc::getuid() };
+            for dir in [&p, &other] {
+                fs::write(
+                    dir.join("status"),
+                    format!("Uid:\t{uid}\t{uid}\t{uid}\t{uid}\n"),
+                )
+                .unwrap();
+            }
+            let foreign = proc_root.join("88");
+            fs::create_dir(&foreign).unwrap();
+            fs::write(foreign.join("cmdline"), b"codex\0exec\0").unwrap();
+            symlink("/workspace/private", foreign.join("cwd")).unwrap();
+            fs::create_dir(runs.join("proj/task3")).unwrap();
+            fs::write(runs.join("proj/task3/pid"), "88").unwrap();
+            for status in ["missing".to_string(), format!("Uid:\t{}\t{uid}", uid ^ 1)] {
+                fs::write(foreign.join("status"), status).unwrap();
+                assert_eq!(tool_processes(Some(&proc_root), &["codex"]).1.len(), 1);
+            }
+        }
         let scan = scan(&proc_root, &runs);
         assert!(scan.available);
         assert_eq!(scan.processes.len(), 1);
