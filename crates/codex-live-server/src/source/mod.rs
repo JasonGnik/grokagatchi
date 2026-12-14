@@ -7,8 +7,8 @@
 //!
 //! | Module | Provider | On disk (missing directory = absent, not an error) |
 //! |---|---|---|
-//! | `codex` | Codex CLI | `$CODEX_HOME/state_5.sqlite` + `sessions/**/*.jsonl` |
-//! | `claude` | Claude Code | `$CLAUDE_DIR/projects/**/*.jsonl` (`~/.claude`) |
+//! | `codex` | Codex (desktop app or CLI) | `$CODEX_HOME/state_5.sqlite` + `sessions/**/*.jsonl` |
+//! | `claude` | Claude Code (CLI or Claude desktop app’s Code tab) | `$CLAUDE_DIR/projects/**/*.jsonl` (`~/.claude`) |
 //! | `gemini` | Gemini CLI | `$GEMINI_DIR/tmp/**/chats/session-*.jsonl` (`~/.gemini`) |
 //! | `grok` | Grok Build | `$GROK_HOME/sessions/<cwd>/<id>/{summary,usage,updates}.json` (`~/.grok`) |
 //! | `opencode` | OpenCode | `$OPENCODE_DB_PATH`, otherwise `~/.local/share/opencode/opencode.db` |

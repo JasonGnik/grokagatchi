@@ -1,9 +1,9 @@
 # Grokagatchi
 
-A tiny Tamagotchi-style desktop pet for watching your Codex CLI sessions in real time.<br>
+A tiny Tamagotchi-style desktop pet for watching Codex (desktop app or CLI) and Claude Code (CLI or the Claude desktop app’s Code tab) sessions in real time.<br>
 Click a pet to see its agents, the subagents they spawn, and what each one is doing.
 
-**Demo needs only the app.** To watch your own Codex sessions, **install the Codex CLI and sign in on the machine that runs the server**.
+**Demo needs only the app.** To watch your own sessions, run the read-only server too.
 
 <p align="center"><img src="docs/media/grokagatchi-demo.gif" width="400" alt="Grokagatchi Demo moving from two working pets to the Api Server tree and a session’s live log"></p>
 
@@ -13,7 +13,7 @@ Click a pet to see its agents, the subagents they spawn, and what each one is do
 
 Install just the app from [v0.1.4](https://github.com/JasonGnik/grokagatchi/releases/tag/v0.1.4) and choose **Try Demo**. Two pets and three sessions work offline. Click **DEMO** to return to setup or your saved feed.
 
-| Platform | Desktop app (choose one) | Server for local Codex |
+| Platform | Desktop app (choose one) | Server for local sessions |
 | --- | --- | --- |
 | Mac · Apple Silicon | `Grokagatchi_0.1.4_aarch64.dmg` | `codex-live-server-aarch64-apple-darwin` |
 | Mac · Intel | `Grokagatchi_0.1.4_x64.dmg` | `codex-live-server-x86_64-apple-darwin` |
@@ -27,33 +27,37 @@ Builds are unsigned. Only approve downloads you trust.
 - **Windows** · Run the MSI or setup EXE. For SmartScreen, choose **More info → Run anyway**.
 - **Linux** · Run `chmod +x Grokagatchi_0.1.4_amd64.AppImage` and open it, or install the DEB with your package manager.
 
-### B. Codex on this Mac or PC · no tunnel
+### B. Codex or Claude Code on this Mac or PC · no tunnel
 
-Install the app above. Download the matching server and `SHA256SUMS` from the same release into Downloads. Run the server as your Codex CLI user.
+Install the app above. Download the matching server and `SHA256SUMS` from the same release into Downloads. Run it as the user who runs Codex or Claude. The server reads `~/.codex` and `~/.claude`, where the desktop apps also save sessions. **No CLI install needed.**
 
-`WORKSPACE` is the parent folder of your project folders (default `/workspace`). Grokagatchi uses their folder names to [name your bots](#bot-names).
-
-**Mac or Linux** · In Terminal, replace the server filename and `$HOME/code` with yours.
+**Mac or Linux** · In Terminal, replace the server filename with yours. Look for `OK` after the checksum check.
 
 ```bash
 cd "$HOME/Downloads"
 server=codex-live-server-aarch64-apple-darwin
 grep " ${server}$" SHA256SUMS | shasum -a 256 -c - &&
-  chmod +x "$server" &&
-  WORKSPACE="$HOME/code" CODEX_CLOUD=off "./$server"
+  chmod +x "$server" && {
+    if [ "$(uname)" = Darwin ]; then
+      xattr -d com.apple.quarantine "$server" 2>/dev/null || true
+    fi
+    CODEX_CLOUD=off "./$server"
+  }
 ```
-
-Expect `OK`. If macOS blocks the verified server, approve it in **System Settings → Privacy & Security** and retry.
 
 **Windows** · In PowerShell, compare the hash with the server entry in `SHA256SUMS` before running the last line.
 
 ```powershell
 cd "$HOME\Downloads"
 Get-FileHash .\codex-live-server-x86_64-pc-windows-msvc.exe
+$env:CODEX_CLOUD = "off"
 .\codex-live-server-x86_64-pc-windows-msvc.exe
 ```
 
-Leave the terminal open, choose **Watch Local Codex** and give `codex` a task in another terminal. The read-only feed runs at `http://127.0.0.1:8787`. Ctrl+C stops it.
+Leave the terminal open and choose **Watch Local Codex** in Grokagatchi. It watches Claude Code too. Start a task in the Codex app or Claude Code and your pet shows it. The feed runs at `http://127.0.0.1:8787`. Ctrl+C stops it.
+
+- **Bot names** · Each project folder gives its bot a name. Optionally set `WORKSPACE` to [group projects by folder](#bot-names).
+- **Mac** · Without a process scan, the server uses recent session-file activity. A session counts as working while its files change and goes quiet about two minutes after they stop.
 
 ### C. Codex on a remote Linux box
 
@@ -75,13 +79,13 @@ Anyone on your tailnet can read the feed until you [restrict TCP 443](#private-a
 **Port in use?** Restart with a free port and set the same local URL in the app. On Mac or Linux, reuse the filename above.
 
 ```bash
-WORKSPACE="$HOME/code" CODEX_CLOUD=off "./$server" --bind 127.0.0.1:18787
+CODEX_CLOUD=off "./$server" --bind 127.0.0.1:18787
 # App → Settings → Advanced → Server URL → http://127.0.0.1:18787 → Test → Save
 ```
 
 The installer accepts the same `--bind` flag. A Tailscale HTTPS URL stays unchanged.
 
-**Health OK but empty?** “No bots working right now” is normal with zero sessions. Check [health and summary](docs/SETUP-FOR-AGENTS.md#verify). Start a Codex task and check the server uses the CLI’s `CODEX_HOME` (default `~/.codex`) for `state_5.sqlite` and `sessions/`. Linux scans only processes owned by the server’s Unix user.
+**Health OK but empty?** “No bots working right now” is normal with zero sessions. Check [health and summary](docs/SETUP-FOR-AGENTS.md#verify). Start a task and check the server reads the same [session folders](#supported-tools) as your app or CLI. Linux scans only processes owned by the server’s Unix user.
 
 **“No recent sessions” (`threads_total > 0`, `agents: 0`)?** The app and `/summary` show live Codex threads and unarchived ones updated in the index within 24 hours by default (`WINDOW_HOURS`). Copying session files won’t refresh that timestamp. Try `/summary?window_hours=300` to check for older sessions. Main shows awake bots, Sleeping shows the rest. The separate [active filter](#desktop-widget) defaults to 120 seconds.
 
@@ -91,8 +95,8 @@ The server skips missing provider directories.
 
 | Provider | Where the sessions are | What the header can show |
 | --- | --- | --- |
-| Codex | `$CODEX_HOME` (default `~/.codex`) | Weekly limit, only from a recorded `token_count` window |
-| Claude Code | `$CLAUDE_DIR` (default `~/.claude`, sessions in `projects/`) | Token counts. Claude does not store a limit window in these files |
+| Codex (desktop app or CLI) | `$CODEX_HOME` (default `~/.codex`) | Weekly limit, only from a recorded `token_count` window |
+| Claude Code (CLI or Claude desktop app’s Code tab) | `$CLAUDE_DIR` (default `~/.claude`, sessions in `projects/`) | Token counts. Claude does not store a limit window in these files |
 | Gemini CLI | `$GEMINI_DIR` (default `~/.gemini`, chats in `tmp/`) | Token counts. `input` includes cached tokens; cached is split out |
 | Grok Build | `$GROK_HOME` (default `~/.grok`, sessions in `sessions/`) | Token counts from `usage.json`. `costUsdTicks` is ignored. The TUI `/usage` limit is not a file |
 
