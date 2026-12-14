@@ -503,7 +503,7 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .t-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 4px; min-width: 0; }
 #app.v .t-pet { position: relative; display: block; flex: none; }
 #app.v .t-time, #app.v .t-r { color: var(--soft); }
-#app.v .t-r { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; max-width: 55%; }
+#app.v .t-r { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; max-width: 60%; }
 #app.v .t-time { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; }
 #app.v .t-nm { color: var(--c); height: 16px; flex: none; }
 #app.v .t-ln { color: var(--txt); height: 16px; flex: none; min-width: 0; }
@@ -710,7 +710,16 @@ body[data-panel="advanced"] #device { display: none; }
 #app.v .time, #app.v .compact-count, #app.v .end-mark { color: var(--soft); white-space: nowrap; }
 #app.v .compact-count { font-size: 14px; height: 14px; line-height: 14px; flex: none; }
 #app.v .t-top { align-items: center; }
-#app.v .t-r { flex-flow: row wrap; justify-content: flex-end; }
+#app.v .t-r { gap: 2px; font-size: 14px; line-height: 14px; }
+#app.v .t-r > * { max-width: 100%; }
+#app.v .t-r .pips i { width: 3px; height: 5px; }
+#app.v .vtl .alert { top: 3px; right: -12px; }
+#app.v.nine .vtl .alert { width: 12px; height: 12px; right: -14px; }
+#app.v.nine .t-ln { letter-spacing: -0.9px; }
+#app.v .t-time { flex: none; }
+#app.v.nine .vtl { padding: 2px 3px; justify-content: center; }
+#app.v.nine .t-time { font-size: 14px; letter-spacing: -1px; }
+#app.v.one .counts { color: #ffe14a; }
 #app.v .t-cl > .one { height: auto; max-height: 32px; text-overflow: ellipsis; }
 #app.v .hint { text-overflow: ellipsis; }
 #app.v.bot .hint { font-size: 16px; }
@@ -777,7 +786,7 @@ body[data-panel="advanced"] #device { display: none; }
 #app.v.pair .vtl { padding: 6px; align-items: center; justify-content: center; gap: 5px; text-align: center; }
 #app.v.pair .vtl > * { max-width: 100%; }
 #app.v.pair .t-top { flex-direction: column; }
-#app.v.pair .t-r { max-width: 100%; justify-content: center; gap: 3px; }
+#app.v.pair .t-r { max-width: 100%; align-items: center; gap: 3px; }
 #app.v.pair .t-cl { flex: none; height: 32px; }
 #app.v .compact-count { letter-spacing: -0.5px; }
 #app.v.pair .compact-count { letter-spacing: -0.6px; }
