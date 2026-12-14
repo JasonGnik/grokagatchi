@@ -104,7 +104,7 @@ export interface Health {
   sessions_dir: boolean;
   version: string;
   /**
-   * Non-secret cloud-source problems (CLI missing, not logged in, key rejected). Empty when every configured cloud source is quiet. Omitted on the wire then, so a feed with no cloud key keeps the previous health shape.
+   * Codex setup hints and cloud-source problems. Omitted when empty.
    */
   warnings?: string[];
 }

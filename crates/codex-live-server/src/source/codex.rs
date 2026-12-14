@@ -116,16 +116,36 @@ impl SessionSource for CodexSource {
     }
 
     fn health(&self) -> SourceHealth {
-        let present = self.installed();
+        let present = self.db_path.try_exists().unwrap_or(true);
+        let store_readable = present && db::is_readable(&self.db_path);
+        let sessions_dir = self.sessions_dir.is_dir();
+        let warning = if !present {
+            Some(format!(
+                "No Codex index at {}. Start a Codex session or check CODEX_HOME.",
+                self.db_path.display()
+            ))
+        } else if !store_readable {
+            Some(format!(
+                "Cannot read Codex index at {}.",
+                self.db_path.display()
+            ))
+        } else if !sessions_dir {
+            Some(format!(
+                "No Codex sessions directory at {}. Check CODEX_HOME.",
+                self.sessions_dir.display()
+            ))
+        } else {
+            None
+        };
         SourceHealth {
             present,
-            store_readable: !self.db_path.exists() || db::is_readable(&self.db_path),
-            sessions_dir: self.sessions_dir.is_dir(),
+            store_readable,
+            sessions_dir,
             process_scan: self
                 .proc_root
                 .as_deref()
                 .is_some_and(crate::procfs::proc_readable),
-            warning: None,
+            warning,
         }
     }
 }

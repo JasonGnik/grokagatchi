@@ -65,13 +65,13 @@ pub struct SourceSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceHealth {
-    /// The provider's directory exists. Absent providers are not errors.
+    /// The provider's store exists. Absent providers are not errors.
     /// Cloud sources stay false so a missing CLI does not fail `/health`.
     pub present: bool,
     pub store_readable: bool,
     pub sessions_dir: bool,
     pub process_scan: bool,
-    /// Non-secret cloud problem, surfaced on `/health` after the first poll.
+    /// Non-secret setup or cloud problem surfaced on `/health`.
     pub warning: Option<String>,
 }
 

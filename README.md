@@ -5,33 +5,80 @@ Click a pet to see its agents, the subagents they spawn, and what each one is do
 
 <p align="center"><img src="docs/media/grokagatchi-demo.gif" width="400" alt="Grokagatchi Demo moving from two working pets to the Api Server tree and a session’s live log"></p>
 
-## Quick Start (local Mac, ~60 seconds)
+## Quick Start
 
-1. Download the matching Mac DMG from the [latest release](https://github.com/JasonGnik/grokagatchi/releases/latest) and drag Grokagatchi into Applications. The app is **unsigned**. If you trust the download, right-click it and choose **Open**, or run `xattr -dr com.apple.quarantine /Applications/Grokagatchi.app`.
-2. Open the app. **Try Demo** gives you two pets and three live sessions immediately, even offline. Click the DEMO badge or choose **Settings → Exit Demo** to leave.
-3. To watch your own sessions, download the server binary and `SHA256SUMS` from the same release into Downloads. Choose `codex-live-server-aarch64-apple-darwin` for Apple Silicon or `codex-live-server-x86_64-apple-darwin` for Intel. In Terminal, set `server` to the filename you downloaded and `WORKSPACE` to the parent directory of your projects.
+### A. Try Demo · zero setup
 
-   ```bash
-   cd "$HOME/Downloads"
-   server=codex-live-server-aarch64-apple-darwin
-   grep " ${server}$" SHA256SUMS | shasum -a 256 -c - &&
-     chmod +x "$server" &&
-     WORKSPACE="$HOME/code" CODEX_CLOUD=off "./$server"
-   ```
+Install just the app from [v0.1.2](https://github.com/JasonGnik/grokagatchi/releases/tag/v0.1.2) and choose **Try Demo**. Two pets and three sessions work offline. Click **DEMO** to return to setup or your saved feed.
 
-4. Leave Terminal running. Choose **Watch Local Codex** in the app and start a Codex CLI session in a project such as `~/code/api-server`. The read-only feed listens on `127.0.0.1:8787`. Use **Settings → Advanced** to change a saved address.
+| Platform | Desktop app (choose one) | Server for local Codex |
+| --- | --- | --- |
+| Mac · Apple Silicon | `Grokagatchi_0.1.2_aarch64.dmg` | `codex-live-server-aarch64-apple-darwin` |
+| Mac · Intel | `Grokagatchi_0.1.2_x64.dmg` | `codex-live-server-x86_64-apple-darwin` |
+| Windows x64 | `Grokagatchi_0.1.2_x64_en-US.msi` or `Grokagatchi_0.1.2_x64-setup.exe` | `codex-live-server-x86_64-pc-windows-msvc.exe` |
+| Linux x86-64 | `Grokagatchi_0.1.2_amd64.AppImage` or `Grokagatchi_0.1.2_amd64.deb` | `codex-live-server-x86_64-unknown-linux-gnu` |
+| Linux ARM64 | Server only | `codex-live-server-aarch64-unknown-linux-gnu` |
 
-If macOS blocks the unsigned server, approve the verified binary in **System Settings → Privacy & Security**. You can also build from a [source checkout](https://github.com/JasonGnik/grokagatchi/tree/main) with Rust 1.85 or newer. From the repo root, run `WORKSPACE="$HOME/code" CODEX_CLOUD=off cargo run --locked -p codex-live-server`. The first build takes longer.
+Builds are unsigned. Only approve downloads you trust.
 
-The server reads the local thread index at `$CODEX_HOME/state_5.sqlite` and rollouts under `$CODEX_HOME/sessions/`. The default is `~/.codex`. Set `CODEX_HOME` in the server terminal if your CLI uses another directory. A missing index produces an empty Codex feed. On macOS, activity comes from recorded session events without Linux process scanning.
+- **Mac** · Check  → About This Mac. Open the DMG and drag Grokagatchi into Applications. If Gatekeeper blocks it, right-click **Grokagatchi in Applications** → **Open** → **Open**. If needed, clear the app’s quarantine flag with `xattr -dr com.apple.quarantine /Applications/Grokagatchi.app`.
+- **Windows** · Run the MSI or setup EXE. For SmartScreen, choose **More info → Run anyway**.
+- **Linux** · Run `chmod +x Grokagatchi_0.1.2_amd64.AppImage` and open it, or install the DEB with your package manager.
 
-## Remote box + Tailscale
+### B. Codex on this Mac or PC · no tunnel
 
-On the Linux machine running Codex, follow the [setup guide](https://github.com/JasonGnik/grokagatchi/blob/main/docs/SETUP-FOR-AGENTS.md) or give that link to your coding agent. The installer runs the server on loopback and uses Tailscale Serve for private HTTPS.
+Install the app above. Download the matching server and `SHA256SUMS` from the same release into Downloads. Run the server as your Codex CLI user.
 
-Install Tailscale on your laptop. Open the one-time login link privately and use the same account as the server’s `account=` line. Choose **Connect Remote Server** or **Settings → Advanced**, paste your private URL such as `https://your-box.your-tailnet.ts.net`, then **Test** and **Save**.
+**Mac or Linux** · In Terminal, set `server` to your filename and adjust the projects folder.
 
-Anyone on the same tailnet can read the feed until you [restrict access to your user on TCP 443](docs/SETUP-FOR-AGENTS.md#hard-rules). Keep port 8787 private.
+```bash
+cd "$HOME/Downloads"
+server=codex-live-server-aarch64-apple-darwin
+grep " ${server}$" SHA256SUMS | shasum -a 256 -c - &&
+  chmod +x "$server" &&
+  WORKSPACE="$HOME/code" CODEX_CLOUD=off "./$server"
+```
+
+Expect `OK`. If macOS blocks the verified server, approve it in **System Settings → Privacy & Security** and retry.
+
+**Windows** · In PowerShell, compare the hash with the server entry in `SHA256SUMS` before running the last line.
+
+```powershell
+cd "$HOME\Downloads"
+Get-FileHash .\codex-live-server-x86_64-pc-windows-msvc.exe
+.\codex-live-server-x86_64-pc-windows-msvc.exe
+```
+
+Leave the terminal open, choose **Watch Local Codex** and give `codex` a task in another terminal. The read-only feed runs at `http://127.0.0.1:8787`. Ctrl+C stops it.
+
+### C. Codex on a remote Linux box
+
+Install the app on your laptop. On the box, run this from a [repo checkout](docs/SETUP-FOR-AGENTS.md) as the Codex user.
+
+```bash
+bash scripts/install-server.sh
+```
+
+The default uses Tailscale (free for personal use). For a **local preview or your own private tunnel**, add `--no-tunnel` and [verify locally](docs/SETUP-FOR-AGENTS.md#verify).
+
+For Tailscale, [install it on your laptop](https://tailscale.com/download), sign in and privately open the installer’s one-time `login_url` with that account. Run `bash scripts/status.sh` on the box. Once online, check `account=` matches the laptop. In **Connect Remote Server**, paste the HTTPS `tailnet_url` → **Test → Save**.
+
+Anyone on your tailnet can read the feed until you [restrict TCP 443](#private-access). Keep the loopback port private.
+
+## Troubleshooting
+
+**Port in use?** Restart with a free port and set the same local URL in the app. On Mac or Linux, reuse the filename above.
+
+```bash
+WORKSPACE="$HOME/code" CODEX_CLOUD=off "./$server" --bind 127.0.0.1:18787
+# App → Settings → Advanced → Server URL → http://127.0.0.1:18787 → Test → Save
+```
+
+The installer accepts the same `--bind` flag. A Tailscale HTTPS URL stays unchanged.
+
+**Health OK but empty?** “No bots working right now” is normal with zero sessions. Check [health and summary](docs/SETUP-FOR-AGENTS.md#verify). Start a Codex task and check the server uses the CLI’s `CODEX_HOME` (default `~/.codex`) for `state_5.sqlite` and `sessions/`. Linux scans only processes owned by the server’s Unix user.
+
+**`threads_total > 0` but `agents: 0`?** The index includes older threads. Plain `/summary` and the app include live threads and unarchived sessions updated in the last 24 hours (`WINDOW_HOURS`). Try `/summary?window_hours=300` to check for older sessions. Main shows awake bots, Sleeping shows the rest. The separate [active filter](#desktop-widget) defaults to 120 seconds.
 
 ## Supported tools
 
@@ -88,21 +135,7 @@ To watch multiple machines, enter one URL per line in **Settings → Advanced**.
 
 The widget asks for the full 24-hour window (`/events?delta=true`) so the nap zone can list sleepers. The main LCD stays awake-only. `GET /summary?active=true` still returns the active set: a process that is alive, a session updated within 120 seconds (`ACTIVE_SECS`), or a sub-agent of an active parent. A cloud agent is in that set while its run is working, even when the last timestamp is older than 120 seconds. The weekly limit stays in the header either way. When nothing is awake the LCD says "No bots working right now".
 
-## Releases
-
-Tag releases (`.github/workflows/release.yml`) publish unsigned builds:
-
-| Desktop | Popup | Server binary |
-| --- | --- | --- |
-| macOS Apple Silicon | `.dmg` | `aarch64-apple-darwin` |
-| macOS Intel | `.dmg` | `x86_64-apple-darwin` |
-| Windows | `.msi` and `.exe` | `x86_64-pc-windows-msvc` |
-| Linux | `.AppImage` and `.deb` | `x86_64-unknown-linux-gnu` |
-| Linux ARM64 | (server only) | `aarch64-unknown-linux-gnu` |
-
-Each server asset is named `codex-live-server-<target>`, for example `codex-live-server-x86_64-unknown-linux-gnu`. The release also includes `SHA256SUMS`. The installer checks the server asset against that file before it runs the binary.
-
-The app keeps saved server addresses across upgrades. An empty list opens the chooser. Demo pauses subscriptions and retains the list for when you exit.
+Saved addresses survive upgrades. Demo pauses subscriptions until you exit.
 
 ## Bot names
 

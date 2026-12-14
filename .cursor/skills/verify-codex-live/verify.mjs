@@ -240,6 +240,7 @@ function writeFakeProc(root) {
   const epicurus = "01a24305-1863-7031-80cd-046b3a98fa0f";
   const pidDir = path.join(root, "4242");
   fs.mkdirSync(path.join(pidDir, "fd"), { recursive: true });
+  fs.writeFileSync(path.join(pidDir, "status"), `Uid:\t${process.getuid()}\n`);
   fs.writeFileSync(path.join(pidDir, "cmdline"), Buffer.from("/home/box/.local/bin/codex\0exec\0--json\0-\0"));
   fs.writeFileSync(path.join(pidDir, "stat"), "4242 (codex) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100000 0 0");
   fs.writeFileSync(path.join(root, "uptime"), "1500.00 100.00");
@@ -3291,10 +3292,24 @@ async function withFeedServer(extraEnv, fn) {
   }
 }
 
+async function checkEmptyHealth() {
+  return withFeedServer({ DB_PATH: undefined, SESSIONS_DIR: undefined }, async ({ url }) => {
+    const { body } = await getJson(`${url}/health`);
+    if (body.ok !== true || body.db_readable !== false || body.sessions_dir !== false ||
+        !body.warnings?.some(w => w.includes("Start a Codex session"))) throw new Error(JSON.stringify(body));
+    const summary = await getJson(`${url}/summary`);
+    if (summary.body?.counts?.agents !== 0) throw new Error(summary.text);
+    return "missing Codex home, healthy empty feed with a setup hint";
+  });
+}
+
 async function checkCloudKey(ctx) {
   const summary = await cloudSummary(ctx.instance);
   if (!summary.agents.some((agent) => agent.id.startsWith("grok:"))) throw new Error("key present, but no grok cloud agent");
-  return await withFeedServer({}, async ({ url, logPath }) => {
+  return await withFeedServer({
+    DB_PATH: path.join(REPO, "fixtures", "state_fixture.sqlite"),
+    SESSIONS_DIR: path.join(REPO, "fixtures", "sessions"),
+  }, async ({ url, logPath }) => {
     const summary = await getJson(`${url}/summary`);
     if (summary.body?.agents?.some((agent) => String(agent.id).startsWith("grok:"))) {
       throw new Error("a grok cloud agent appeared without a key");
@@ -3779,6 +3794,7 @@ const staleSample = (instance) => instance.serverKind === "binary" && instance.s
 const mockGeometry = (instance) => instance.serverKind === "mock" && (instance.sample === "demo" || Boolean(instance.fixture));
 
 const CHECKS = [
+  { feature: "feed", id: "feed-empty-health", when: "--sample fixtures", applies: fixtures, browser: null, run: checkEmptyHealth },
   { feature: "feed", id: "feed-health", when: "--sample demo, fixtures, or fixtures-live", applies: notDown, browser: null, run: checkHealth },
   { feature: "feed", id: "feed-summary-fixtures", when: "--server binary --sample fixtures", applies: fixtures, browser: null, run: (ctx) => checkSummaryFile(ctx, "summary.fixtures.json") },
   { feature: "feed", id: "feed-summary-live", when: "--server binary --sample fixtures-live", applies: live, browser: null, run: (ctx) => checkSummaryFile(ctx, "summary.fixtures-live.json") },

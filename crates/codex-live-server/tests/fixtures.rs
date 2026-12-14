@@ -66,6 +66,8 @@ fn fake_proc() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     let p = root.path().join("4242");
     fs::create_dir_all(p.join("fd")).unwrap();
+    #[cfg(target_os = "linux")]
+    fs::copy("/proc/self/status", p.join("status")).unwrap();
     fs::write(
         p.join("cmdline"),
         b"/home/box/.local/bin/codex\0exec\0--json\0-\0",
@@ -288,6 +290,29 @@ async fn get(state: AppState, uri: &str) -> (u16, String, String) {
     }
     let bytes = resp.into_body().collect().await.unwrap().to_bytes();
     (status, ctype, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+#[tokio::test]
+async fn health_distinguishes_missing_codex_inputs_from_a_broken_index() {
+    let tmp = empty_proc();
+    let home = tmp.path().join("missing");
+    let mut src = source(Some(tmp.path().into()), Some(home.join("sessions")));
+    src.db_path = home.join("state_5.sqlite");
+    let check = || async {
+        let state = AppState::new(Config::parse_from(["server"]), vec![Box::new(src.clone())]);
+        let (_, _, body) = get(state, "/health").await;
+        serde_json::from_str::<codex_live_types::Health>(&body).unwrap()
+    };
+    let h = check().await;
+    assert!(h.ok && !h.db_readable && !h.sessions_dir);
+    assert!(h.warnings[0].contains("Start a Codex session"));
+    fs::create_dir_all(&src.sessions_dir).unwrap();
+    let h = check().await;
+    assert!(h.ok && !h.db_readable && h.sessions_dir);
+    fs::write(&src.db_path, "invalid").unwrap();
+    let h = check().await;
+    assert!(!h.ok && !h.db_readable);
+    assert!(h.warnings[0].contains("Cannot read"));
 }
 
 #[tokio::test]
