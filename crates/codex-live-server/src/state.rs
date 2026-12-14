@@ -38,14 +38,8 @@ pub struct StateInput {
     pub idle_after_secs: i64,
 }
 
-/// Rules, in order (first match wins):
-/// 1. not live, last event `Error` or `Aborted`  -> `Error`
-/// 2. not live                                   -> `Done`
-/// 3. live, last event `Error`                   -> `Error`
-/// 4. live, last event `ToolRunning`             -> `Working` (long commands stay working)
-/// 5. live, no open turn, quiet for more than `idle_after_secs` -> `Idle`
-/// 6. live, last event `TurnComplete`/`Aborted`  -> `Idle` (waiting for the next turn)
-/// 7. live, anything else                        -> `Thinking`
+/// A live process can accept another turn after an abort. Once it exits,
+/// the same event distinguishes a stopped session from a normal finish.
 pub fn derive_state(i: StateInput) -> AgentState {
     turn_state(i, TurnState::Unknown)
 }
@@ -53,9 +47,9 @@ pub fn derive_state(i: StateInput) -> AgentState {
 pub fn turn_state(i: StateInput, turn: TurnState) -> AgentState {
     use LastEvent::*;
     match (i.live, i.last_event) {
-        (false, Error | Aborted) => AgentState::Error,
+        (false, Aborted) => AgentState::Stopped,
+        (_, Error) => AgentState::Error,
         (false, _) => AgentState::Done,
-        (true, Error) => AgentState::Error,
         (true, ToolRunning) => AgentState::Working,
         (true, _) if turn != TurnState::Open && i.quiet_secs > i.idle_after_secs => {
             AgentState::Idle
@@ -87,10 +81,10 @@ pub fn current_activity(
         },
         AgentState::Idle => format!("idle for {}", human_secs(quiet_secs)),
         AgentState::Done => "finished".into(),
-        AgentState::Error => match (last_event, text) {
-            (LastEvent::Aborted, _) => "turn aborted".into(),
-            (_, Some(t)) => format!("error: {}", crate::redact::clean(t)),
-            _ => "error".into(),
+        AgentState::Stopped => "stopped".into(),
+        AgentState::Error => match text {
+            Some(t) => format!("error: {}", crate::redact::clean(t)),
+            None => "error".into(),
         },
         AgentState::Unknown => "idle for a while".into(),
     }
@@ -150,7 +144,7 @@ mod tests {
             (false, E::ToolRunning,      5,     S::Done),
             (false, E::None,             99999, S::Done),
             (false, E::Error,            5,     S::Error),
-            (false, E::Aborted,          5,     S::Error),
+            (false, E::Aborted,          5,     S::Stopped),
         ];
         for &(live, last_event, quiet_secs, want) in table {
             let got = derive_state(StateInput {
@@ -184,10 +178,7 @@ mod tests {
             current_activity(S::Done, E::TurnComplete, Some("x"), 0),
             "finished"
         );
-        assert_eq!(
-            current_activity(S::Error, E::Aborted, None, 0),
-            "turn aborted"
-        );
+        assert_eq!(current_activity(S::Stopped, E::Aborted, None, 0), "stopped");
         assert_eq!(
             current_activity(S::Error, E::Error, Some("stream disconnected"), 0),
             "error: stream disconnected"

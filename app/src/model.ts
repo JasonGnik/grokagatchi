@@ -1,7 +1,7 @@
 // Pure derivations from the typed feed. No DOM, no IPC.
 import { spriteFor, type Sprite } from "./sprites";
 
-import type { Agent, Provider, Summary } from "./types.gen";
+import type { Agent, AgentState, Provider, Summary } from "./types.gen";
 
 /** Mirrors `feed::ServerLink` in src-tauri/src/feed.rs. */
 export interface ServerLink {
@@ -68,21 +68,22 @@ export interface BotView {
   sprite: Sprite;
   live: LiveTree;
   history: Session[];
-  alerts: Agent[];
 }
 
-export function preview(bot: BotView): Agent {
-  return bot.alerts[0] ?? bot.live.sessions.find(s => isBusy(s.run))?.run ?? bot.live.sessions[0]?.run ?? bot.history[0].run;
+const PRIORITY: Record<AgentState, number> = { working: 0, thinking: 1, idle: 2, error: 3, stopped: 4, done: 5, unknown: 5 };
+
+export function displayState(run: Agent): AgentState {
+  if (run.state !== "unknown" && typeof PRIORITY[run.state] === "number") return run.state;
+  return isLiveSession(run) ? "idle" : "done";
 }
 
-// Keep the navigation ID stable while the freshest live session changes.
-export function latestSession(bot: BotView): Agent {
-  let latest = preview(bot);
-  if (bot.alerts.length) return latest;
-  for (const { run } of bot.live.sessions) {
-    if (isBusy(run) && run.last_activity_ms > latest.last_activity_ms) latest = run;
-  }
-  return latest;
+// Navigation keeps the first equal-ranked ID while the card shows the freshest activity.
+export function preview(bot: BotView, freshest = false): Agent {
+  const sessions = bot.live.sessions.length ? bot.live.sessions : bot.history;
+  return sessions.reduce<Agent>((best, { run }) => {
+    const rank = PRIORITY[displayState(run)] - PRIORITY[displayState(best)] || awakeRank(run) - awakeRank(best);
+    return rank < 0 || (rank === 0 && freshest && run.last_activity_ms > best.last_activity_ms) ? run : best;
+  }, sessions[0].run);
 }
 
 export interface Limit {
@@ -130,17 +131,19 @@ export function isBusy(run: Agent) {
 
 /** A process waiting for input can be live without doing work. */
 export function isLiveSession(run: Agent) {
-  return isBusy(run) || (run.liveness === "live" && !run.ended_at && run.state !== "done");
+  return isBusy(run) || (run.liveness === "live" && !run.ended_at && run.state !== "done" && run.state !== "stopped");
 }
 
-export function isAwake(run: Agent) {
-  return isBusy(run) || awakeRank(run) < 2;
+export function alertKind(run: Agent) {
+  if (run.state === "stopped") return null;
+  if (run.attention === "needs_you") return "needs_you";
+  if (run.state === "error" || run.attention === "error") return "error";
+  return run.attention === "finished" ? "finished" : null;
 }
 
 function awakeRank(agent: Agent): number {
-  if (agent.attention === "needs_you") return 0;
-  if (agent.state === "error" || agent.attention === "error") return 1;
-  return 2;
+  const kind = alertKind(agent);
+  return kind === "needs_you" ? 0 : kind === "error" ? 1 : 2;
 }
 
 // Only traverse from real roots. A dangling edge or cycle cannot create a bot.
@@ -160,7 +163,7 @@ export function bots(summary: Summary): BotView[] {
     if (!groups.has(bot)) {
       const sprite = spriteFor(bot);
       groups.set(bot, { bot, sprite: run.color ? { ...sprite, color: run.color } : sprite,
-        live: { sessions: [], subagents: 0 }, history: [], alerts: [] });
+        live: { sessions: [], subagents: 0 }, history: [] });
     }
     const group = groups.get(bot)!;
     const descendants: LiveSubagent[] = [];
@@ -171,7 +174,6 @@ export function bots(summary: Summary): BotView[] {
       const nested = children.get(node.run.id) ?? [];
       for (let i = nested.length - 1; i >= 0; i--) stack.push({ run: nested[i], depth: node.depth + 1 });
     }
-    if (awakeRank(run) < 2) group.alerts.push(run);
     if (isLiveSession(run)) {
       const active = descendants.filter(child => isBusy(child.run));
       group.live.sessions.push({ run, descendants, active });
@@ -180,20 +182,23 @@ export function bots(summary: Summary): BotView[] {
   }
   for (const group of groups.values()) {
     group.history.sort((a, b) => byStart(b.run, a.run));
-    group.alerts.sort((a, b) => awakeRank(a) - awakeRank(b));
   }
   return [...groups.values()];
 }
 
-export function splitBots(s: Summary, now = Date.now()): { awake: BotView[]; asleep: BotView[] } {
-  const all = bots(s);
-  const working = (bot: BotView) => bot.alerts.length || bot.live.sessions.some(s => isBusy(s.run));
-  const awake = all.filter(working);
-  const asleep = all.filter(bot => !working(bot));
+export function splitBots(s: Summary, now = Date.now()) {
+  const awake: BotView[] = [], asleep: BotView[] = [];
+  let working = 0;
+  for (const bot of bots(s)) {
+    const lead = preview(bot);
+    const busy = isBusy(lead);
+    if (busy) working++;
+    (busy || awakeRank(lead) < 2 ? awake : asleep).push(bot);
+  }
   const ran = (bot: BotView) => onTask(preview(bot).started_at, now) ?? -1;
   awake.sort((a, b) => awakeRank(preview(a)) - awakeRank(preview(b)) || ran(b) - ran(a) || a.bot.localeCompare(b.bot));
   asleep.sort((a, b) => preview(b).last_activity_ms - preview(a).last_activity_ms || a.bot.localeCompare(b.bot));
-  return { awake, asleep };
+  return { awake, asleep, working };
 }
 
 export function onTask(started: string | undefined, now: number): number | null {

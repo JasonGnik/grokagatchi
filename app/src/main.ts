@@ -13,7 +13,7 @@ import { SCALE_MIN, SCALE_MAX, applyControl, canGoBack, controlFor, device as fr
 import { demoSnapshot } from "./demo";
 import { connection, LOCAL_SERVER, duration, splitBots, type Config, type FeedSnapshot } from "./model";
 import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
-import { advancedHtml, alertKey, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
+import { advancedHtml, notification, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
 
 const deviceEl = document.getElementById("device")!;
 if (new URLSearchParams(location.search).get("panel") === "advanced") {
@@ -48,8 +48,6 @@ let visible = !document.hidden;
 let charmDragged = false;
 const acked = new Set<string>();
 const notified = new Set<string>();
-
-const ALERT_WORD = { finished: "Finished", error: "Error", needs_you: "Needs you" } as const;
 
 function ticking() {
   return visible && chrome.placement === "expanded" && !document.hidden;
@@ -167,21 +165,19 @@ function tick() {
 function ack() {
   if (!snap?.summary) return;
   for (const agent of snap.summary.agents) {
-    const key = alertKey(agent);
-    if (key) acked.add(key);
+    const alert = notification(agent);
+    if (alert) acked.add(alert.key);
   }
 }
 
 async function announce() {
   if (!snap?.summary || appearance.notifications === false) return;
   for (const agent of snap.summary.agents) {
-    const key = alertKey(agent);
-    if (!key || notified.has(key)) continue;
-    notified.add(key);
-    const word = ALERT_WORD[agent.attention as keyof typeof ALERT_WORD];
-    if (!word) continue;
+    const alert = notification(agent);
+    if (!alert || notified.has(alert.key)) continue;
+    notified.add(alert.key);
     try {
-      await invoke("notify", { title: "Grokagatchi", body: `${agent.bot}: ${word}` });
+      await invoke("notify", { title: "Grokagatchi", body: `${agent.bot}: ${alert.word}` });
     } catch {
       // A desktop without the plugin still shows the on-screen alert.
     }

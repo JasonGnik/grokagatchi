@@ -767,7 +767,7 @@ body[data-panel="advanced"] #device { display: none; }
 #app.v .agent .hr:has(.hl2) .fork { display: none; }
 #app.v .hr:not(.tight) .hs { color: var(--soft); }
 #app.v .hr[data-status=working] .hs, #app.v .hr[data-status=thinking] .hs { color: #b6ff3b; }
-#app.v .hr[data-status=done] .hs-dot { background: var(--dim); }
+#app.v .hr:is([data-status=done], [data-status=stopped]) .hs-dot { background: var(--dim); }
 #app.v .hr .hs-word { font-size: 16px; }
 #app.v .hr .hs { margin-left: auto; }
 #app.v .branches:has(.hr.sel) .ag-row.sel { box-shadow: none; }

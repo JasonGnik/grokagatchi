@@ -5,7 +5,7 @@ import { PAGE_ORDER, selectionHint, type ActionContext } from "./machine";
 import { gridFor, pageCount, sheetOf } from "./layout";
 import {
   bots, shortBranch, isLiveSession,
-  preview, latestSession, isBusy, type Session, type LiveSubagent,
+  preview, displayState, alertKind, isBusy, type Session, type LiveSubagent,
   ctWhen,
   displayName,
   esc,
@@ -71,9 +71,10 @@ export interface ScreenInput {
   scale: number;
 }
 
-export function alertKey(agent: Agent): string | null {
-  if (!agent.attention || agent.attention === "none") return null;
-  return `${agent.id}:${agent.attention}`;
+export function notification(agent: Agent) {
+  const kind = alertKind(agent);
+  if (!kind || agent.attention !== kind) return null;
+  return { key: `${agent.id}:${kind}`, word: ALERT[kind].label };
 }
 
 function phrase(agent: Agent): string {
@@ -84,9 +85,9 @@ function phrase(agent: Agent): string {
 function reasonPlain(agent: Agent): string {
   const extra = agent as Agent & { reason_plain?: string };
   const reason = (extra.reason_plain ?? "").trim();
-  if (reason && !/^(error|working|thinking|idle|done|finished)$/i.test(reason)) return reason;
+  if (reason && !/^(error|working|thinking|idle|done|stopped|finished)$/i.test(reason)) return reason;
   const line = phrase(agent);
-  if (line && !/^(error|working|thinking|idle|done|finished)$/i.test(line)) return line;
+  if (line && !/^(error|working|thinking|idle|done|stopped|finished)$/i.test(line)) return line;
   return "";
 }
 
@@ -177,14 +178,7 @@ function logPageCount(snap: FeedSnapshot | undefined, input: ScreenInput): numbe
 }
 
 function alertHtml(agent: Agent, _acked: ReadonlySet<string>): string {
-  const kind: keyof typeof ALERT | "" =
-    agent.attention === "needs_you"
-      ? "needs_you"
-      : agent.state === "error" || agent.attention === "error"
-        ? "error"
-        : agent.attention === "finished"
-          ? "finished"
-          : "";
+  const kind = alertKind(agent);
   const spec = kind ? ALERT[kind] : undefined;
   if (!spec) return "";
   const icon =
@@ -197,9 +191,8 @@ function alertHtml(agent: Agent, _acked: ReadonlySet<string>): string {
 }
 
 function tone(agent: Agent): string {
-  if (agent.attention === "needs_you") return "ask";
-  if (agent.state === "error" || agent.attention === "error") return "err";
-  return "";
+  const kind = alertKind(agent);
+  return kind === "needs_you" ? "ask" : kind === "error" ? "err" : "";
 }
 
 function homeAction(run: Agent, compact = false): string {
@@ -221,10 +214,10 @@ function goalTitle(agent: Agent): string {
 }
 
 function chip(agent: Agent): { text: string; cls: string } {
-  if (agent.attention === "needs_you") return { text: "Needs you", cls: "ask" };
-  if (agent.state === "error" || agent.attention === "error") return { text: "Error", cls: "err" };
-  const word: Record<string, string> = { working: "Working", thinking: "Thinking", idle: "Idle", done: "Done" };
-  return { text: word[agent.state] ?? agent.state, cls: "" };
+  const cls = tone(agent);
+  if (cls) return { text: cls === "ask" ? "Needs you" : "Error", cls };
+  const state = displayState(agent);
+  return { text: state[0].toUpperCase() + state.slice(1), cls };
 }
 
 /** "10m" / "2h 5m" style quiet clock for the stuck subtitle. */
@@ -236,21 +229,10 @@ export function quietClock(now: number, last: number): string {
   return rest ? `${hours}h ${rest}m` : `${hours}h`;
 }
 
-type AgentStatus = "Working" | "Done" | "Idle" | "Error" | "Needs you";
-type Timeline = { status: AgentStatus; last: Date; minutes: number | null };
-
-function timeline(agent: Agent, now: number): Timeline {
-  const status = agent.state === "error" || agent.attention === "error" ? "Error"
-    : agent.attention === "needs_you" ? "Needs you"
-    : agent.state === "working" || agent.state === "thinking" ? "Working" : agent.state === "done" ? "Done" : "Idle";
-  const last = new Date(agent.last_activity_ms);
-  const ended = Date.parse(agent.ended_at ?? "");
-  const end = status === "Working" ? now : Number.isFinite(ended) ? ended : +last;
-  return { status, last, minutes: onTask(agent.started_at, end) };
-}
-
 function taskMins(agent: Agent, now: number) {
-  return timeline(agent, now).minutes;
+  const ended = Date.parse(agent.ended_at ?? "");
+  const end = isBusy(agent) && !tone(agent) ? now : Number.isFinite(ended) ? ended : agent.last_activity_ms;
+  return onTask(agent.started_at, end);
 }
 
 function localStamp(last: Date, now: number) {
@@ -376,7 +358,7 @@ function tileClass(agent: Agent, selected: boolean, span = false): string {
 
 function tileNine(bot: BotView, input: ScreenInput, selected: boolean): string {
   const lead = preview(bot);
-  const run = latestSession(bot);
+  const run = preview(bot, true);
   const sprite = face(bot, input.appearance.characters);
   return (
     `<button type="button" class="${tileClass(lead, selected)}" data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" data-tauri-drag-region="false" style="--c:${sprite.color}">` +
@@ -397,7 +379,7 @@ function liveCount(bot: BotView, size: "small" | "medium" | "large") {
 
 function tileFour(bot: BotView, input: ScreenInput, selected: boolean, span: boolean, pair: boolean): string {
   const lead = preview(bot);
-  const run = latestSession(bot);
+  const run = preview(bot, true);
   const sprite = face(bot, input.appearance.characters);
   const steps = run.steps ?? [];
   const current = steps.findIndex((step) => step.status === "current");
@@ -421,7 +403,7 @@ function minis(bot: BotView, now: number, limit: number, size: number) {
 
 function tileOne(bot: BotView, input: ScreenInput): string {
   const lead = preview(bot);
-  const run = latestSession(bot);
+  const run = preview(bot, true);
   const sprite = face(bot, input.appearance.characters);
 
   const line = phrase(run) || chip(run).text;
@@ -432,7 +414,7 @@ function tileOne(bot: BotView, input: ScreenInput): string {
     ${minis(bot, input.now, 7, 20)}
     <span class="counts one">${liveCount(bot, "large")}</span>
     ${branch ? `<span class="one time">${esc(branch)}</span>` : ""}
-    <span class="preview"><span class="ag-dot ${isBusy(run) ? "working" : "error"}"></span><span class="one">${esc(line)}</span>${activityTime(run)}</span>
+    <span class="preview"><span class="ag-dot ${isBusy(run) ? "working" : tone(run) === "err" ? "error" : "waiting"}"></span><span class="one">${esc(line)}</span>${activityTime(run)}</span>
   </button>`;
 }
 
@@ -448,7 +430,7 @@ function pager(index: number, count: number): string {
 
 function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
   const summary = snap.summary!;
-  const { awake, asleep } = splitBots(summary, input.now);
+  const { awake, asleep, working } = splitBots(summary, input.now);
   const grid = gridFor(awake.length);
   if (!awake.length) {
     const indexed = summary.counts.threads_total;
@@ -476,7 +458,7 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode:
   const size = grid.pageSize;
   const shown = awake.length >= 10 ? awake.slice(sheet * size, sheet * size + size) : awake;
   const sections: Sections = {
-    head: header(`WORKING · ${awake.length} bot${awake.length === 1 ? "" : "s"}`, snap, awake.length >= 10 ? pager(input.device.index, awake.length) : ""),
+    head: header(`WORKING · ${working} bot${working === 1 ? "" : "s"}`, snap, awake.length >= 10 ? pager(input.device.index, awake.length) : ""),
   };
   shown.forEach((bot, i) => {
     const global = sheet * size + i;
@@ -585,6 +567,8 @@ function mapLine(kind: string, text: string): Omit<LogLine, "ts"> | null {
     case "finish":
       if (body === "Cancelled" || body.startsWith("Finished")) return { cls: "", mark: "", text: body };
       return { cls: "", mark: "", text: "Finished" };
+    case "aborted":
+      return { cls: "", mark: "", text: "Stopped" };
     case "error":
       return { cls: "err", mark: "!", text: body || "Something failed" };
     case "ask":
@@ -639,7 +623,7 @@ function sidekick(child: LiveSubagent, input: ScreenInput, detail = false) {
   const name = run.nickname || task || displayName(run);
   const label = task && name.toLowerCase() !== task.toLowerCase() ? name + " · " + task : name;
   const activity = phrase(run);
-  const status = run.status || run.state;
+  const status = displayState(run);
   const tight = activity.length > 13;
   const words = detail && !run.agent_task
     ? `<span class="hn one">${esc(name)}</span><span class="hl2 one">${esc(activity)}</span><span class="hs"><span class="hs-word">${esc(status)}</span><i class="hs-dot"></i></span>`
@@ -767,7 +751,7 @@ function logStatus(agent: Agent, now: number): { text: string; cls: string } {
   const mins = taskMins(agent, now);
   const dur = mins == null ? "" : ` · ${clock(mins, true)}`;
   const quiet = Math.floor((now - agent.last_activity_ms) / 60000);
-  if ((agent.state === "working" || agent.state === "thinking") && quiet >= 10) {
+  if (isBusy(agent) && quiet >= 10) {
     return { text: `Quiet ${quietClock(now, agent.last_activity_ms)} - may be stuck`, cls: "warn" };
   }
   const steps = agent.steps ?? [];
@@ -775,8 +759,9 @@ function logStatus(agent: Agent, now: number): { text: string; cls: string } {
   const at = current >= 0 ? current : steps.findIndex((step) => step.status !== "done");
   const step = at >= 0 ? steps[at] : undefined;
   const stepBit = step ? `Step ${at + 1} of ${steps.length} · ` : "";
-  if (agent.state === "error" || agent.attention === "error") return { text: `${stepBit}Error${dur}`, cls: "err" };
-  if (agent.attention === "needs_you") return { text: `${stepBit}Needs you${dur}`, cls: "ask" };
+  if (agent.state === "stopped") return { text: `Stopped${dur}`, cls: "wait" };
+  if (tone(agent) === "err") return { text: `${stepBit}Error${dur}`, cls: "err" };
+  if (tone(agent) === "ask") return { text: `${stepBit}Needs you${dur}`, cls: "ask" };
   if (agent.state === "done" || agent.attention === "finished") return { text: dur ? `Finished${dur}` : "Finished", cls: "done" };
   if (step) return { text: `${stepBit}${step.label}${dur}`, cls: "" };
   const line = phrase(agent);
@@ -852,8 +837,8 @@ function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
       const lead = preview(bot);
       const sprite = face(bot, input.appearance.characters);
       const ago = lead.last_activity_at ? onTask(lead.last_activity_at, input.now) : null;
-      const state = lead.state === "done" || lead.attention === "finished" ? "done" : "idle";
-      const line =
+      const state = alertKind(lead) === "finished" ? "done" : displayState(lead);
+      const line = state === "stopped" ? "Stopped" :
         ago == null ? "" : ago < 1 ? (state === "done" ? "done just now" : "idle now") : state === "done" ? `done ${idleAgo(ago)}` : `idle ${idleAgo(ago).replace(/ ago$/, "")}`;
       const badge = state === "done" ? alertHtml({ ...lead, attention: "finished" }, input.acked) : "";
       return (

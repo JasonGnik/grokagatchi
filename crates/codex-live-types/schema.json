@@ -211,7 +211,7 @@
           "$ref": "#/definitions/AgentState"
         },
         "status": {
-          "description": "`working`, `thinking`, `idle`, `done`, or `error`. Present on sub-agents too.",
+          "description": "`working`, `thinking`, `idle`, `done`, `stopped`, or `error`. Present on sub-agents too.",
           "type": "string"
         },
         "steps": {
@@ -279,7 +279,14 @@
           ]
         },
         {
-          "description": "Ended with an error event or an aborted turn.",
+          "description": "The session ended with an aborted turn.",
+          "type": "string",
+          "enum": [
+            "stopped"
+          ]
+        },
+        {
+          "description": "The last event was an error.",
           "type": "string",
           "enum": [
             "error"
@@ -706,6 +713,12 @@
           "minimum": 0.0
         },
         "idle": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0.0
+        },
+        "stopped": {
+          "default": 0,
           "type": "integer",
           "format": "uint32",
           "minimum": 0.0

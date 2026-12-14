@@ -4,7 +4,7 @@
 // The charm drawing itself stays 72×92.
 import { character, visualOf } from "./states";
 import { characterKey, spriteByKey, spriteFor, type Sprite } from "./sprites";
-import { isAwake, type FeedSnapshot } from "./model";
+import { alertKind, isBusy, preview, splitBots, type FeedSnapshot } from "./model";
 import type { AgentState } from "./types.gen";
 
 export interface ShellTokens {
@@ -347,21 +347,21 @@ export function busiest(snap: FeedSnapshot | undefined, characters: Record<strin
   const summary = snap?.summary;
   const empty: CharmFace = { sprite: spriteFor("Grokagatchi"), state: "idle", count: 0, sleeping: 0, left: null, needsYou: 0, errors: 0 };
   if (!summary) return empty;
-  const tops = summary.agents.filter((agent) => !agent.parent_id);
-  const awake = tops.filter((agent) => isAwake(agent));
-  const lead = [...awake].sort((a, b) => b.last_activity_ms - a.last_activity_ms)[0];
+  const { awake, asleep, working } = splitBots(summary, now);
+  const leads = awake.map(bot => preview(bot, true));
+  const face = leads.sort((a, b) => Number(isBusy(b)) - Number(isBusy(a)) || b.last_activity_ms - a.last_activity_ms)[0]
+    ?? (asleep.length ? preview(asleep[0]) : undefined);
   const used = summary.weekly_limit_percent;
-  const face = lead ?? tops[0];
   const key = face ? characterKey(face.bot, characters) : "";
   const base = (key && spriteByKey(key)) || spriteFor("Grokagatchi");
   return {
     sprite: base,
     state: face ? visualOf(face, now) : "idle",
-    count: awake.length,
-    sleeping: tops.length - awake.length,
+    count: working,
+    sleeping: asleep.length,
     left: used == null ? null : Math.round(100 - used),
-    needsYou: tops.filter((agent) => agent.attention === "needs_you").length,
-    errors: tops.filter((agent) => agent.state === "error" || agent.attention === "error").length,
+    needsYou: leads.filter(agent => alertKind(agent) === "needs_you").length,
+    errors: leads.filter(agent => alertKind(agent) === "error").length,
   };
 }
 

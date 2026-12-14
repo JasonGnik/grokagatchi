@@ -131,7 +131,7 @@ function applyActive(summary, windowMs = 120_000) {
       agents: agents.length,
       live: agents.filter((agent) => agent.liveness === "live").length,
       recent: agents.filter((agent) => agent.liveness === "recent").length,
-      by_state: { working: by("working"), thinking: by("thinking"), idle: by("idle"), done: by("done"), error: by("error") },
+      by_state: { working: by("working"), thinking: by("thinking"), idle: by("idle"), done: by("done"), stopped: by("stopped"), error: by("error") },
     },
   };
 }
@@ -144,16 +144,16 @@ function demo(step) {
   const agents = [];
   const agent = (id, bot, state, tok, extra = {}) => {
     const [cached, fresh, output, reasoning] = tok;
-    const live = state !== "done" && state !== "error";
+    const live = state !== "done" && state !== "stopped" && state !== "error";
     const a = {
       id, parent_id: null, provider: "codex", bot, nickname: null, state, status: state,
-      current_activity: { working: "running exec_command: cargo test", thinking: "reasoning", idle: "idle for 3m", done: "finished", error: "error: exit 101" }[state],
-      plain_activity: { working: "Working", thinking: "Thinking", idle: "", done: "Finished", error: "Error" }[state],
+      current_activity: { working: "running exec_command: cargo test", thinking: "reasoning", idle: "idle for 3m", done: "finished", stopped: "stopped", error: "error: exit 101" }[state],
+      plain_activity: { working: "Working", thinking: "Thinking", idle: "", done: "Finished", stopped: "Stopped", error: "Error" }[state],
       steps: [],
       attention: state === "done" ? "finished" : state === "error" ? "error" : "none",
       recent_log: [],
       tokens: { cached_input: cached, uncached_input: fresh, output, reasoning, total: cached + fresh + output, context_window: 475000, last_turn_input: Math.round(fresh / 2), source: "rollout", new_tokens: fresh + output },
-      model: "gpt-6.2-sol", started_at: iso(now - 14 * 60e3 - 32e3), ended_at: state === "done" ? iso(now - 60e3) : null,
+      model: "gpt-6.2-sol", started_at: iso(now - 14 * 60e3 - 32e3), ended_at: state === "done" || state === "stopped" ? iso(now - 60e3) : null,
       liveness: live ? "live" : "recent", pid: live ? 4242 : null, cwd: `/workspace/${bot.toLowerCase().replace(/ /g, "-")}`,
       worktree: "wt-demo", reasoning_effort: "high", git_branch: "demo", agent_path: null, depth: 0, children: [],
       last_activity_at: iso(now - agents.length * 1000), last_activity_ms: now - agents.length * 1000,
@@ -289,7 +289,7 @@ function demo(step) {
     schema_version: 6, updated_at: iso(now), updated_at_ms: now,
     weekly_limit_percent: 62, weekly_reset_at: reset,
     rate_limits: [{ provider: "codex", plan_type: "pro", observed_at: iso(now), weekly: { used_percent: 62, window_minutes: 10080, resets_at: reset }, five_hour: null, credits: null }],
-    counts: { agents: agents.length, threads_total: agents.length, live: agents.filter((a) => a.liveness === "live").length, recent: 0, by_state: { working: by("working"), thinking: by("thinking"), idle: by("idle"), done: by("done"), error: by("error") } },
+    counts: { agents: agents.length, threads_total: agents.length, live: agents.filter((a) => a.liveness === "live").length, recent: 0, by_state: { working: by("working"), thinking: by("thinking"), idle: by("idle"), done: by("done"), stopped: by("stopped"), error: by("error") } },
     bots: botsList, processes: [], agents,
     sources: [{ provider: "codex", ok: true, process_scan: true, error: null }],
   };
@@ -408,7 +408,7 @@ function laptop() {
   return {
     schema_version: 6, updated_at: iso(now), updated_at_ms: now,
     weekly_limit_percent: null, weekly_reset_at: null, rate_limits: [],
-    counts: { agents: 1, threads_total: 1, live: 1, recent: 0, by_state: { working: 0, thinking: 1, idle: 0, done: 0, error: 0 } },
+    counts: { agents: 1, threads_total: 1, live: 1, recent: 0, by_state: { working: 0, thinking: 1, idle: 0, done: 0, stopped: 0, error: 0 } },
     bots: [{ bot: "Field Kit", agents: 1, live: 1 }], processes: [], agents: [agent],
     sources: [{ provider: "claude", ok: true, process_scan: true, error: null }],
   };

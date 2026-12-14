@@ -4,7 +4,7 @@
 //! the ones `GET /summary` published. Two or more servers get a host label on each agent and
 //! ids namespaced with a unit separator, so trees from different machines cannot collide.
 
-use crate::{Agent, AgentState, BotSummary, Counts, Liveness, Provider, Summary};
+use crate::{Agent, BotSummary, Counts, Liveness, Provider, Summary};
 use std::collections::BTreeMap;
 
 const SEP: char = '\u{1f}';
@@ -82,15 +82,7 @@ pub fn merge_summaries(parts: &[(String, Summary)], multi: bool) -> Option<Summa
     };
     let mut bots: BTreeMap<String, BotSummary> = BTreeMap::new();
     for agent in &agents {
-        let slot = &mut counts.by_state;
-        match agent.state {
-            AgentState::Working => slot.working += 1,
-            AgentState::Thinking => slot.thinking += 1,
-            AgentState::Idle => slot.idle += 1,
-            AgentState::Done => slot.done += 1,
-            AgentState::Error => slot.error += 1,
-            AgentState::Unknown => slot.idle += 1,
-        }
+        counts.by_state.record(agent.state);
         let live = agent.liveness == Liveness::Live;
         counts.live += u32::from(live);
         counts.recent += u32::from(agent.liveness == Liveness::Recent);
