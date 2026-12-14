@@ -1026,11 +1026,18 @@ async function checkOverview(ctx, screen) {
   try {
     await page.locator(".hit[data-act=home]").click();
     await castOverview(ctx, 0);
-    await page.locator(".counts", { hasText: "4 agents · 6 subagents" }).waitFor({ timeout: 5000 });
+    await page.locator(".counts", { hasText: /^4 sessions · 6 subagents$/ }).waitFor({ timeout: 5000 });
     const tile = page.locator(".vtl");
     if (await tile.locator(".minis svg.spr").count() !== 4 || !await tile.locator(".t-pet svg.spr").isVisible()) throw new Error("missing hero or session sprites");
     const text = await tile.innerText();
     if (/done today|tokens/i.test(text) || !text.includes("live-tree") || !text.includes("Reviewing changes")) throw new Error(text);
+    if (screen === "home") {
+      const age = tile.locator(".t-time");
+      const before = await age.innerText();
+      if (!/^1[2-7]s ago$/.test(before) || /exec_|cargo|swarm/.test(text)) throw new Error(text);
+      await page.waitForFunction(old => document.querySelector(".t-time")?.innerText !== old, before, { timeout: 2500 });
+      if (parseInt(await age.innerText()) !== parseInt(before) + 1) throw new Error("activity age did not tick");
+    }
     if (screen !== "home") {
       await tile.click();
       const pill = await page.locator(".live-pill").innerText();
@@ -1079,6 +1086,21 @@ async function checkOverview(ctx, screen) {
     }
     await assertGeometry(page);
     await capture(page, evidence, "overview-" + screen);
+    if (screen === "home") {
+      await castOverview(ctx, 1);
+      await tile.locator(".time", { hasText: "auth-retry" }).waitFor({ timeout: 3000 });
+      if (!/Reviewing changes/.test(await tile.innerText())) throw new Error("stale session action");
+      await fetch(`${ctx.instance.serverUrl}/cast`, { method: "POST", body: JSON.stringify({ count: 9 }) });
+      const docs = page.locator(".nine [data-bot='Docs Bot']");
+      await docs.waitFor({ timeout: 3000 });
+      const dense = await docs.innerText();
+      if (!dense.includes("1 ses · 1 sub") || !dense.includes("Edit README.md") || !/\d+s ago/.test(dense)) throw new Error(dense);
+      for (const part of [".compact-count", ".t-time", ".t-ln"]) {
+        if (await docs.locator(part).evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("clipped " + part);
+      }
+      await assertGeometry(page);
+      await capture(page, evidence, "overview-nine");
+    }
     return "four live sessions and six live sidekicks · " + screen;
   } finally {
     await page.locator(".hit[data-act=home]").click();

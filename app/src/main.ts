@@ -150,6 +150,14 @@ function render() {
 
 function tick() {
   const now = Date.now();
+  // A new timestamp alone must not replace the tile and restart its sprite.
+  for (const el of root.querySelectorAll<HTMLElement>("[data-activity-id]")) {
+    const id = el.dataset.activityId;
+    const run = snap?.summary?.agents.find(agent => agent.id === id);
+    if (!run) continue;
+    const label = duration(now - run.last_activity_ms).split(" ", 1)[0].replace(/m$/, " min") + " ago";
+    if (el.textContent !== label) el.textContent = label;
+  }
   for (const el of root.querySelectorAll<HTMLElement>("[data-until]")) {
     const left = Number(el.dataset.until) - now;
     el.textContent = left > 0 ? duration(left) : "now";
