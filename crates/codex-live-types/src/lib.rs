@@ -90,7 +90,9 @@ pub enum AgentState {
     Idle,
     /// Process gone (or session ended normally).
     Done,
-    /// Ended with an error event or an aborted turn.
+    /// The session ended with an aborted turn.
+    Stopped,
+    /// The last event was an error.
     Error,
     #[serde(other)]
     Unknown,
@@ -104,6 +106,7 @@ impl AgentState {
             Self::Thinking => "thinking",
             Self::Idle => "idle",
             Self::Done => "done",
+            Self::Stopped => "stopped",
             Self::Error => "error",
             Self::Unknown => "idle",
         }
@@ -248,7 +251,7 @@ pub struct Agent {
     /// Sub-agent nickname (e.g. "Epicurus"); null for top-level sessions.
     pub nickname: Option<String>,
     pub state: AgentState,
-    /// `working`, `thinking`, `idle`, `done`, or `error`. Present on sub-agents too.
+    /// `working`, `thinking`, `idle`, `done`, `stopped`, or `error`. Present on sub-agents too.
     pub status: String,
     /// One short line describing what the agent is doing. May include a redacted command.
     pub current_activity: String,
@@ -331,7 +334,22 @@ pub struct StateCounts {
     pub thinking: u32,
     pub idle: u32,
     pub done: u32,
+    #[serde(default)]
+    pub stopped: u32,
     pub error: u32,
+}
+
+impl StateCounts {
+    pub fn record(&mut self, state: AgentState) {
+        match state {
+            AgentState::Working => self.working += 1,
+            AgentState::Thinking => self.thinking += 1,
+            AgentState::Idle | AgentState::Unknown => self.idle += 1,
+            AgentState::Done => self.done += 1,
+            AgentState::Stopped => self.stopped += 1,
+            AgentState::Error => self.error += 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -559,6 +577,7 @@ mod tests {
           }]
         }"#;
         let summary: Summary = serde_json::from_str(json).unwrap();
+        assert_eq!(summary.counts.by_state.stopped, 0);
         let agent = &summary.agents[0];
         assert_eq!(agent.provider, Provider::Unknown);
         assert_eq!(agent.source, SessionOrigin::Unknown);

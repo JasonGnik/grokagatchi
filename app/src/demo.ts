@@ -66,7 +66,7 @@ export function demoSnapshot(start: number, now: number): FeedSnapshot {
       return { bot, agents: group.length, live: group.filter(a => !a.ended_at).length };
     }),
     counts: { agents: agents.length, threads_total: agents.length, live: 6, recent: 0,
-      by_state: { working: 6, done: 3, idle: 0, error: 0, thinking: 0 } },
+      by_state: { working: 6, done: 3, stopped: 0, idle: 0, error: 0, thinking: 0 } },
     processes: [], sources: [], rate_limits: [],
   };
   return { demo: true, server: "", status: "live", summary, retry_at_ms: null, error: null };

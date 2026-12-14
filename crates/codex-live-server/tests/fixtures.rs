@@ -6,9 +6,7 @@ use codex_live_server::config::Config;
 use codex_live_server::source::codex::CodexSource;
 use codex_live_server::source::{SessionSource, SnapshotRequest};
 use codex_live_server::summary::build_summary;
-#[cfg(unix)]
-use codex_live_types::AgentState;
-use codex_live_types::{Liveness, Summary, TokenSource};
+use codex_live_types::{AgentState, Attention, Liveness, LogKind, Summary, TokenSource};
 use http_body_util::BodyExt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -211,6 +209,54 @@ fn no_proc_falls_back_to_recent_activity() {
     assert_eq!(agent(&s, EPICURUS).liveness, Liveness::Recent);
 }
 
+fn write_event(sessions: &Path, name: &str, payload: serde_json::Value) {
+    let event = serde_json::json!({
+        "timestamp": "2026-12-04T21:48:00.000Z", "type": "event_msg", "payload": payload
+    });
+    fs::write(sessions.join(name), format!("{event}\n")).unwrap();
+}
+
+#[test]
+fn ended_rollouts_distinguish_stops_from_failures() {
+    let proc = empty_proc();
+    let sessions = tempfile::tempdir().unwrap();
+    let name = format!("rollout-2026-12-04T15-41-43-{PARENT}.jsonl");
+    let summary = || {
+        summarize(source(
+            Some(proc.path().into()),
+            Some(sessions.path().into()),
+        ))
+    };
+    for reason in ["interrupted", "timeout", "killed"] {
+        write_event(
+            sessions.path(),
+            &name,
+            serde_json::json!({"type":"turn_aborted", "reason":reason}),
+        );
+        let s = summary();
+        let run = agent(&s, PARENT);
+        assert_eq!(run.state, AgentState::Stopped);
+        assert_eq!(run.status, "stopped");
+        assert_eq!(run.current_activity, "stopped");
+        assert_eq!(run.plain_activity, "Stopped");
+        assert_eq!(run.attention, Attention::None);
+        assert_eq!(run.recent_log.last().unwrap().kind, LogKind::Aborted);
+        assert_eq!(s.counts.by_state.stopped, 1);
+        assert_eq!(s.counts.by_state.error, 0);
+    }
+    write_event(
+        sessions.path(),
+        &name,
+        serde_json::json!({"type":"error", "message":"Test failure"}),
+    );
+    let s = summary();
+    let run = agent(&s, PARENT);
+    assert_eq!(run.state, AgentState::Error);
+    assert_eq!(run.attention, Attention::Error);
+    assert_eq!(s.counts.by_state.error, 1);
+    assert_eq!(s.counts.by_state.stopped, 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn pending_tool_call_makes_agent_working_end_to_end() {
@@ -223,12 +269,29 @@ fn pending_tool_call_makes_agent_working_end_to_end() {
     body.push('\n');
     fs::write(sessions.path().join(&name), body).unwrap();
 
+    let older = "rollout-2026-12-04T14-02-01-01a242a6-3db3-7423-a843-bb93a871a56f.jsonl";
+    write_event(
+        sessions.path(),
+        older,
+        serde_json::json!({"type":"turn_aborted", "reason":"interrupted"}),
+    );
     let proc = fake_proc();
     let s = summarize(source(
         Some(proc.path().into()),
         Some(sessions.path().into()),
     ));
     let p = agent(&s, PARENT);
+    let stopped = s
+        .agents
+        .iter()
+        .find(|a| a.state == AgentState::Stopped)
+        .unwrap();
+    assert_eq!(stopped.bot, p.bot);
+    assert!(stopped.last_activity_ms < p.last_activity_ms);
+    let counts = &serde_json::to_value(&s).unwrap()["counts"]["by_state"];
+    assert_eq!(counts["working"], 1);
+    assert_eq!(counts["stopped"], 1);
+    assert_eq!(counts["error"], 0);
     assert_eq!(p.state, AgentState::Working);
     assert_eq!(p.current_activity, "Ran cargo test --workspace");
     assert_eq!(p.plain_activity, "Running tests");

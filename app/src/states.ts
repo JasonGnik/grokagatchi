@@ -1,5 +1,6 @@
 // Everything that depends on AgentState lives here: sprite class, fx overlays, tag, sort order.
 // Overlay geometry is ported from gen_playground.py (`char` and `tag`).
+import { displayState, isBusy } from "./model";
 import { spriteSvg, type Sprite } from "./sprites";
 import type { Agent, AgentState } from "./types.gen";
 
@@ -27,7 +28,7 @@ function repeated(agent: Agent): boolean {
  * the session has been quiet that long, or the last three tool or error lines match.
  */
 export function visualOf(agent: Agent, now: number): VisualState {
-  if (agent.state !== "working" && agent.state !== "thinking") return agent.state;
+  if (!isBusy(agent)) return displayState(agent);
   const key = phraseKey(agent);
   const prior = seen.get(agent.id);
   if (!prior || prior.key !== key) seen.set(agent.id, { key, at: now });
@@ -49,12 +50,10 @@ export const LABEL: Record<AgentState, string> = {
   thinking: "THINKING",
   idle: "IDLE",
   done: "DONE",
+  stopped: "STOPPED",
   error: "ERROR",
   unknown: "IDLE",
 };
-
-/** Lower sorts first: busy agents lead the playground. */
-export const PRIORITY: Record<AgentState, number> = { working: 0, thinking: 1, error: 2, idle: 3, done: 4, unknown: 5 };
 
 const f = (n: number) => n.toFixed(1);
 
@@ -98,6 +97,7 @@ function fx(state: AgentState, S: number, c: string): string {
       [[0.2, 1.5], [11, 2.5]].forEach(([lx, ly], i) => (ov += box(lx * u, ly * u, sz, sz, `background:${RED};`, "ov-err", i)));
       return ov;
     }
+    case "stopped":
     case "idle":
     case "unknown":
       return "";
@@ -111,12 +111,13 @@ export function character(s: Sprite, S: number, state: VisualState, cls = "", wi
 }
 
 export function tag(state: AgentState, color: string, small = false): string {
-  const border = { working: color + "88", thinking: "#ffffff55", idle: LINE, done: LINE, error: RED, unknown: LINE }[state];
-  const tc = { working: TXT, thinking: TXT, idle: SOFT, done: DIM, error: RED, unknown: SOFT }[state];
+  const border = { working: color + "88", thinking: "#ffffff55", idle: LINE, done: LINE, stopped: LINE, error: RED, unknown: LINE }[state];
+  const tc = { working: TXT, thinking: TXT, idle: SOFT, done: DIM, stopped: SOFT, error: RED, unknown: SOFT }[state];
   const led = {
     working: `<i class="led led-blink" style="background:${color}"></i>`,
     thinking: `<i class="led-dots">${[0, 1, 2].map((i) => `<i class="led-dot" style="--i:${i}"></i>`).join("")}</i>`,
     idle: `<i class="led" style="border:1px solid ${SOFT}"></i>`,
+    stopped: `<i class="led" style="background:${DIM}"></i>`,
     done: `<i class="led" style="background:${DIM}"></i>`,
     error: `<i class="led led-blink fast" style="background:${RED}"></i>`,
     unknown: `<i class="led" style="border:1px solid ${SOFT}"></i>`,

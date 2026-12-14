@@ -71,7 +71,7 @@ export type SessionOrigin = "cli" | "cloud" | "unknown";
  * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
  * via the `definition` "AgentState".
  */
-export type AgentState = "unknown" | "working" | "thinking" | "idle" | "done" | "error";
+export type AgentState = "unknown" | "working" | "thinking" | "idle" | "done" | "stopped" | "error";
 /**
  * Where a plan or checklist item sits. Providers that do not record a plan send no steps.
  *
@@ -228,7 +228,7 @@ export interface Agent {
   started_at: string;
   state: AgentState;
   /**
-   * `working`, `thinking`, `idle`, `done`, or `error`. Present on sub-agents too.
+   * `working`, `thinking`, `idle`, `done`, `stopped`, or `error`. Present on sub-agents too.
    */
   status: string;
   /**
@@ -344,6 +344,7 @@ export interface StateCounts {
   done: number;
   error: number;
   idle: number;
+  stopped?: number;
   thinking: number;
   working: number;
 }

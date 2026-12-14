@@ -38,6 +38,7 @@
       "thinking": 0,
       "idle": 0,
       "done": 12,
+      "stopped": 0,
       "error": 0
     }
   },

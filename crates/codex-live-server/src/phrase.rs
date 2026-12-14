@@ -115,6 +115,9 @@ pub fn describe(
     obs: &Observation,
     state: AgentState,
 ) -> (String, Vec<Step>, Attention) {
+    if state == AgentState::Stopped {
+        return ("Stopped".into(), obs.steps.clone(), Attention::None);
+    }
     let attention = if obs.waiting {
         Attention::NeedsYou
     } else {
@@ -440,12 +443,12 @@ fn map_activity(kind: LogKind, text: &str) -> Option<(LogKind, String)> {
         | LogKind::Deploy
         | LogKind::Plan
         | LogKind::Finish
+        | LogKind::Error
+        | LogKind::Aborted
         | LogKind::Ask => Some((kind, text.to_string())),
         LogKind::Unknown => None,
         LogKind::SessionStart => Some((LogKind::Start, String::new())),
         LogKind::Complete => Some((LogKind::Finish, String::new())),
-        LogKind::Error => Some((LogKind::Error, text.to_string())),
-        LogKind::Aborted => Some((LogKind::Error, text.to_string())),
         LogKind::Turn if is_ask(text) => Some((LogKind::Ask, "approve".into())),
         LogKind::Tool => map_tool(text),
         LogKind::ToolResult => map_result(text),

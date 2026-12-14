@@ -5,8 +5,7 @@ use crate::source::{SessionSource, SnapshotRequest};
 use crate::time::iso_from_ms;
 use codex_live_types::active::active_ids;
 use codex_live_types::{
-    Agent, AgentState, BotSummary, Counts, Liveness, Provider, SessionOrigin, Summary,
-    SCHEMA_VERSION,
+    Agent, BotSummary, Counts, Liveness, Provider, SessionOrigin, Summary, SCHEMA_VERSION,
 };
 use std::collections::{BTreeMap, HashSet};
 
@@ -261,15 +260,7 @@ fn fill_counts(agents: &[Agent], threads_total: u32) -> (Counts, Vec<BotSummary>
     };
     let mut bots: BTreeMap<String, BotSummary> = BTreeMap::new();
     for a in agents {
-        let s = &mut counts.by_state;
-        match a.state {
-            AgentState::Working => s.working += 1,
-            AgentState::Thinking => s.thinking += 1,
-            AgentState::Idle => s.idle += 1,
-            AgentState::Done => s.done += 1,
-            AgentState::Error => s.error += 1,
-            AgentState::Unknown => s.idle += 1,
-        }
+        counts.by_state.record(a.state);
         let live = a.liveness == Liveness::Live;
         counts.live += u32::from(live);
         counts.recent += u32::from(a.liveness == Liveness::Recent);
@@ -289,7 +280,7 @@ fn fill_counts(agents: &[Agent], threads_total: u32) -> (Counts, Vec<BotSummary>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codex_live_types::{Attention, TokenSource, Tokens};
+    use codex_live_types::{AgentState, Attention, TokenSource, Tokens};
 
     fn cloud_child(id: &str, slug: &str, title: &str, ms: i64, state: AgentState) -> Agent {
         Agent {
