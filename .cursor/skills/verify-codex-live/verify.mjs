@@ -774,7 +774,7 @@ async function checkHealth(ctx) {
     throw new Error(JSON.stringify(body));
   }
   if (ctx.instance.serverKind === "binary") {
-    if (body.version !== "0.1.2") throw new Error(`version ${body.version}`);
+    if (body.version !== "0.1.3") throw new Error(`version ${body.version}`);
     const clock = ctx.instance.sample === "stale" ? NOW_MS + 3_600_000 : NOW_MS;
     if (body.now_ms !== clock) throw new Error(`now_ms ${body.now_ms}`);
   } else if (body.version !== "mock") {
