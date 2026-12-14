@@ -4,6 +4,7 @@
 
 ### Added
 
+- Friends and GitHub contributions are on in release builds.
 - Watch Local Codex starts a bundled read-only server for Codex and Claude Code, or reuses a healthy local server.
 - The desktop app offers signed updates and installs them with your approval.
 

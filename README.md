@@ -9,6 +9,8 @@ Try Demo offline or watch your own sessions through a read-only feed.
 
 ## Quick Start
 
+Release downloads enable Friends and GitHub sign-in, while source builds keep them off unless you set the [`VITE_` variables](docs/FRIENDS-SETUP.md) in `app/.env`.
+
 ### A. Try Demo · zero setup
 
 Install just the app from [v0.1.5](https://github.com/JasonGnik/grokagatchi/releases/tag/v0.1.5) and choose **Try Demo**. Two pets and three sessions work offline. Click **DEMO** to return to setup or your saved feed.
