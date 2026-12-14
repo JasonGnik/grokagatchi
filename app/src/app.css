@@ -737,7 +737,10 @@ body[data-panel="advanced"] #device { display: none; }
 #app.v .agent { padding: 2px 4px; }
 #app.v .agent .branch { margin: 2px 0; }
 #app.v .step { color: var(--soft); margin-bottom: 3px; }
-#app.v .section-title { color: var(--soft); box-shadow: inset 0 1px var(--line); line-height: 16px; }
+#app.v .step.current { display: flex; align-items: center; gap: 5px; color: var(--txt); }
+#app.v .agent .hr:has(.ag-dot.working) { color: var(--txt); }
+#app.v .busy-count { color: var(--txt); }
+#app.v .section-title { display: flex; justify-content: space-between; color: var(--soft); box-shadow: inset 0 1px var(--line); line-height: 16px; }
 #app.v .event { height: 16px; }
 #app.v .resting { text-align: center; padding-top: 40px; color: var(--soft); }
 #app.v .stats { margin-top: 12px; }
