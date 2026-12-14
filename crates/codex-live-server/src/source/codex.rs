@@ -24,6 +24,7 @@ pub struct CodexSource {
     /// `None` disables the process scan (treated like a non-Linux host).
     pub proc_root: Option<PathBuf>,
     pub bots: BotMap,
+    pub rollouts: rollout::RolloutCache,
 }
 
 impl CodexSource {
@@ -81,7 +82,7 @@ impl SessionSource for CodexSource {
                 &self.bots,
                 &|row: &ThreadRow| {
                     self.resolve_rollout(&row.rollout_path)
-                        .and_then(|p| rollout::read_rollout(&p).ok())
+                        .and_then(|p| rollout::read_cached(&p, Some(&self.rollouts)).ok())
                 },
             ),
             Err(_) if !self.db_path.exists() => SourceSnapshot {

@@ -11,10 +11,10 @@ use crate::time::{iso_from_ms, parse_iso_ms, timestamp_from_epoch};
 use codex_live_types::{Credits, LogEntry, LogKind, Provider, RateLimits, RateWindow};
 use regex::Regex;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
-use std::sync::LazyLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 
 pub const TAIL_BYTES: u64 = 256 * 1024;
 pub const LOG_CAP: usize = 20;
@@ -63,7 +63,44 @@ pub fn is_rollout_file(path: &Path) -> bool {
         .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
 }
 
+#[derive(Debug, PartialEq)]
+struct Version {
+    len: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+impl Version {
+    fn of(meta: &std::fs::Metadata) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok()?,
+            #[cfg(unix)]
+            identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+}
+
+type Entries = HashMap<PathBuf, (Version, RolloutSummary)>;
+
+/// Keep only parsed summaries. Always reopen through the regular-file checks,
+/// and never hold the cache lock while reading or parsing a rollout.
+#[derive(Debug, Clone, Default)]
+pub struct RolloutCache {
+    entries: Arc<Mutex<Entries>>,
+}
+
 pub fn read_rollout(path: &Path) -> std::io::Result<RolloutSummary> {
+    read_cached(path, None)
+}
+
+pub(crate) fn read_cached(
+    path: &Path,
+    cache: Option<&RolloutCache>,
+) -> std::io::Result<RolloutSummary> {
     if !is_rollout_file(path) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -72,6 +109,15 @@ pub fn read_rollout(path: &Path) -> std::io::Result<RolloutSummary> {
     }
     let mut file = crate::source::read::regular_file(path)?;
     let meta = file.metadata()?;
+    let version = Version::of(&meta);
+    if let (Some(cache), Some(version)) = (cache, &version) {
+        let entries = cache.entries.lock().unwrap();
+        if let Some((saved, summary)) = entries.get(path) {
+            if saved == version {
+                return Ok(summary.clone());
+            }
+        }
+    }
     let mtime_ms = meta
         .modified()
         .ok()
@@ -116,6 +162,17 @@ pub fn read_rollout(path: &Path) -> std::io::Result<RolloutSummary> {
         start > 0 && start >= tail,
     );
     summary.mtime_ms = mtime_ms;
+    if let (Some(cache), Some(version)) = (cache, version) {
+        // A writer may have appended while we parsed the tail.
+        if Version::of(&file.metadata()?).as_ref() == Some(&version) {
+            let mut entries = cache.entries.lock().unwrap();
+            if entries.len() >= 512 && !entries.contains_key(path) {
+                let old = entries.keys().next().unwrap().clone();
+                entries.remove(&old);
+            }
+            entries.insert(path.to_owned(), (version, summary.clone()));
+        }
+    }
     Ok(summary)
 }
 
@@ -951,6 +1008,28 @@ mod tests {
         let s = parse(&lines);
         assert_eq!(s.log.len(), LOG_CAP);
         assert_eq!(s.log.last().unwrap().text, "msg 29");
+    }
+
+    #[test]
+    fn cached_rollouts_follow_changes_and_still_require_a_readable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rollout-test.jsonl");
+        let cache = RolloutCache::default();
+        let read = || read_cached(&path, Some(&cache));
+        let event = |kind| line("2026-12-04T10:00:00Z", "event_msg", json!({"type": kind}));
+        let start = event("task_started");
+        std::fs::write(&path, &start).unwrap();
+        let first = read().unwrap();
+        assert_eq!(cache.entries.lock().unwrap().len(), 1);
+        assert_eq!(read().unwrap(), first);
+
+        let end = event("task_complete");
+        std::fs::write(&path, format!("{start}\n{end}")).unwrap();
+        assert_eq!(read().unwrap().turn, TurnState::Finished);
+        std::fs::write(&path, start).unwrap();
+        assert_eq!(read().unwrap().turn, first.turn);
+        std::fs::remove_file(&path).unwrap();
+        assert!(read().is_err());
     }
 
     #[test]

@@ -26,6 +26,7 @@ fn repo() -> PathBuf {
 
 fn source(proc_root: Option<PathBuf>, sessions: Option<PathBuf>) -> CodexSource {
     CodexSource {
+        rollouts: Default::default(),
         db_path: repo().join("fixtures/state_fixture.sqlite"),
         sessions_dir: sessions.unwrap_or_else(|| repo().join("fixtures/sessions")),
         workspace: PathBuf::from("/workspace"),
