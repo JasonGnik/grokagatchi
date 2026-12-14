@@ -67,9 +67,9 @@ function ranks(s: Social, period: "today" | "week", offset: number) {
   const above = mine && rows[mine.rank - 2];
   const nudge = above ? `Merge ${above.value - mine.value + 1} to beat @${above.person.handle}` : "You're in first place";
   const visible = rows.slice(offset, offset + 5).map(({ person: p, rank, value }) => {
-    return btn(p.handle === s.me ? "more" : "visit-" + p.handle, `<span>${rank}</span>${sprite(face(p), 18)}${name(p.handle)}<span>${value} PRs</span><span>${p.score[`commits_${period}`]} commits</span>`, "sf-rank" + (mine?.person === p ? " mine" : ""));
+    return btn(p.handle === s.me ? "more" : "visit-" + p.handle, `<span>${rank}</span>${sprite(face(p), 18)}${name(p.handle)}<span title="PRs merged">${value}</span><span title="commits pushed">${p.score[`commits_${period}`]}</span>`, "sf-rank" + (mine?.person === p ? " mine" : ""));
   }).join("");
-  return `<div class="sf-tabs period">PRs merged · commits pushed ${rows.length > 5 ? btn("more", "More ▸") : ""}</div>${visible}${mine ? btn("more", "#" + mine.rank + " · " + nudge, "sf-nudge one") : ""}`;
+  return `<div class="sf-rankhead"><span>${rows.length > 5 ? btn("more", "More ▸") : ""}</span><span>PRs</span><span>COMMITS</span></div>${visible}${mine ? btn("more", "#" + mine.rank + " · " + nudge, "sf-nudge one") : ""}`;
 }
 
 export function socialView(s: Social) {
