@@ -404,6 +404,7 @@ impl Config {
 
     pub fn codex_source(&self, bots: BotMap) -> CodexSource {
         CodexSource {
+            rollouts: Default::default(),
             db_path: self
                 .db_path
                 .clone()
