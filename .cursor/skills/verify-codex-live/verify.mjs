@@ -1066,6 +1066,12 @@ async function checkOverview(ctx, screen) {
         const agent = page.locator(".agent");
         if (await agent.getAttribute("data-agent") !== "session-0" || await agent.locator(".hr").count() !== 4 ||
           !/feat\/live-tree[\s\S]*SUBAGENTS \(4\)[\s\S]*Tickbit · Checks[\s\S]*✓[\s\S]*LIVE LOG[\s\S]*\d\d:\d\d/.test(await agent.innerText())) throw new Error(await agent.innerText());
+        if (!await agent.locator(".step .ag-dot.working").isVisible() ||
+          !/Reviewing changes\s+\d+m/.test(await agent.locator(".step").innerText()) ||
+          await agent.locator(".busy-count").innerText() !== "3 busy" ||
+          await agent.locator(".hr .ag-dot.working").count() !== 3 ||
+          await agent.locator(".hr svg.spr").count() !== 4 ||
+          await agent.locator(".event").count() < 3) throw new Error(await agent.innerText());
         const before = await agent.locator(".detail-lines").innerText();
         await page.keyboard.press("ArrowDown");
         if (before === await agent.locator(".detail-lines").innerText()) throw new Error("log did not scroll");
