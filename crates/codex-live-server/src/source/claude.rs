@@ -1,4 +1,5 @@
 //! Claude Code sessions: `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`.
+//! Modern subagents live in `<session-id>/subagents/agent-<agentId>.jsonl` beside optional `.meta.json` files.
 //!
 //! Each line is one event (`type`, `timestamp`, `cwd`, `message`). Assistant `message.usage`
 //! is per API call: `input_tokens` is fresh input, `cache_read_input_tokens` is cached input,
@@ -22,7 +23,8 @@ use crate::time::parse_iso_ms;
 use codex_live_types::{
     LogEntry, LogKind, ProcessInfo, Provider, SourceStatus, TokenSource, Tokens,
 };
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{value::RawValue, Value};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -118,20 +120,109 @@ fn walk_jsonl(dir: &Path, visit: &mut dyn FnMut(&Path)) {
         if read::denied_name(name) {
             continue;
         }
-        if path.is_dir() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() && !dir.ends_with("subagents") {
             walk_jsonl(&path, visit);
-        } else if name.ends_with(".jsonl") {
+        } else if kind.is_file() && name.ends_with(".jsonl") {
             visit(&path);
         }
     }
 }
 
-struct Acc {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Event<'a> {
+    session_id: Option<String>,
+    parent_session_id: Option<String>,
+    agent_id: Option<String>,
+    is_sidechain: Option<bool>,
+    cwd: Option<String>,
+    git_branch: Option<String>,
+    timestamp: Option<String>,
+    r#type: Option<String>,
+    #[serde(borrow)]
+    message: Option<Message<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Message<'a> {
+    id: Option<String>,
+    model: Option<String>,
+    usage: Option<Value>,
+    // Leave string messages untouched. Only decode arrays of activity blocks.
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct Block {
+    r#type: String,
+    name: Option<String>,
+    #[serde(default)]
+    input: Value,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentMeta {
+    agent_type: Option<String>,
+    parent_agent_id: Option<String>,
+}
+
+fn read_meta(path: &Path) -> Option<AgentMeta> {
+    let file = read::regular_file(&path.with_extension("meta.json")).ok()?;
+    let text = read::bounded_text(file, 64 * 1024)?;
+    serde_json::from_str(&text).ok()
+}
+
+fn nonempty(value: Option<String>) -> Option<String> {
+    value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+struct Identity {
     id: String,
+    parent_id: Option<String>,
+    nickname: Option<String>,
+}
+
+// Legacy sidechains have their own sessionId. In subagents/ it belongs to the root.
+fn identity(
+    path: &Path,
+    session: Option<String>,
+    parent: Option<String>,
+    agent: Option<String>,
+) -> Option<Identity> {
+    let stem = path.file_stem()?.to_str()?;
+    let dir = path.parent()?;
+    if let Some(suffix) = stem
+        .strip_prefix("agent-")
+        .filter(|s| !s.is_empty() && dir.ends_with("subagents"))
+    {
+        let session = session.or_else(|| Some(dir.parent()?.file_name()?.to_str()?.to_owned()))?;
+        let agent = agent.unwrap_or_else(|| suffix.to_owned());
+        let meta = read_meta(path).unwrap_or_default();
+        let parent_id = nonempty(meta.parent_agent_id)
+            .filter(|p| p != &agent)
+            .map(|p| format!("{session}:{p}"))
+            .unwrap_or_else(|| session.clone());
+        return Some(Identity {
+            id: format!("{session}:{agent}"),
+            parent_id: Some(parent_id),
+            nickname: nonempty(meta.agent_type).or(Some(agent)),
+        });
+    }
+    Some(Identity {
+        id: session.unwrap_or_else(|| stem.to_owned()),
+        parent_id: parent,
+        nickname: agent,
+    })
+}
+
+struct Acc {
     cwd: String,
     branch: Option<String>,
-    parent: Option<String>,
-    nickname: Option<String>,
     model: Option<String>,
     started: Option<i64>,
     last: i64,
@@ -150,13 +241,10 @@ struct Acc {
 
 fn parse_file(path: &Path) -> Option<Observed> {
     let text = read::read_capped(path)?;
-    let fallback_id = path.file_stem()?.to_str()?.to_string();
+    let (mut session, mut parent, mut agent) = (None, None, None);
     let mut acc = Acc {
-        id: fallback_id,
         cwd: String::new(),
         branch: None,
-        parent: None,
-        nickname: None,
         model: None,
         started: None,
         last: 0,
@@ -173,51 +261,43 @@ fn parse_file(path: &Path) -> Option<Observed> {
         observation: Observation::default(),
     };
     for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
+        let Ok(event) = serde_json::from_str::<Event>(line) else {
             continue;
         };
-        if !v.is_object() {
-            continue;
-        }
-        if let Some(id) = read::str_field(&v, &["sessionId"]) {
-            acc.id = id;
-        }
-        if let Some(cwd) = read::str_field(&v, &["cwd"]) {
+        session = nonempty(event.session_id).or(session);
+        if let Some(cwd) = nonempty(event.cwd) {
             acc.cwd = cwd;
         }
-        if acc.branch.is_none() {
-            acc.branch = read::str_field(&v, &["gitBranch"]);
+        acc.branch = acc.branch.or_else(|| nonempty(event.git_branch));
+        if event.is_sidechain == Some(true) {
+            parent = parent.or_else(|| nonempty(event.parent_session_id));
+            agent = agent.or_else(|| nonempty(event.agent_id));
         }
-        if v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
-            if acc.parent.is_none() {
-                acc.parent = read::str_field(&v, &["parentSessionId"]);
-            }
-            if acc.nickname.is_none() {
-                acc.nickname = read::str_field(&v, &["agentId"]);
-            }
-        }
-        let ts = read::str_field(&v, &["timestamp"]).unwrap_or_default();
+        let ts = event.timestamp.unwrap_or_default();
         let ms = parse_iso_ms(&ts).unwrap_or(0);
         if ms > 0 {
             acc.started = Some(acc.started.unwrap_or(ms).min(ms));
             acc.last = acc.last.max(ms);
         }
-        if v.get("type").and_then(Value::as_str) == Some("assistant") {
-            note_usage(&mut acc, v.get("message"));
-        }
-        if let Some(content) = v.pointer("/message/content") {
-            note_content(&mut acc, content, &ts);
+        if let Some(message) = event.message {
+            if event.r#type.as_deref() == Some("assistant") {
+                note_usage(&mut acc, &message);
+            }
+            if let Some(content) = message.content {
+                note_content(&mut acc, content, &ts);
+            }
         }
     }
     if acc.cwd.is_empty() || acc.last == 0 {
         return None;
     }
+    let identity = identity(path, session, parent, agent)?;
     let mtime = mtime_ms(path).filter(|m| *m > 0);
     Some(Observed {
-        id: acc.id,
-        parent_id: acc.parent,
+        id: identity.id,
+        parent_id: identity.parent_id,
         cwd: acc.cwd,
-        nickname: acc.nickname.map(|n| clean(&n)),
+        nickname: identity.nickname.map(|n| clean(&n)),
         model: acc.model,
         git_branch: acc.branch,
         started_ms: acc.started.unwrap_or(acc.last),
@@ -248,19 +328,17 @@ fn parse_file(path: &Path) -> Option<Observed> {
     })
 }
 
-fn note_usage(acc: &mut Acc, message: Option<&Value>) {
-    let Some(message) = message else {
-        return;
-    };
-    let Some(usage) = message.get("usage").filter(|u| u.is_object()) else {
+fn note_usage(acc: &mut Acc, message: &Message<'_>) {
+    let Some(usage) = message.usage.as_ref().filter(|u| u.is_object()) else {
         return;
     };
     if acc.model.is_none() {
-        acc.model = read::str_field(message, &["model"]);
+        acc.model = nonempty(message.model.clone());
     }
-    let id = read::str_field(message, &["id"]).unwrap_or_default();
-    if !id.is_empty() && !acc.seen_msgs.insert(id) {
-        return;
+    if let Some(id) = nonempty(message.id.clone()) {
+        if !acc.seen_msgs.insert(id) {
+            return;
+        }
     }
     let fresh = read::u64_field(usage, &["input_tokens"]).unwrap_or(0);
     let cached = read::u64_field(usage, &["cache_read_input_tokens"]).unwrap_or(0);
@@ -278,16 +356,18 @@ fn note_usage(acc: &mut Acc, message: Option<&Value>) {
     acc.used = true;
 }
 
-fn note_content(acc: &mut Acc, content: &Value, ts: &str) {
-    let Value::Array(blocks) = content else {
+fn note_content(acc: &mut Acc, content: &RawValue, ts: &str) {
+    if !content.get().starts_with('[') {
+        return;
+    }
+    let Ok(blocks) = serde_json::from_str::<Vec<Block>>(content.get()) else {
         return;
     };
     for block in blocks {
-        let kind = block.get("type").and_then(Value::as_str).unwrap_or("");
-        match kind {
+        match block.r#type.as_str() {
             "tool_use" => {
-                let name = block.get("name").and_then(Value::as_str).unwrap_or("tool");
-                let input = block.get("input").cloned().unwrap_or(Value::Null);
+                let name = block.name.as_deref().unwrap_or("tool");
+                let input = block.input;
                 acc.observation.note_tool(Provider::Claude, name, &input);
                 let text = crate::runline::tool_line(name, &input);
                 acc.push(LogKind::Tool, &text, ts, LastEvent::ToolRunning);
@@ -363,6 +443,95 @@ fn empty_tokens() -> Tokens {
 mod tests {
     use super::*;
     use crate::source::SnapshotRequest;
+    const DESKTOP: &str = "33333333-3333-4333-8333-333333333333";
+    const CLI: &str = "44444444-4444-4444-8444-444444444444";
+
+    #[test]
+    fn desktop_and_cli_agents_form_distinct_trees() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude");
+        let snap = source(&root).snapshot(&req());
+        let agents: std::collections::HashMap<_, _> =
+            snap.agents.iter().map(|a| (a.id.as_str(), a)).collect();
+        assert_eq!(agents.len(), snap.agents.len());
+        let child = format!("{DESKTOP}:a123456");
+        let nested = format!("{DESKTOP}:b234567");
+        let cli_child = format!("{CLI}:a123456");
+        assert_eq!(agents[DESKTOP].children, [child.as_str()]);
+        assert_eq!(agents[CLI].children, [cli_child.as_str()]);
+        assert_eq!(agents[child.as_str()].children, [nested.as_str()]);
+        for (id, parent, nickname, total) in [
+            (&child, DESKTOP, "general-purpose", 36),
+            (&nested, child.as_str(), "Explore", 57),
+            (&cli_child, CLI, "a123456", 36),
+        ] {
+            let agent = agents[id.as_str()];
+            assert_eq!(agent.parent_id.as_deref(), Some(parent));
+            assert_eq!(agent.nickname.as_deref(), Some(nickname));
+            assert_eq!(agent.tokens.total, total);
+        }
+        assert!(!serde_json::to_string(&snap.agents)
+            .unwrap()
+            .contains("private-demo-marker"));
+    }
+
+    #[test]
+    fn without_process_scan_recent_tool_activity_expires() {
+        use codex_live_types::{AgentState, Liveness};
+
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/claude");
+        let src = source(&root);
+        let mut request = req();
+        let snap = src.snapshot(&request);
+        assert!(!snap.status.process_scan);
+        let main = snap.agents.iter().find(|a| a.id == DESKTOP).unwrap();
+        assert_eq!(main.liveness, Liveness::Live);
+        assert_eq!(main.state, AgentState::Working);
+
+        request.now_ms = main.last_activity_ms + request.subagent_live_ms + 1;
+        let snap = src.snapshot(&request);
+        let main = snap.agents.iter().find(|a| a.id == DESKTOP).unwrap();
+        assert_eq!(main.liveness, Liveness::Recent);
+        assert_eq!(main.state, AgentState::Done);
+    }
+
+    #[test]
+    fn invalid_or_oversized_metadata_leaves_the_agent_visible() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("projects/demo/root/subagents");
+        fs::create_dir_all(dir.join("workflows")).unwrap();
+        let path = dir.join("agent-helper.jsonl");
+        fs::write(&path, r#"{"sessionId":"root","agentId":"helper","isSidechain":true,"cwd":"/workspace/demo","timestamp":"2026-12-04T21:49:30Z","message":{"content":[{"type":"text","text":"private-demo-marker"}]}}"#).unwrap();
+        fs::copy(&path, dir.join("workflows/other.jsonl")).unwrap();
+        let meta = path.with_extension("meta.json");
+        for data in [
+            "{".to_owned(),
+            format!(
+                r#"{{"agentType":"ignored","description":"{}"}}"#,
+                "x".repeat(65536)
+            ),
+        ] {
+            fs::write(&meta, data).unwrap();
+            let snap = source(tmp.path()).snapshot(&req());
+            assert_eq!(snap.agents.len(), 1);
+            let agent = &snap.agents[0];
+            assert_eq!(agent.id, "root:helper");
+            assert_eq!(agent.parent_id.as_deref(), Some("root"));
+            assert_eq!(agent.nickname.as_deref(), Some("helper"));
+            assert!(!serde_json::to_string(agent)
+                .unwrap()
+                .contains("private-demo-marker"));
+        }
+        fs::write(
+            meta,
+            r#"{"agentType":"demo   helper --token private-demo-marker"}"#,
+        )
+        .unwrap();
+        let snap = source(tmp.path()).snapshot(&req());
+        assert_eq!(
+            snap.agents[0].nickname.as_deref(),
+            Some("demo helper [REDACTED]")
+        );
+    }
 
     fn req() -> SnapshotRequest {
         SnapshotRequest {
@@ -375,11 +544,10 @@ mod tests {
     }
 
     fn source(root: &Path) -> ClaudeSource {
-        let proc = tempfile::tempdir().unwrap();
         ClaudeSource {
             root: root.to_path_buf(),
             workspace: PathBuf::from("/workspace"),
-            proc_root: Some(proc.path().to_path_buf()),
+            proc_root: None,
             bots: BotMap::defaults(),
         }
     }
