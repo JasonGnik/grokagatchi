@@ -3,7 +3,7 @@ name: Release
 on:
   workflow_dispatch:
   push:
-    tags: ["v*"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
 permissions:
   contents: read
@@ -39,6 +39,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -68,6 +70,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codex-live-server-${{ matrix.target }}
+          if-no-files-found: error
           path: codex-live-server-${{ matrix.target }}*
 
   popup:
@@ -90,6 +93,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -113,72 +118,151 @@ jobs:
       - name: Prepare bundled server
         working-directory: app
         run: npm run sidecar -- --target ${{ matrix.target }}
-      - name: Build popup and sign updater artifacts
+      - name: Build popup without updater signing
         working-directory: app
         shell: bash
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
           VITE_FRIENDS_ENABLED: ${{ vars.VITE_FRIENDS_ENABLED }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing TAURI_SIGNING_PRIVATE_KEY secret}"
-          : "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:?Missing TAURI_SIGNING_PRIVATE_KEY_PASSWORD secret}"
-          echo '{"bundle":{"createUpdaterArtifacts":true}}' > updater.json
+          echo '{"bundle":{"createUpdaterArtifacts":false}}' > updater.json
           npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config updater.json
-      - name: Stage installers and require signatures
+      - name: Stage unsigned installers
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: |
           version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
           mkdir stage
           out="app/src-tauri/target/$TARGET/release/bundle"
           case "$TARGET" in
             *-apple-darwin)
               cp "$out"/dmg/*.dmg stage/
               name="stage/Grokagatchi_${version}_${TARGET%%-*}.app.tar.gz"
-              cp "$out"/macos/*.app.tar.gz "$name"
-              cp "$out"/macos/*.app.tar.gz.sig "$name.sig"
+              COPYFILE_DISABLE=1 tar -czf "$name" -C "$out/macos" Grokagatchi.app
               ;;
             *-windows-*)
-              cp "$out"/nsis/*.exe "$out"/nsis/*.exe.sig "$out"/msi/*.msi "$out"/msi/*.msi.sig stage/
+              cp "$out"/nsis/*.exe "$out"/msi/*.msi stage/
               ;;
             *-linux-*)
-              cp "$out"/deb/*.deb "$out"/appimage/*.AppImage "$out"/appimage/*.AppImage.sig stage/
+              cp "$out"/deb/*.deb "$out"/appimage/*.AppImage stage/
               ;;
           esac
-          for sig in stage/*.sig; do test -s "$sig"; done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codex-live-popup-${{ matrix.target }}
           if-no-files-found: error
           path: stage/*
 
-  release:
+  sign:
     needs: [server, popup]
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      startsWith(github.ref, 'refs/tags/v') && github.ref_protected &&
+      github.event.created && !github.event.deleted && !github.event.repository.fork
+    environment: release
+    permissions: {}
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    steps:
+      # No checkout, restored caches, package scripts or tools from the build.
+      - name: Fetch the pinned Tauri signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          fetch_cli() {
+            local package="$1" digest="$2" dest="node_modules/@tauri-apps/$1"
+            curl --fail --silent --show-error --retry 3 \
+              "https://registry.npmjs.org/@tauri-apps/$package/-/$package-2.13.0.tgz" -o cli.tgz
+            test "$(openssl dgst -sha512 -binary cli.tgz | openssl base64 -A)" = "$digest"
+            mkdir -p "$dest"
+            tar -xzf cli.tgz -C "$dest" --strip-components=1
+          }
+          # SHA-512 from app/package-lock.json. Update both pins with the CLI.
+          fetch_cli cli NhPUU24BnPfofhfPlPCJFPHVG9sVq7B4V9zGCRXFEhXFeNnLtjwnHSDoiR3IXoJUumsKd/q6sNLsMr/rr88GBQ==
+          fetch_cli cli-linux-x64-gnu Riq+64bPGAFoLjgnqcslFIb0Rijnm5oCjLCX6xZETWClNPMADmHflCyNwLO7XO3s97Uv6ZX2yTnpwULAyII08A==
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: codex-live-popup-*
+          path: dist
+      - name: Check updater inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${GITHUB_REF_NAME#v}"
+          popup=dist/codex-live-popup
+          files=(
+            "$popup-aarch64-apple-darwin/Grokagatchi_${version}_aarch64.app.tar.gz"
+            "$popup-x86_64-apple-darwin/Grokagatchi_${version}_x86_64.app.tar.gz"
+            "$popup-x86_64-pc-windows-msvc/Grokagatchi_${version}_x64-setup.exe"
+            "$popup-x86_64-pc-windows-msvc/Grokagatchi_${version}_x64_en-US.msi"
+            "$popup-x86_64-unknown-linux-gnu/Grokagatchi_${version}_amd64.AppImage"
+          )
+          # Accept exactly the five updater payloads, two DMGs and one DEB.
+          test -z "$(find dist ! -type d ! -type f -print -quit)"
+          test "$(find dist -type f -printf x | wc -c)" = 8
+          for file in "${files[@]}" \
+            "$popup-aarch64-apple-darwin/Grokagatchi_${version}_aarch64.dmg" \
+            "$popup-x86_64-apple-darwin/Grokagatchi_${version}_x64.dmg" \
+            "$popup-x86_64-unknown-linux-gnu/Grokagatchi_${version}_amd64.deb"; do
+            [[ -f "$file" && -s "$file" ]]
+          done
+          printf '%s\n' "${files[@]}" > "$RUNNER_TEMP/inputs"
+      - name: Sign updater payloads
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing signing key}"
+          : "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:?Missing signing password}"
+          while IFS= read -r file; do
+            node "$RUNNER_TEMP/node_modules/@tauri-apps/cli/tauri.js" signer sign \
+              --app-version "${GITHUB_REF_NAME#v}" "$file" < /dev/null
+            test -s "$file.sig"
+          done < "$RUNNER_TEMP/inputs"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: updater-signatures
+          path: dist/**/*.sig
+          if-no-files-found: error
+
+  assemble:
+    needs: [server, popup, sign]
+    if: >-
+      !cancelled() && needs.server.result == 'success' && needs.popup.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' || needs.sign.result == 'success')
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          pattern: codex-live-*
           path: dist
-          merge-multiple: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: github.event_name == 'push'
+        with:
+          name: updater-signatures
+          path: dist
+      - name: Test updater manifest
+        run: node --test scripts/latest-json.test.mjs
       - name: Generate updater manifest
+        if: github.event_name == 'push'
         run: |
-          node --test scripts/latest-json.test.mjs
-          version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
-          tag=dry-run
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            tag="$GITHUB_REF_NAME"
-          fi
-          node scripts/latest-json.mjs dist "$version" "$tag"
+          version=$(jq -er .version app/src-tauri/tauri.conf.json)
+          test "$GITHUB_REF_NAME" = "v$version"
+          node scripts/latest-json.mjs dist "$version" "$GITHUB_REF_NAME"
       - name: Write SHA256SUMS
         run: |
           python3 - <<'PY'
@@ -192,15 +276,22 @@ jobs:
           for dirpath, _, filenames in os.walk(root):
               for name in filenames:
                   if name == "SHA256SUMS":
-                      continue
+                      sys.exit("unexpected checksum file")
                   path = os.path.join(dirpath, name)
                   if name in seen:
                       sys.exit(f"duplicate release asset name: {name}")
                   digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
                   seen[name] = digest
                   entries.append((name, digest))
-          if not entries:
-              sys.exit("no release assets to checksum")
+          # Five servers and eight popup assets, plus five signatures and latest.json on tags.
+          signed = os.environ["GITHUB_EVENT_NAME"] == "push"
+          expected = 19 if signed else 13
+          if len(entries) != expected:
+              sys.exit(f"expected {expected} release assets, got {len(entries)}")
+          if signed:
+              for name in seen:
+                  if name.endswith((".app.tar.gz", "-setup.exe", ".msi", ".AppImage")) and name + ".sig" not in seen:
+                      sys.exit(f"missing signature for {name}")
           entries.sort()
           with open(os.path.join(root, "SHA256SUMS"), "w", encoding="utf-8") as handle:
               for name, digest in entries:
@@ -212,10 +303,23 @@ jobs:
           name: release-assets
           path: dist/
           if-no-files-found: error
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        if: startsWith(github.ref, 'refs/tags/') && github.event_name == 'push'
+
+  publish:
+    needs: [sign, assemble]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.sign.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          files: dist/**/*
-          draft: false
-          prerelease: false
-          generate_release_notes: true
+          name: release-assets
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -d '' assets < <(find dist -type f -print0)
+          test "${#assets[@]}" = 20
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes "${assets[@]}"
