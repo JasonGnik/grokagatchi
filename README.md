@@ -31,13 +31,13 @@ Builds are unsigned. Only approve downloads you trust.
 
 ### B. Codex or Claude Code on this Mac or PC · no tunnel
 
-Starting with the next release, install Grokagatchi and choose **Watch Local Codex**. The bundled server reads local Codex and Claude Code sessions automatically. No Terminal or CLI setup is needed.
+Install Grokagatchi 0.1.6 or newer and choose **Watch Local Codex**. The bundled server reads local Codex and Claude Code sessions automatically. No Terminal or CLI setup is needed.
 
-**On 0.1.5?** Update manually once when the next release arrives. After that, the app offers signed updates. Choose **Yes** to install or **Later** to dismiss until the next launch.
+**On 0.1.5 or older?** Download 0.1.6 from the release page and install it over the old app once. It has the built-in server; from then on the app offers signed updates. Choose **Yes** to install or **Later** to dismiss until the next launch.
 
 #### Advanced: run the server yourself
 
-Use this option on 0.1.5 or to manage the server separately. Download the matching server and `SHA256SUMS` from the same release into Downloads. Run it as the user who runs Codex or Claude.
+Use this option on 0.1.5 or older, or to manage the server separately. Download the matching server and `SHA256SUMS` from the same release into Downloads. Run it as the user who runs Codex or Claude.
 
 **Mac or Linux** · In Terminal, replace the server filename with yours. Look for `OK` after the checksum check.
 
