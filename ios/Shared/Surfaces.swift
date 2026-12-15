@@ -43,7 +43,7 @@ public struct WidgetFace: View {
         Group {
             switch family {
             case .accessoryInline:
-                Label("\(glance.working) working · \(glance.helpers) helpers", systemImage: "sparkles")
+                Label("\(glance.working) working · \(glance.helpers) subagents", systemImage: "sparkles")
             case .accessoryCircular:
                 ZStack {
                     AccessoryWidgetBackground()
@@ -57,7 +57,7 @@ public struct WidgetFace: View {
                     pet.frame(width: 36)
                     VStack(alignment: .leading) {
                         Text("\(glance.working) working").bold()
-                        Text("\(glance.helpers) helpers").font(.caption)
+                        Text("\(glance.helpers) subagents").font(.caption)
                         Text(glance.checkedAt, style: .time).font(.caption2)
                     }
                 }
@@ -70,7 +70,7 @@ public struct WidgetFace: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             default:
                 VStack(alignment: .leading, spacing: 7) {
-                    Text("\(glance.working) working · \(glance.helpers) helpers")
+                    Text("\(glance.working) working · \(glance.helpers) subagents")
                         .font(family == .systemLarge ? .title2.bold() : .headline)
                         .padding(.trailing, 28)
                     ForEach(glance.tiles.prefix(family == .systemLarge ? 4 : 2)) { tile in
@@ -158,7 +158,7 @@ public struct ActivityFace: View {
                 Text("Open app to refresh").font(.headline)
                 Text(state.checkedAt, style: .time).font(.caption)
             } else {
-                Text("\(state.working) working · \(state.helpers) helpers").font(.headline)
+                Text("\(state.working) working · \(state.helpers) subagents").font(.headline)
                 Text(state.now).font(.subheadline).lineLimit(2)
                 Text("\(state.tokens.formatted(.number.notation(.compactName))) tokens")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)

@@ -36,7 +36,7 @@ struct Welcome: View {
     @State private var page = 0
     @State private var address = ""
     let titles = ["Meet your crew", "Join your tailnet", "Connect your feed"]
-    let notes = ["See which agents are working, follow their helpers and check off finished sessions from your phone.",
+    let notes = ["See which agents are working, follow their subagents and check off finished sessions from your phone.",
                  "Install Tailscale on your iPhone. Connect to the same tailnet as the machine running your read-only feed.",
                  "Paste the base URL from your server. Keep Tailscale connected for updates."]
 

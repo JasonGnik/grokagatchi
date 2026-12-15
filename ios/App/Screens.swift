@@ -89,7 +89,7 @@ struct Home: View {
                         Text("\(data.glance.working) working")
                             .font(.system(.largeTitle, design: .rounded, weight: .bold))
                             .contentTransition(.numericText())
-                        Text("\(data.bots.count) bots  ·  \(data.glance.helpers) active helpers")
+                        Text("\(data.bots.count) bots  ·  \(data.glance.helpers) active subagents")
                             .font(.subheadline)
                             .contentTransition(.numericText())
                     }
@@ -233,7 +233,7 @@ struct Detail: View {
                 }
             }
             if !session.helpers.isEmpty {
-                Section("Helpers") { ForEach(session.helpers) { SessionRow(session: $0) } }
+                Section("Subagents") { ForEach(session.helpers) { SessionRow(session: $0) } }
             }
             TokenRows(usage: session.usage)
             Section("Recent log · UTC") {

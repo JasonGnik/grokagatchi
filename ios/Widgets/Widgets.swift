@@ -69,7 +69,7 @@ struct FeedWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Feed", provider: Provider()) { FeedView(entry: $0) }
             .configurationDisplayName("Grokagatchi")
-            .description("Check your bots and their helpers.")
+            .description("Check your bots and their subagents.")
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryInline, .accessoryRectangular, .accessoryCircular])
     }
 }
