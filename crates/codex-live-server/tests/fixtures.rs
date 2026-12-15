@@ -252,6 +252,38 @@ fn fd_liveness_from_fake_proc() {
     assert_eq!(s.counts.live, 2);
 }
 
+#[cfg(unix)]
+#[test]
+fn live_worktree_stays_working_after_origin_grouping() {
+    let proc = fake_proc();
+    let dir = tempfile::tempdir().unwrap();
+    let mut src = source(Some(proc.path().into()), Some(dir.path().into()));
+    let db_path = dir.path().join("state.sqlite");
+    fs::copy(&src.db_path, &db_path).unwrap();
+    src.db_path = db_path;
+    rusqlite::Connection::open(&src.db_path).unwrap().execute(
+        "UPDATE threads SET git_origin_url='https://example.invalid/team/backend.git' WHERE id=?1",
+        [PARENT],
+    ).unwrap();
+    let event = serde_json::json!({
+        "timestamp": "2026-12-04T21:49:58.000Z", "type": "response_item",
+        "payload": {"type": "function_call", "name": "shell", "arguments": "{}", "call_id": "c9"}
+    });
+    let rollout = dir
+        .path()
+        .join(format!("rollout-2026-12-04T15-41-43-{PARENT}.jsonl"));
+    fs::write(rollout, format!("{event}\n")).unwrap();
+
+    let summary = summarize(src);
+    let parent = agent(&summary, PARENT);
+    assert_eq!(parent.bot, "Backend");
+    assert_eq!(agent(&summary, EPICURUS).bot, parent.bot);
+    assert_eq!(parent.worktree.as_deref(), Some("wt-live-tree"));
+    assert_eq!(parent.liveness, Liveness::Live);
+    assert_eq!(parent.state, AgentState::Working);
+    assert_eq!(parent.status, "working");
+}
+
 #[test]
 fn no_proc_falls_back_to_recent_activity() {
     let s = summarize(source(None, None));

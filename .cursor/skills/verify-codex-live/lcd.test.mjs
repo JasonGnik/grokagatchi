@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { inspectLcd, screens } from "./lcd.mjs";
+import { inspectLcd, screens, sweep } from "./lcd.mjs";
 
 test("small window cases use synthetic names and exercise all grid sizes", () => {
   const cases = screens(Date.now());
@@ -90,4 +90,19 @@ test("the sweep rejects intersecting text, sprite collisions, wrap and LCD overf
   assert.match(errors, /Outside LCD/);
   a.contains = node => node === b;
   assert.doesNotMatch((await inspectLcd(false)).join("\n"), /B with SPAN\. A/);
+});
+
+test("sweep closes its own context even when opening the probe fails", async () => {
+  let closed = false;
+  const browser = {
+    async newContext() {
+      return {
+        async newPage() { throw new Error("probe failed"); },
+        async close() { closed = true; },
+      };
+    },
+  };
+  const page = { context: () => ({ browser: () => browser }) };
+  await assert.rejects(sweep({ page }, "fonts-bundled"), /probe failed/);
+  assert.equal(closed, true);
 });

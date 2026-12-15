@@ -251,6 +251,24 @@ function writeFakeProc(root) {
     path.join(pidDir, "fd", "7"),
   );
   fs.symlinkSync(`/home/box/.codex/thread-writer-locks/${epicurus}.lock`, path.join(pidDir, "fd", "8"));
+  return parent;
+}
+
+function appendPendingToolCall(scratch, id) {
+  const dir = path.join(scratch, "sessions");
+  const files = fs.readdirSync(dir).filter((name) => name.includes(id) && name.endsWith(".jsonl"));
+  if (files.length !== 1) throw new Error(`rollouts for ${id}: ${files.join(", ")}`);
+  const line = JSON.stringify({
+    timestamp: "2026-12-04T21:49:58.000Z",
+    type: "response_item",
+    payload: {
+      type: "function_call",
+      name: "shell",
+      arguments: JSON.stringify({ command: ["cargo", "test", "--", "private-fixture-argument"] }),
+      call_id: "c9",
+    },
+  });
+  fs.appendFileSync(path.join(dir, files[0]), `${line}\n`);
 }
 
 async function openPopup(instance, { reduced = false } = {}) {
@@ -442,7 +460,10 @@ async function launch({ server, sample, runId, evidence, fixture }) {
       // health() treats the scan as readable when pid 1 or self exists, as on a real /proc.
       // An empty pid 1 is not `codex exec`, so it never appears in the summary.
       fs.mkdirSync(path.join(proc, "1"));
-      if (sample === "fixtures-live") writeFakeProc(proc);
+      if (sample === "fixtures-live" || sample === "mixed") {
+        const parent = writeFakeProc(proc);
+        if (sample === "mixed") appendPendingToolCall(scratch, parent);
+      }
       const absent = path.join(scratch, "absent");
       let claudeDir = path.join(absent, "claude");
       let geminiDir = path.join(absent, "gemini");
@@ -731,7 +752,7 @@ async function runAll() {
     ["binary", "stale", ["active"]],
     ["binary", "mixed", ["providers"]],
     ["binary", "cloud", ["cloud"]],
-    ["mock", "demo", ["feed", "playground", "glance", "drill-in", "settings", "motion", "active", "widget", "device"]],
+    ["mock", "demo", ["feed", "playground", "glance", "drill-in", "settings", "motion", "active", "widget", "device", "geometry"]],
     ["mock", "fixture-messy-real-2026-12-06", ["geometry"], "fixtures/messy-real-2026-12-06.json"],
     ["mock", "merged", ["servers"]],
     ["mock", "down", ["offline"]],
@@ -865,20 +886,7 @@ async function checkDelta(ctx) {
     await cell.click();
     const before = await page.locator(".ag-row.sel .sentence").innerText();
     if (!/Thinking/i.test(before)) throw new Error(`cell shows ${before}`);
-    const dir = path.join(ctx.instance.scratch, "sessions");
-    const files = fs.readdirSync(dir).filter((name) => name.includes(target.id) && name.endsWith(".jsonl"));
-    if (files.length !== 1) throw new Error(`rollouts for ${target.id}: ${files.join(", ")}`);
-    const line = JSON.stringify({
-      timestamp: "2026-12-04T21:49:58.000Z",
-      type: "response_item",
-      payload: {
-        type: "function_call",
-        name: "shell",
-        arguments: JSON.stringify({ command: ["cargo", "test", "--", "private-fixture-argument"] }),
-        call_id: "c9",
-      },
-    });
-    fs.appendFileSync(path.join(dir, files[0]), `${line}\n`);
+    appendPendingToolCall(ctx.instance.scratch, target.id);
     const frame = await reader.next((item) => "event" in item && item.event === "delta", 10000);
     const delta = JSON.parse(frame.data);
     if ("agents" in delta) throw new Error("delta included an agents list");
@@ -1695,6 +1703,9 @@ async function checkProviders(ctx) {
   }
   if (got.text.includes("ping") || got.text.includes("do-not-read") || got.text.includes("costUsd") || got.text.includes("$")) {
     throw new Error("summary leaked prompt text, a bait file, or a price");
+  }
+  if (!got.body.agents.some(a => a.provider === "codex" && a.bot === "Api Server" && a.liveness === "live" && a.status === "working")) {
+    throw new Error("mixed sample has no live, working Api Server session");
   }
   const music = got.body.agents.find((agent) => agent.provider === "gemini" && agent.bot === "Data Tools");
   if (!music || music.color !== "#11aa77") throw new Error(`music color ${music?.color}`);

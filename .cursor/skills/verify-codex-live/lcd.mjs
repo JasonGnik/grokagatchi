@@ -148,12 +148,15 @@ export async function inspectLcd(fonts) {
 }
 
 export async function sweep({ page }, id) {
-  const probe = await page.context().newPage();
+  const context = await page.context().browser().newContext({
+    viewport: { width: 240, height: 300 },
+    deviceScaleFactor: 2,
+    reducedMotion: "reduce",
+  });
   const now = Date.now();
   const errors = [];
   try {
-    await probe.setViewportSize({ width: 240, height: 300 });
-    await probe.emulateMedia({ reducedMotion: "reduce" });
+    const probe = await context.newPage();
     const url = new URL("/lcd-probe.html", page.url()).href;
     await probe.route(url, route => route.fulfill({ contentType: "text/html", body:
       '<!doctype html><html style="--ui-scale:0.6"><body data-placement="expanded" data-surface="shell"><div id="device"></div></body></html>' }));
@@ -175,6 +178,6 @@ export async function sweep({ page }, id) {
     if (errors.length) throw new Error([...new Set(errors)].join("\n"));
     return id + " passed on both skins at 240x300";
   } finally {
-    await probe.close();
+    await context.close();
   }
 }
