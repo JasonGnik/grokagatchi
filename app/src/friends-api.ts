@@ -62,7 +62,7 @@ export class FriendsApi {
   private session?: z.infer<typeof Session>;
   private expires = 0;
   private renewing?: Promise<void>;
-  private github?: Promise<string | undefined>;
+  private github?: { providerToken?: string };
   private counts?: { day: string; until: number; value: Metrics };
 
   saveFailed = false;
@@ -75,7 +75,7 @@ export class FriendsApi {
         if (value === null) return;
         const saved = Saved.parse(JSON.parse(value));
         this.session = saved.session;
-        this.github = saved.github;
+        this.github = { providerToken: saved.github };
         this.expires = saved.expires;
       } catch {
         throw new KeychainError();
@@ -98,13 +98,14 @@ export class FriendsApi {
     const session = Session.parse(result);
     if (grant === "pkce") {
       const { provider_token } = z.object({ provider_token: z.string().nullish() }).parse(result);
-      this.github = provider_token ? publicMetricsToken(provider_token) : Promise.resolve(undefined);
+      this.github = { providerToken: provider_token || undefined };
       this.counts = undefined;
     }
     this.session = session;
     this.expires = Date.now() + session.expires_in * 1000;
     try {
-      await keychain({ save: JSON.stringify({ session, expires: this.expires, github: this.github }) });
+      const saved: z.infer<typeof Saved> = { session, expires: this.expires, github: this.github?.providerToken };
+      await keychain({ save: JSON.stringify(saved) });
       this.saveFailed = false;
     } catch {
       this.saveFailed = true;
@@ -163,15 +164,24 @@ export class FriendsApi {
     if (this.counts?.day === today && now < this.counts.until) return this.counts.value;
     const login = Handle.parse(handle);
     const grant = this.github;
-    const token = await grant;
+    let token = grant?.providerToken ? await publicMetricsToken(grant.providerToken) : undefined;
     if (!this.session || grant !== this.github) throw new Error("Signed out");
-    let value: Metrics;
+    let credited: Metrics;
     try {
-      value = token ? await contributions(token, login, today, week) : await publicCounts(login, today, week);
+      credited = token ? await contributions(token, login, today, week) : await publicCounts(login, today, week);
     } catch (error) {
       if (!token || !(error instanceof AccessDenied)) throw error;
-      value = await publicCounts(login, today, week);
+      token = undefined;
+      credited = await publicCounts(login, today, week);
     }
+    if (grant !== this.github) throw new Error("Signed out");
+    // Pushes and credited commits overlap. Use the larger estimate for each window.
+    const pushed = await pushedCommits(token, login, today, week).catch(() => ({ today: 0, week: 0 }));
+    const value = Metrics.parse({
+      ...credited,
+      commits_today: Math.max(credited.commits_today, pushed.today),
+      commits_week: Math.max(credited.commits_week, pushed.week),
+    });
     if (grant === this.github) this.counts = { day: today, until: now + 300000, value };
     return value;
   }
@@ -201,11 +211,11 @@ const comparison = z.object({
 });
 type Push = { today: boolean; count: number };
 
-async function pushedCommits(token: string, login: string, today: string, week: string) {
+async function pushedCommits(token: string | undefined, login: string, today: string, week: string) {
   const start = Date.parse(week);
   const midnight = Date.parse(today);
   const now = Date.now();
-  const headers = { Authorization: "Bearer " + token };
+  const headers = token ? { Authorization: "Bearer " + token } : undefined;
   const seen = new Set<string>();
   const pushes: Push[] = [];
   const pending: { today: boolean; path: string }[] = [];
@@ -279,11 +289,10 @@ async function contributions(token: string, login: string, today: string, week: 
   const { data } = z.object({ errors: z.never().optional(), data: z.object({
     viewer: z.object({ day: commits, week: commits }), dayPR: prs, weekPR: prs,
   }) }).parse(response);
-  const pushed = await pushedCommits(token, login, today, week).catch(() => ({ today: 0, week: 0 }));
-  const commitsToday = Math.min(99999, Math.max(pushed.today, data.viewer.day.totalCommitContributions));
+  const commitsToday = Math.min(99999, data.viewer.day.totalCommitContributions);
   return Metrics.parse({
     commits_today: commitsToday,
-    commits_week: Math.min(99999, Math.max(commitsToday, pushed.week, data.viewer.week.totalCommitContributions)),
+    commits_week: Math.min(99999, Math.max(commitsToday, data.viewer.week.totalCommitContributions)),
     prs_today: data.dayPR.issueCount, prs_week: data.weekPR.issueCount,
   });
 }

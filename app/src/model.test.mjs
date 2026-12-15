@@ -50,6 +50,8 @@ test("RECENT and the activity log use short labels without command arguments", (
     ["Ran unit tests", "Ran tests"],
     ["Checked a running command", "Checked progress"],
     ["Ran shell: git status", "Checked changes"],
+    ["cargo test --no-run", "Ran a command"],
+    ["cargo run --bin test", "Ran a command"],
     ["cargo test, 2 failed", "Ran tests"],
     ["npm run --silent test", "Ran tests"],
     ["node --require fixture --test", "Ran tests"],

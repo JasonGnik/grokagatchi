@@ -106,8 +106,8 @@ function settingsVerb(id: string, appearance: LocalSettings): string {
 }
 
 /** The same context `reduce` reads. The footer is this list. */
-export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInput): ActionContext {
-  const ids = idsFor(snap, input.device, input.appearance, input.now);
+export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInput, gridIds?: string[]): ActionContext {
+  const ids = gridIds ?? idsFor(snap, input.device, input.appearance, input.now);
   const settings = settingsIds(snap);
   const selected = input.device.page === "settings" ? settings[input.device.index] ?? "__shell__" : "";
   const group = input.device.bot && snap?.summary ? bots(snap.summary).find(bot => bot.bot === input.device.bot) : null;
@@ -334,7 +334,7 @@ function minis(bot: BotView, now: number, limit: number, size: number) {
   return `<span class="minis">${runs.slice(0, limit).map(({ run }) => mini(run, size, now)).join("")}${more > 0 ? "+" + more : ""}</span>`;
 }
 
-type DeviceView = { mode: string; sections: Sections };
+type DeviceView = { mode: string; sections: Sections; gridIds?: string[] };
 
 function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): DeviceView {
   const summary = snap.summary!;
@@ -376,7 +376,7 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): DeviceV
       <span class="compact-count one">${liveCount(bot, count)}</span></button>`;
   });
   sections.foot = footer(hint, "main", awake.length > pageSize ? pager(input.device.index, awake.length) : "");
-  return { mode: `v ${bucket}`, sections };
+  return { mode: `v ${bucket}`, sections, gridIds: awake.map(bot => preview(bot).id) };
 }
 
 function tokenLine(agent: Agent): string {

@@ -93,6 +93,24 @@ test("HOME opens the highlighted tile like Enter and BACK restores the selection
   assert.deepEqual(input.device, device());
 });
 
+test("HOME and Enter open the rendered selection across an elapsed-minute boundary", () => {
+  const agents = ["Alpha", "Beta"].map((bot, i) => ({
+    ...run("pet"), id: "tile-" + i, bot, started_at: new Date(now - (49 + i * 10) * 1000).toISOString(),
+  }));
+  const feed = { summary: { agents } };
+  const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
+  const view = deviceView(feed, input);
+  assert.match(firstRow(view), / sel"\s+data-id="tile-0"/);
+  assert.match(view.sections.foot, /Click or Enter: Alpha/);
+  const later = { ...input, now: now + 1000 };
+  assert.equal(controlContext(feed, later).ids[0], "tile-1");
+  for (const key of ["home", "open"]) {
+    const opened = applyControl(input.device, key, controlContext(feed, later, view.gridIds)).device;
+    assert.equal(opened.drill, "tile-0");
+    assert.equal(opened.bot, "Alpha");
+  }
+});
+
 test("the Home footer offers click and Enter for the highlighted tile", () => {
   const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
   const foot = () => deviceView(snap, input).sections.foot;

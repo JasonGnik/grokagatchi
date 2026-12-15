@@ -121,6 +121,8 @@ function screen(now = Date.now()): ScreenInput {
   };
 }
 
+// Elapsed minutes can change the sort order between painting and input.
+let renderedGridIds: string[] | undefined;
 let nextReset = Infinity;
 
 function render() {
@@ -133,6 +135,7 @@ function render() {
   if (ui.notice === "github" && social?.me) ui = goBack(ui);
   paintAdvanced();
   if (!ticking() || !snap) return;
+  renderedGridIds = undefined;
   if (configReady && connection(config) === "setup") {
     patch("v empty", setupView(choice, settingsError, navigator.platform.startsWith("Mac") ? "Mac" : "PC"));
     syncButtons();
@@ -161,6 +164,7 @@ function render() {
   else {
     const view = deviceView(snap, screen(now));
     patch(view.mode, view.sections);
+    renderedGridIds = view.gridIds;
     if (social?.mode.page === "add") {
       const field = root.querySelector<HTMLInputElement>(".sf-input");
       if (field && field !== document.activeElement) {
@@ -255,7 +259,7 @@ function runControl(control: Control): void {
     if (ui.page === "friends" && social.me && !ui.notice && social.control(control)) return render();
   }
   if (control === "home" && snap?.status === "offline") return goMain();
-  const step = applyControl(ui, control, controlContext(snap, screen()));
+  const step = applyControl(ui, control, controlContext(snap, screen(), renderedGridIds));
   ui = step.device;
   if (step.sharing) social?.toggle();
   if (step.edit && ui.page === "settings" && !ui.notice) {

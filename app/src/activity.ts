@@ -62,6 +62,7 @@ function classify(line: string): string {
     while (/^[-+]/.test(args[i])) {
       i += /^(--prefix|--workspace|-w|--cwd|-c|--dir)$/.test(args[i]) ? 2 : 1;
     }
+    if (name === "cargo" && (args[i] === "run" || args.includes("--no-run"))) return "Ran a command";
     if (/^(run|run-script|exec)$/.test(args[i])) {
       i++;
       while (args[i]?.startsWith("-")) i++;

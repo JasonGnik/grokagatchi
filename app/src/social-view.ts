@@ -27,9 +27,11 @@ function avatar(p: Friend) {
   return `<span class="sf-avatar" style="border-color:${colors[p.shell]}">${sprite(face(p), 22, status(p) !== "working")}</span>`;
 }
 
+const commitHint = "Estimated public commits from pushes or credited commits. Some pushes may be missing.";
+
 function stats(p: Friend, period: Social["period"]) {
   const score = p.score;
-  return `<span>${score[`prs_${period}`]} PRs merged</span><span>${score[`commits_${period}`]} commits pushed</span>`;
+  return `<span>${score[`prs_${period}`]} PRs merged</span><span title="${commitHint}">~${score[`commits_${period}`]} public commits</span>`;
 }
 
 function periodButton(s: Social) {
@@ -67,7 +69,7 @@ function ranks(s: Social, period: "today" | "week", offset: number) {
   const above = mine && rows[mine.rank - 2];
   const nudge = above ? `Merge ${above.value - mine.value + 1} to beat @${above.person.handle}` : "You're in first place";
   const visible = rows.slice(offset, offset + 5).map(({ person: p, rank, value }) => {
-    return btn(p.handle === s.me ? "more" : "visit-" + p.handle, `<span>${rank}</span>${sprite(face(p), 18)}${name(p.handle)}<span title="PRs merged">${value}</span><span title="commits pushed">${p.score[`commits_${period}`]}</span>`, "sf-rank" + (mine?.person === p ? " mine" : ""));
+    return btn(p.handle === s.me ? "more" : "visit-" + p.handle, `<span>${rank}</span>${sprite(face(p), 18)}${name(p.handle)}<span title="PRs merged">${value}</span><span title="${commitHint}">~${p.score[`commits_${period}`]}</span>`, "sf-rank" + (mine?.person === p ? " mine" : ""));
   }).join("");
   return `<div class="sf-rankhead"><span>${rows.length > 5 ? btn("more", "More ▸") : ""}</span><span>PRs</span><span>COMMITS</span></div>${visible}${mine ? btn("more", "#" + mine.rank + " · " + nudge, "sf-nudge one") : ""}`;
 }
