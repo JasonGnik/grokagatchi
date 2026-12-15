@@ -59,3 +59,67 @@ test("screen-only logs stay on the newest 15 entries and NEXT leaves the log", (
   assert.equal(input.device.page, "sleeping");
   assert.equal(input.device.log, null);
 });
+
+test("Bot rows omit models while Session and log headers escape each run's own model and omit empty labels", () => {
+  const session = { ...root, model: "<astra>", reasoning_effort: "a&b" };
+  const child = { ...root, id: "child", parent_id: root.id, nickname: "Spark", model: "sonnet" };
+  const snap = { summary: { agents: [session, child] } };
+  const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
+  const press = key => { input.device = applyControl(input.device, key, controlContext(snap, input)).device; };
+  const body = () => deviceView(snap, input).sections.body;
+  const sessionLabel = /class="model-label one">&#60;astra&#62; · a&#38;b<\/span>/;
+  press("open");
+  const bot = input.device;
+  assert.doesNotMatch(body(), /model-label|astra|sonnet/);
+  press("open");
+  assert.equal(input.device.panel, "agent");
+  assert.match(body(), sessionLabel);
+  session.model = null;
+  assert.doesNotMatch(body(), /model-label|goal-heading/);
+  input.device = bot;
+  assert.doesNotMatch(body(), /model-label/);
+  press("down");
+  press("open");
+  assert.equal(input.device.log, child.id);
+  assert.match(body(), /class="model-label one">sonnet<\/span>/);
+  child.model = null;
+  assert.doesNotMatch(body(), /model-label/);
+});
+
+test("Bot reserves space for the overflow count while scrolling through helpers", () => {
+  const children = Array.from({ length: 15 }, (_, i) => ({
+    ...root, id: "helper-" + i, parent_id: root.id, nickname: "Spark " + i,
+  }));
+  const snap = { summary: { agents: [{ ...root, model: "astra" }, ...children] } };
+  for (const [wide, visible] of [[false, 6], [true, 13]]) {
+    const input = { now, wide, device: device(), appearance: { characters: {} }, acked: new Set() };
+    const press = key => { input.device = applyControl(input.device, key, controlContext(snap, input)).device; };
+    press("open");
+    const helpers = controlContext(snap, input).helpers;
+    assert.equal(helpers.length, children.length);
+    for (const id of helpers) {
+      press("down");
+      const { body } = deviceView(snap, input).sections;
+      assert.equal(input.device.helper, id);
+      assert.ok(body.includes(`data-child="${id}"`));
+      assert.equal(body.match(/data-child=/g)?.length, visible);
+      assert.ok(body.includes(`+${children.length - visible} more`));
+    }
+    press("open");
+    assert.equal(input.device.log, helpers.at(-1));
+  }
+});
+
+test("narrow Bot fits two sessions and four helpers even when both sessions have models", () => {
+  const agents = ["first", "second"].flatMap(id => [
+    { ...root, id, model: "astra", reasoning_effort: "medium" },
+    ...[1, 2].map(i => ({ ...root, id: id + i, parent_id: id, nickname: "Spark " + i })),
+  ]);
+  const snap = { summary: { agents } };
+  const input = { now, wide: false, device: device(), appearance: { characters: {} }, acked: new Set() };
+  input.device = applyControl(input.device, "open", controlContext(snap, input)).device;
+  const { body } = deviceView(snap, input).sections;
+  assert.equal(body.match(/class="ag-row\b/g)?.length, 2);
+  assert.equal(body.match(/data-child=/g)?.length, 4);
+  assert.doesNotMatch(body, /model-label|astra|medium/);
+});

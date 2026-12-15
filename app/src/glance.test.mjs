@@ -5,7 +5,7 @@ import { glanceCast } from "../scripts/glance-cast.mjs";
 
 const vite = await createServer({ configFile: false, server: { middlewareMode: true, ws: false, watch: null } });
 after(() => vite.close());
-const { glance, normalizeFeed } = await vite.ssrLoadModule("/src/glance.ts");
+const { glance, modelLabel, normalizeFeed } = await vite.ssrLoadModule("/src/glance.ts");
 const { splitBots } = await vite.ssrLoadModule("/src/model.ts");
 const { deviceView, controlContext } = await vite.ssrLoadModule("/src/view.ts");
 const { device, applyControl } = await vite.ssrLoadModule("/src/machine.ts");
@@ -339,4 +339,16 @@ test("Recent scrolls through all helpers while keeping the session blocks in pla
   assert.match(body(), /Fix the login bug.*2 of 4 subagents done.*Turing/s);
   for (let i = 0; i < steps; i++) input.device = applyControl(input.device, "up", controlContext(snap, input)).device;
   assert.equal(body(), first);
+});
+
+test("model labels require a model and preserve only supplied, trimmed values", () => {
+  assert.equal(modelLabel({ model: " gpt-6.3-astra ", reasoning_effort: " medium " }), "gpt-6.3-astra · medium");
+  assert.equal(modelLabel({ model: "claude-sonnet-4.5" }), "claude-sonnet-4.5");
+  assert.equal(modelLabel({}), "");
+  assert.equal(modelLabel({ reasoning_effort: "high" }), "");
+  for (const absent of [null, undefined, "", "  \t"]) {
+    assert.equal(modelLabel({ model: absent, reasoning_effort: "low" }), "");
+    assert.equal(modelLabel({ model: " atlas ", reasoning_effort: absent }), "atlas");
+  }
+  assert.equal(modelLabel({ model: "<atlas>", reasoning_effort: "x&y" }), "<atlas> · x&y");
 });

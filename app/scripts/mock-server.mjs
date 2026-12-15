@@ -154,7 +154,7 @@ function demo(step) {
       attention: state === "done" ? "finished" : state === "error" ? "error" : "none",
       recent_log: [],
       tokens: { cached_input: cached, uncached_input: fresh, output, reasoning, total: cached + fresh + output, context_window: 475000, last_turn_input: Math.round(fresh / 2), source: "rollout", new_tokens: fresh + output },
-      model: "gpt-6.2-sol", started_at: iso(now - 14 * 60e3 - 32e3), ended_at: state === "done" || state === "stopped" ? iso(now - 60e3) : null,
+      model: "gpt-6.3-astra", started_at: iso(now - 14 * 60e3 - 32e3), ended_at: state === "done" || state === "stopped" ? iso(now - 60e3) : null,
       liveness: live ? "live" : "recent", pid: live ? 4242 : null, cwd: `/workspace/${bot.toLowerCase().replace(/ /g, "-")}`,
       worktree: "wt-demo", reasoning_effort: "high", git_branch: "demo", agent_path: null, depth: 0, children: [],
       last_activity_at: iso(now - agents.length * 1000), last_activity_ms: now - agents.length * 1000,
@@ -165,7 +165,7 @@ function demo(step) {
   };
   const sub = (parent, n, nickname, state, total, startOffset, activity = "") => {
     const a = agent(`${parent.id}-${n}`, parent.bot, state, [Math.round(total * 0.9), Math.round(total * 0.08), Math.round(total * 0.02), Math.round(total * 0.01)], {
-      parent_id: parent.id, nickname, depth: 1, agent_path: `/root/${nickname}`, started_at: iso(now - 13 * 60e3 + startOffset * 1000),
+      reasoning_effort: "low", parent_id: parent.id, nickname, depth: 1, agent_path: `/root/${nickname}`, started_at: iso(now - 13 * 60e3 + startOffset * 1000),
       plain_activity: activity,
     });
     parent.children.push(a.id);
@@ -175,7 +175,7 @@ function demo(step) {
   const stamp = (mins) => iso(now - mins * 60e3 - (mins === 0 ? 8000 : 0));
   const feed = (rows) => rows.map(([mins, kind, text]) => ({ ts: stamp(mins), kind, text }));
   const web = agent("demo-web", "Web App", "working", [2105900, 188700, 54210, 40630], {
-    current_activity: "running exec_command: cargo test -p swarm",
+    reasoning_effort: "medium", current_activity: "running exec_command: cargo test -p swarm",
     plain_activity: "Running tests",
     attention: "none",
     steps: [
@@ -238,6 +238,7 @@ function demo(step) {
     [0, "edit", "the reply"],
   ]);
   const docs = agent("demo-docs", "Docs Bot", "thinking", [842100, 61300, 22410, 9870], {
+    model: "claude-sonnet-4.5", reasoning_effort: null,
     plain_activity: "Editing README.md",
   });
   sub(docs, 1, "indexer", "working", 301400, 0, "Reading the index");
@@ -254,6 +255,7 @@ function demo(step) {
   });
   agent("demo-mail", "Mail Client", "error", [198600, 17800, 6100, 2050], {
     ...asleep,
+    model: "gpt-6.3-astra-long-context-research-preview",
     plain_activity: "Error",
     reason_plain: "Login failed on the CRM",
     started_at: iso(now - 31 * 60e3),

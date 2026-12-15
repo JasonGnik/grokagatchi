@@ -10,7 +10,8 @@ Home shows one tile per awake bot. Bot shows the live tree. Agent shows one sess
 - `overview-agent` checks the project label, current action with elapsed time, busy count, all four sidekick sprites including a finished one, three visible entries in the timestamped scrollable log, Stats and return.
 - `drill-activity` checks the VT323 action line, minimum 16px type, ellipsis and absence of raw commands.
 - `drill-log` keeps the expanded log closed on Bot and shows a mapped earlier line on Agent without raw event kinds.
-- `drill-model` keeps the model ID off the LCD and shows run usage on Stats.
+- `drill-model` checks that Stats shows run usage and omits the model ID.
+- `drill-model-labels` checks that Bot rows omit model labels and that Session and log headers show the model and effort, including a helper with a different effort and a session with only a model. It also verifies that long labels ellipsize on Session and log screens.
 - `drill-tokens` checks uncached input plus output, cache shown separately, compact formatting, and omission of invented splits for database totals.
 
 ## How to get to it (user POV)
@@ -19,8 +20,8 @@ Choose a pet. Use arrows or the wheel to move through sessions. NEXT opens Histo
 
 ## Driving it with verify-codex-live
 
-Launch the mock demo, run doctor, then run `node .cursor/skills/verify-codex-live/verify.mjs drive drill-in`. The drive posts a synthetic multi-session cast to the mock, reverses its feed order, and restores the demo after each check. Inspect `overview-{home,tree,history,agent}.png` and `drill.png` with the corresponding text snapshots.
+Launch the mock demo, run doctor, then run `node .cursor/skills/verify-codex-live/verify.mjs drive drill-in`. The drive posts a synthetic multi-session cast to the mock, reverses its feed order, and restores the demo after each check. Inspect `overview-{home,tree,history,agent}.png` and `drill.png` plus `model-{bot,session,log,helper,only,long-*}.png` with the corresponding text snapshots.
 
 ## Gotchas
 
-The four active sessions have six live children and one finished child. Five finished sessions appear only in History. Night Owl has a database total only. The visible action can ellipsize without changing the underlying text.
+The four active sessions have six live children and one finished child. Five finished sessions appear only in History. Night Owl has a database total only. Long model labels stay on one line and ellipsize. The visible action can ellipsize without changing the underlying text.

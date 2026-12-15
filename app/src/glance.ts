@@ -2,6 +2,13 @@ import { z } from "zod";
 import { displayState, shortBranch, type FeedSnapshot } from "./model";
 import type { Agent, GoalSource, Progress } from "./types.gen";
 
+export function modelLabel(agent: Pick<Agent, "model" | "reasoning_effort">): string {
+  const model = agent.model?.trim();
+  if (!model) return "";
+  const effort = agent.reasoning_effort?.trim();
+  return effort ? `${model} · ${effort}` : model;
+}
+
 const sources = ["codex_goal", "claude_task", "helper_task", "pull_request"] as const satisfies readonly GoalSource[];
 const counts = { done: z.int().nonnegative(), total: z.int().positive() };
 const progressSchema = z.discriminatedUnion("kind", [

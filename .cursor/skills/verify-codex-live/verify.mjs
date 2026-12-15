@@ -1318,7 +1318,57 @@ async function checkModel(ctx) {
   if (agent.model && text.includes(agent.model)) throw new Error(`model id ${agent.model} is on the LCD`);
   if (!text.includes("tokens this run")) throw new Error(text);
   await ctx.page.locator(".hit[data-act=home]").click();
-  return "model id stays off the LCD; the token line is the run";
+  return "Stats omits the model id and shows run usage";
+}
+
+async function checkModelLabels({ page, evidence }) {
+  async function check(container, expected, shot, truncated = false) {
+    const label = page.locator(container + " .model-label");
+    await label.waitFor({ state: "visible", timeout: 3000 });
+    const text = await label.innerText();
+    if (text !== expected) throw new Error(`${shot} model: ${text}, expected ${expected}`);
+    const fits = await label.evaluate((el, truncated) => {
+      const style = getComputedStyle(el);
+      return style.whiteSpace === "nowrap" && style.textOverflow === "ellipsis" &&
+        style.overflowX === "hidden" && (el.scrollWidth > el.clientWidth) === truncated;
+    }, truncated);
+    if (!fits) throw new Error(`${shot} model should fit on one line`);
+    await assertGeometry(page);
+    await capture(page, evidence, "model-" + shot);
+  }
+
+  async function checkBot(shot) {
+    await page.locator(".ag-row.sel").waitFor({ state: "visible", timeout: 3000 });
+    if (await page.locator(".ag-row .model-label").count()) throw new Error("Bot rows show model labels");
+    await assertGeometry(page);
+    await capture(page, evidence, "model-" + shot);
+  }
+
+  const session = "gpt-6.3-astra · medium";
+  await page.locator("[data-bot='Web App']").click();
+  await checkBot("bot");
+  await openAgent(page);
+  await check(".agent", session, "session");
+  await page.keyboard.press("Enter");
+  await check(".lg[data-agent='demo-web']", session, "log");
+  await page.keyboard.press("Escape");
+  await scrollToHelper(page, "demo-web-2");
+  await page.locator(".agent [data-child='demo-web-2']").click();
+  await check(".lg[data-agent='demo-web-2']", "gpt-6.3-astra · low", "helper");
+  await page.locator(".hit[data-act=home]").click();
+  await page.locator("[data-bot='Docs Bot']").click();
+  await openAgent(page);
+  await check(".agent", "claude-sonnet-4.5", "only");
+  await page.locator(".hit[data-act=home]").click();
+  await page.locator("[data-bot='Mail Client']").click();
+  const long = "gpt-6.3-astra-long-context-research-preview · high";
+  await checkBot("long-bot");
+  await openAgent(page);
+  await check(".agent", long, "long-session", true);
+  await page.keyboard.press("Enter");
+  await check(".lg", long, "long-log", true);
+  await page.locator(".hit[data-act=home]").click();
+  return "Session and log show medium, helper shows low, Docs Bot shows model only, long labels ellipsize";
 }
 
 async function checkDrillTokens(ctx) {
@@ -3943,7 +3993,7 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems, agen
         for (const child of agents.filter(a => a.parent_id === agentId)) {
           await scrollToHelper(page, child.id);
           const button = page.locator(`.hr[data-child="${child.id}"]`);
-          if (!await button.isVisible() || !subagents.delete(child.id)) throw new Error("missing or duplicate subagent");
+          if (!await button.isVisible() || !helpers.delete(child.id)) throw new Error("missing or duplicate subagent");
           await button.hover();
           await page.locator(".hr.sel").waitFor({ timeout: 2000 });
           if (await page.locator(".hr.sel").getAttribute("data-child") !== child.id) throw new Error("wrong selected subagent");
@@ -4253,6 +4303,7 @@ const CHECKS = [
   { feature: "drill-in", id: "drill-activity", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkActivity },
   { feature: "drill-in", id: "drill-log", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkLog },
   { feature: "drill-in", id: "drill-model", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkModel },
+  { feature: "drill-in", id: "drill-model-labels", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkModelLabels },
   { feature: "drill-in", id: "drill-tokens", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkDrillTokens },
   { feature: "offline", id: "offline-screen", when: "--server mock --sample down", applies: down, browser: "page", run: checkOffline },
   { feature: "offline", id: "offline-retry", when: "--server mock --sample down", applies: down, browser: "page", run: checkRetry },

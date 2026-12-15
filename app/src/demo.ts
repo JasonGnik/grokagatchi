@@ -24,7 +24,10 @@ export function demoSnapshot(start: number, now: number): FeedSnapshot {
     ][stream][Math.floor(step / 3) % 2];
     const fresh = minutes * 240 + step * 30;
     const run: Agent = {
-      id, bot, provider: "codex", git_branch: branch, cwd: stream === 2 ? "/code/moonkit" : "/code/starpatch",
+      id, bot, provider: stream === 2 ? "claude" : "codex",
+      git_branch: branch, cwd: stream === 2 ? "/code/moonkit" : "/code/starpatch",
+      model: stream === 2 ? "claude-sonnet-4.5" : "gpt-6.3-astra",
+      reasoning_effort: stream === 2 ? null : stream === 1 ? "high" : "medium",
       depth: 0, children: [], started_at: iso(start - minutes * 60000),
       last_activity_ms: last, last_activity_at: iso(last),
       ended_at: finished ? iso(last) : undefined, liveness: finished ? "inactive" : "live",
@@ -47,6 +50,7 @@ export function demoSnapshot(start: number, now: number): FeedSnapshot {
     run.bot = parent.bot;
     run.cwd = parent.cwd;
     run.depth = 1;
+    if (run.reasoning_effort) run.reasoning_effort = "low";
     run.nickname = nickname;
     run.agent_task = task;
     parent.children.push(run.id);
