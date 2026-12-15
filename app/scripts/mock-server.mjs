@@ -62,7 +62,7 @@ createServer((req, res) => {
     req.on("end", () => {
       const payload = JSON.parse(Buffer.concat(chunks).toString() || "{}");
       hold = true;
-      summary = payload.layout === "glance" ? glanceCast() : payload.layout === "overview" ? overviewSummary(payload.poll) : payload.layout === "stress"
+      summary = payload.layout === "glance" ? glanceCast(Date.now(), payload.finishedOnly) : payload.layout === "overview" ? overviewSummary(payload.poll) : payload.layout === "stress"
         ? stressSummary(payload.attention === "error" ? "error" : "needs_you", payload.reason !== false, payload.activity)
         : castSummary(Number(payload.count));
       if (payload.indexed !== undefined) {

@@ -1,5 +1,5 @@
 // A deterministic, entirely fictional feed for the LCD drive and offline tests.
-export function glanceCast(now = Date.now()) {
+export function glanceCast(now = Date.now(), finishedOnly = false) {
   const at = minutes => now - minutes * 60000;
   const iso = minutes => new Date(at(minutes)).toISOString();
   const agents = [];
@@ -18,7 +18,7 @@ export function glanceCast(now = Date.now()) {
       run.ended_at = iso(age);
       run.liveness = "recent";
     }
-    agents.push(run);
+    if (!finishedOnly || (!run.parent_id && run.state === "done")) agents.push(run);
     return run;
   }
   add("pet", "Pet Shop Site", 1, 12, "Found 3 broken buttons", {

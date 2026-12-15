@@ -4061,6 +4061,16 @@ async function checkGlance({ page, evidence, instance }, scenario) {
         if (id === "sync" && !await agent.locator(".event.err .glyph.x").isVisible()) throw new Error("missing error X");
         await shot(id);
       }
+      await home();
+      const finished = await fetch(instance.serverUrl + "/cast", {
+        method: "POST", body: JSON.stringify({ layout: "glance", finishedOnly: true }),
+      });
+      if (!finished.ok || (await finished.json()).agents !== 1) throw new Error("finished cast failed");
+      await page.locator(".vemp", { hasText: "No bots working right now" }).waitFor({ timeout: 5000 });
+      const empty = await page.locator(".lcd").innerText();
+      if (!empty.includes("1 sleeping") || !empty.includes("Last: Gift Shop") ||
+          /Finished:|Gift notes/.test(empty) || await page.locator(".vtl").count()) throw new Error(empty);
+      await shot("all-finished");
     } else if (scenario === "motion") {
       for (const reduced of [false, true]) {
         await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });

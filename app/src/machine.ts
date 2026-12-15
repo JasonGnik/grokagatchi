@@ -26,7 +26,6 @@ export interface Device {
   helper?: string;
   panel?: "history" | "agent" | "stats";
   fromHistory?: boolean;
-  openedHistory?: boolean;
   offset?: number;
   row: number;
   /** Agent whose activity log is open. Null on every other screen. */
@@ -78,7 +77,6 @@ export const CONTROLS: readonly ControlRow[] = [
 
 export interface ActionContext {
   ids: string[];
-  terminal: (id: string) => boolean;
   isLive: (id: string) => boolean;
   nameOf: (id: string) => string;
   /** What Enter does to the selected settings row, before the footer prefixes it. */
@@ -142,7 +140,7 @@ export function goBack(device: Device): Device {
   if (device.log) return { ...device, log: null, logPage: 0 };
   if (device.panel === "stats") return { ...device, panel: "agent" };
   if (device.panel === "agent") return { ...device, helper: undefined, panel: device.fromHistory ? "history" : undefined, offset: 0 };
-  if (device.panel === "history" && !device.openedHistory && device.page !== "sleeping") return { ...device, panel: undefined, row: 0 };
+  if (device.panel === "history" && device.page !== "sleeping") return { ...device, panel: undefined, row: 0 };
   if (device.drill) return freshDevice("main", device.index);
   if (device.page !== "main") return freshDevice("main", 0);
   return device;
@@ -259,7 +257,7 @@ function openSelection(device: Device, ctx: ActionContext): Step {
   if (device.page === "settings") return changeSettings(device, ctx, 1);
   const id = ctx.ids[device.index];
   if (!id) return noop(device);
-  return done(openBot(device, id, device.index, ctx.nameOf(id), !ctx.isLive(id) && (device.page === "sleeping" || ctx.terminal(id))));
+  return done(openBot(device, id, device.index, ctx.nameOf(id), device.page === "sleeping" && !ctx.isLive(id)));
 }
 
 function changeSettings(device: Device, ctx: ActionContext, dir: 1 | -1): Step {
@@ -315,7 +313,7 @@ function stepActivity(device: Device, dir: 1 | -1, pages: number): Device {
 }
 
 function openBot(device: Device, id: string, index: number, bot: string, history: boolean): Device {
-  return { ...freshDevice(device.page, index), drill: id, bot, selected: id, openedHistory: history, panel: history ? "history" : undefined };
+  return { ...freshDevice(device.page, index), drill: id, bot, selected: id, panel: history ? "history" : undefined };
 }
 
 export function selectRow(device: Device, row: number, rows: string[]): Device {

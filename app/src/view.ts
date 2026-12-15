@@ -1,4 +1,4 @@
-import { glance, homeBots, plain, shortAge, terminal, type Glance } from "./glance";
+import { glance, homeBots, plain, shortAge, type Glance } from "./glance";
 // The LCD. It renders a snapshot. It does not read provider events.
 // A missing field is left out. Nothing on this screen is invented to fill a gap.
 import type { Device } from "./machine";
@@ -117,7 +117,6 @@ export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInpu
     ? detailLines(sessions[0], input).max : 0;
   return {
     ids,
-    terminal: id => snap?.summary?.agents.some(a => a.id === id && terminal(a)) ?? false,
     isLive: id => snap?.summary?.agents.some(a => a.id === id && isLiveSession(a)) ?? false,
     nameOf: (id) => agentName(snap, id),
     settingsVerb: settingsVerb(selected, input.appearance),
@@ -489,6 +488,9 @@ function listRows(bot: BotView, device: Device): Session[] {
   if (device.panel === "agent" || device.panel === "stats") {
     return [...bot.live.sessions, ...bot.history].filter(s => s.run.id === device.selected);
   }
+  if (device.page === "main" && !bot.live.sessions.length) {
+    return bot.history.filter(session => session.run.id === device.drill);
+  }
   return bot.live.sessions;
 }
 
@@ -526,7 +528,7 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
   const history = device.panel === "history";
   const rows = listRows(bot, device);
   const selected = rows[device.row]?.run ?? preview(bot);
-  const live = history ? "" : `<span class="live-count one">${rows.length} live</span>`;
+  const live = history ? "" : `<span class="live-count one">${bot.live.sessions.length} live</span>`;
   const pill = history ? `${rows.length} past` : `${bot.live.subagents} helper${bot.live.subagents === 1 ? "" : "s"}`;
   const nav = arrows(device.row, rows.length);
   const top = botHeader(selected, glance(selected, now), input, nav, "open");

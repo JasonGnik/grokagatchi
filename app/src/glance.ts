@@ -192,8 +192,8 @@ function waitingForYou(run: Agent) {
   return !terminal(run) && (run.attention === "needs_you" || /^waiting for (you|approval)$/i.test(run.plain_activity ?? ""));
 }
 
-function byFreshness(a: Agent, b: Agent) {
-  return Number(waitingForYou(b)) - Number(waitingForYou(a)) || updated(b) - updated(a);
+function homeRank(run: Agent) {
+  return terminal(run) ? 2 : waitingForYou(run) ? 0 : 1;
 }
 
 /** Home can show a recent outcome while the charm still counts only working bots. */
@@ -212,13 +212,18 @@ export function homeBots(summary: Summary, now = summary.updated_at_ms) {
       asleep.push(bot);
       continue;
     }
-    const run = candidates.sort((a, b) => byFreshness(a, b) || Number(b === lead) - Number(a === lead))[0];
+    const run = candidates.sort((a, b) => homeRank(a) - homeRank(b) || updated(b) - updated(a) || Number(b === lead) - Number(a === lead))[0];
     if (waitingForYou(run)) waiting++;
     candidatesByBot.push({ bot, run });
   }
-  // Waiting first, then freshness in whole minutes, so rows move at most once a minute instead of on every tick.
+  if (!candidatesByBot.some(({ run }) => !terminal(run))) {
+    for (const { bot } of candidatesByBot) asleep.push(bot);
+    candidatesByBot.length = 0;
+  }
+  // Within each group, sort by whole minutes so rows move at most once a minute.
   const mins = (run: Agent) => Math.floor((now - updated(run)) / 60000);
-  candidatesByBot.sort((a, b) => Number(waitingForYou(b.run)) - Number(waitingForYou(a.run)) || mins(a.run) - mins(b.run) || a.bot.bot.localeCompare(b.bot.bot));
+  candidatesByBot.sort((a, b) => homeRank(a.run) - homeRank(b.run) ||
+    mins(a.run) - mins(b.run) || a.bot.bot.localeCompare(b.bot.bot));
   // Keep one segmented bar per sheet. Other checklists still show their exact counts.
   let hasBar = false;
   const rows = candidatesByBot.map(({ bot, run }, index) => {

@@ -65,7 +65,7 @@ test("Home pages and Enter use the same ordering and never open a log", () => {
   const press = key => { input.device = applyControl(input.device, key, controlContext(snap, input)).device; };
   const html = () => Object.values(deviceView(snap, input).sections).join("");
   assert.deepEqual(homeBots(snap.summary).rows.map(row => row.run.id),
-    ["recipe", "pet", "garden", "invoice", "gift", "sync", "trip", "tax"]);
+    ["recipe", "pet", "garden", "invoice", "trip", "tax", "gift", "sync"]);
   assert.equal(html().match(/class="pips"/g).length, 1);
   assert.doesNotMatch(html(), /About halfway|Button too small|Started 4 helpers|class="lg"/);
   press("down"); press("open"); press("open");
@@ -75,7 +75,7 @@ test("Home pages and Enter use the same ordering and never open a log", () => {
   press("home"); press("page");
   assert.match(html(), /Finished: Gift notes/);
   assert.doesNotMatch(html(), /pips|may be stuck|Save failed/);
-  press("down"); press("down"); press("down"); press("open"); press("open");
+  press("down"); press("open"); press("open");
   assert.match(html(), /Last update 27 min ago/);
   assert.match(html(), /No news. It may be stuck./);
 });
@@ -94,19 +94,67 @@ test("one bar per sheet, with the actual count for every checklist", () => {
   assert.equal(input.device.page, "sleeping");
 });
 
-test("recent outcomes open in History and Back returns to the same Home page", () => {
+test("recent outcomes alone leave Home empty and both bots in Sleeping", () => {
+  const feed = { summary: { ...snap.summary, agents: [run("gift"), run("sync")] } };
   const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
-  const press = key => { input.device = applyControl(input.device, key, controlContext(snap, input)).device; };
-  press("page"); press("open");
-  assert.equal(input.device.panel, "history");
-  assert.match(deviceView(snap, input).sections.body, /Finished: Gift notes now show on receipts/);
-  press("open");
-  assert.equal(input.device.selected, "gift");
-  assert.match(deviceView(snap, input).sections.body, /Done 12 min ago/);
-  press("back"); press("back");
-  assert.equal(input.device.index, 4);
-  assert.equal(input.device.drill, null);
+  const { sections } = deviceView(feed, input);
+  assert.match(sections.scene, /No bots working right now/);
+  assert.match(sections.scene, /2 sleeping/);
+  assert.match(sections.scene, /Last: Gift Shop, 12 min ago/);
+  assert.doesNotMatch(Object.values(sections).join(""), /class="vtl|Finished:|Gift notes|Stopped|Save failed/);
+  const ctx = controlContext(feed, input);
+  assert.deepEqual(ctx.ids, []);
+  input.device = applyControl(input.device, "page", ctx).device;
+  assert.equal(input.device.page, "sleeping");
+  assert.deepEqual(controlContext(feed, input).ids, ["gift", "sync"]);
 });
+
+test("older work stays ahead of a more recent finish on Home", () => {
+  const feed = { summary: { ...snap.summary, agents: [run("gift"), run("tax")] } };
+  const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
+  assert.deepEqual(controlContext(feed, input).ids, ["tax", "gift"]);
+  const html = Object.values(deviceView(feed, input).sections).join("");
+  assert.equal(html.match(/class="vtl /g).length, 2);
+  assert.match(html, /Looking up local taxes.*Finished: Gift notes/s);
+});
+
+for (const [id, index, status, age] of [
+  ["gift", 6, /Finished: Gift notes now show on receipts/, /Done 12 min ago/],
+  ["sync", 7, /Stopped/, /Ran 22 min/],
+]) {
+  test(id + " opens selected on Live, with detail, History and a return to the same Home row", () => {
+    const older = { ...run(id), id: "older", started_at: new Date(now - 3600000).toISOString(),
+      ended_at: new Date(now - 3000000).toISOString() };
+    const feed = { summary: { ...snap.summary, agents: [...snap.summary.agents, older] } };
+    const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
+    const ctx = () => controlContext(feed, input);
+    const press = key => { input.device = applyControl(input.device, key, ctx()).device; };
+    const view = () => deviceView(feed, input).sections;
+    press("page");
+    for (let i = 4; i < index; i++) press("down");
+    press("open");
+    assert.equal(input.device.panel, undefined);
+    assert.deepEqual(ctx().rows, [id]);
+    assert.match(view().foot, /NEXT: history/);
+    assert.match(view().head, /0 live/);
+    assert.match(view().body, /class="ag-row sel"/);
+    assert.match(view().body, status);
+    press("open");
+    assert.equal(input.device.panel, "agent");
+    assert.equal(input.device.selected, id);
+    assert.match(view().body, age);
+    press("back"); press("page");
+    assert.equal(input.device.panel, "history");
+    assert.deepEqual(ctx().rows, [id, "older"]);
+    assert.match(view().body, status);
+    assert.match(view().foot, /NEXT: live/);
+    press("back");
+    assert.deepEqual(ctx().rows, [id]);
+    press("back");
+    assert.equal(input.device.index, index);
+    assert.equal(input.device.drill, null);
+  });
+}
 
 test("a waiting session takes priority inside its bot and Home escapes plain text", () => {
   const waiting = { ...run("recipe"), bot: "Garden Planner", goal: "Fix <checkout> & receipts", state: "idle" };
@@ -154,10 +202,11 @@ test("the quiet feed refresh follows the note clock across a minute boundary", (
 
 test("recent local outcomes sleep at 24 hours and ages use whole days", () => {
   const gift = run("gift");
-  const feed = { summary: { ...snap.summary, agents: [gift, run("sync")] } };
+  const feed = { summary: { ...snap.summary, agents: [gift, run("sync"), project] } };
   const day = 86400000;
   const ended = Date.parse(gift.ended_at);
-  assert.deepEqual(homeBots(feed.summary, ended + day - 1).rows.map(row => row.run.id), ["gift"]);
+  assert.deepEqual(homeBots(feed.summary, ended + day - 1).rows.map(row => row.run.id), ["trip", "gift"]);
+  assert.deepEqual(homeBots(feed.summary, ended + day).rows.map(row => row.run.id), ["trip"]);
   assert.equal(glance(gift, ended + day).age, "Done 1 day ago");
 });
 
