@@ -105,8 +105,9 @@
       "git_branch": "feat/live-tree",
       "display_label": "live-tree",
       "progress": {
-        "kind": "elapsed",
-        "started_at_ms": 1796420503201
+        "kind": "helpers",
+        "done": 1,
+        "total": 2
       },
       "agent_path": null,
       "depth": 0,
