@@ -316,6 +316,10 @@ for (const enabled of [false, true]) {
       assert.match(deviceView(snap, screen).sections.body, /Sign in/);
       press("open");
       assert.match(deviceView(snap, screen).sections.head, /SIGN IN/);
+      const disclosure = deviceView(snap, screen).sections.body;
+      assert.match(disclosure, /Email is used for sign-in/);
+      assert.match(disclosure, /Public PR and commit counts/);
+      assert.match(disclosure, /No repo permissions requested/);
       assert.equal(canGoBack(screen.device), true);
       press("back");
       assert.deepEqual(screen.device, opener);

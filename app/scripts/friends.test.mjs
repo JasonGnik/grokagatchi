@@ -9,7 +9,7 @@ async function load(t, enabled) {
   const vite = await createServer({
     root: fileURLToPath(new URL("../", import.meta.url)),
     configFile: false, envFile: false,
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true },
     define: {
       "import.meta.env.VITE_FRIENDS_ENABLED": JSON.stringify(String(enabled)),
@@ -58,11 +58,15 @@ test("OAuth counts only leave the GitHub boundary as bounded integers", async t 
       access_token: "mock", refresh_token: "mock", provider_token: "provider", expires_in: 3600,
     });
     if (url.endsWith("friend_register")) return Response.json("friend");
-    if (url.includes("/events?")) return Response.json([]);
+    if (url.endsWith("/rate_limit")) return Response.json({}, { headers: { "X-OAuth-Scopes": "user:email" } });
+    assert.equal(init.headers.Authorization, "Bearer provider");
+    if (url.includes("/events/public?")) return Response.json([]);
     assert.equal(url, "https://api.github.com/graphql");
     const { query, variables } = JSON.parse(init.body);
     assert.match(query, /totalCommitContributions/);
     assert.doesNotMatch(query, /nodes|edges|totalPullRequestContributions/);
+    assert.match(variables.dayPR, /is:public/);
+    assert.match(variables.weekPR, /is:public/);
     assert.match(variables.dayPR, /author:friend merged:>=/);
     return Response.json({ data: {
       viewer: { day: { totalCommitContributions: 5 }, week: { totalCommitContributions: 12 } },
@@ -76,7 +80,7 @@ test("OAuth counts only leave the GitHub boundary as bounded integers", async t 
   assert(!Metrics.safeParse({ ...metrics, repository: "extra" }).success);
   assert(!Metrics.safeParse({ ...metrics, prs_week: 0 }).success);
   await api.metrics(handle);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
 });
 
 test("disabled Friends cannot start an external request", async t => {
@@ -95,25 +99,31 @@ const midnight = "2026-12-11T06:00:00Z";
 const monday = "2026-12-07T06:00:00Z";
 const sunday = "2026-12-07T05:59:59Z";
 const push = (created_at, payload, extra = {}) => ({
-  type: "PushEvent", created_at, repo: { name: "org/project" },
+  type: "PushEvent", public: true, created_at, repo: { name: "org/project" },
   payload: { ref: "refs/heads/feat/live-tree", ...payload }, ...extra,
 });
 const fullPage = event => [event, ...Array.from({ length: 99 }, () => ({ type: "WatchEvent", created_at: monday }))];
 
-async function github(t, pages, { day = 2, week = 5, provider = "mock", expired = false } = {}) {
+async function github(t, pages, { day = 2, week = 5, provider = "mock", expired = false, scopes = "user:email", scopeError = false, denied = false } = {}) {
   const { FriendsApi } = await (await load(t, true))("friends-api");
   const api = new FriendsApi();
   globalThis.window = { setTimeout, __TAURI_INTERNALS__: { invoke: async () => {} } };
   t.after(() => { delete globalThis.window; });
   t.mock.method(Date, "now", () => Date.parse(friday));
-  const urls = [];
+  const urls = [], requests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     if (url.includes("/auth/")) return Response.json({
       access_token: "mock", refresh_token: "mock", provider_token: provider, expires_in: 3600,
     });
     if (url.endsWith("friend_register")) return Response.json("friend");
+    requests.push([new URL(url).pathname, init.headers?.Authorization]);
+    if (url.endsWith("/rate_limit")) {
+      if (scopeError) throw new Error("Unavailable");
+      return Response.json({}, { headers: scopes === null ? {} : { "X-OAuth-Scopes": scopes } });
+    }
     if (url.includes("/search/")) return Response.json({ total_count: 1, incomplete_results: false });
     if (url.endsWith("/graphql")) {
+      if (denied) return Response.json({ errors: [{ type: "INSUFFICIENT_SCOPES" }] });
       if (expired) return Response.json({}, { status: 401 });
       return Response.json({ data: {
         viewer: { day: { totalCommitContributions: day }, week: { totalCommitContributions: week } },
@@ -128,11 +138,11 @@ async function github(t, pages, { day = 2, week = 5, provider = "mock", expired 
   await api.signInWithOAuth();
   const result = await api.metrics(await api.finish(crypto.randomUUID()));
   assert(result.commits_today <= result.commits_week);
-  return { result, urls };
+  return { result, urls, requests };
 }
 
-test("feature and main pushes on public and private repos use Chicago cutoffs and stop at last week", async t => {
-  const page = fullPage(push(midnight, { size: 6, distinct_size: 4 }, { public: false, id: "1" }));
+test("feature and main pushes on public repos use Chicago cutoffs and stop at last week", async t => {
+  const page = fullPage(push(midnight, { size: 6, distinct_size: 4 }, { public: true, id: "1" }));
   const second = fullPage(push(monday, { distinct_size: 2, ref: "refs/heads/main" }, { public: true }));
   second[1] = push(monday, { commits: [{ sha: "example", message: "example" }] });
   second[2] = push(sunday, { size: 100 });
@@ -140,8 +150,8 @@ test("feature and main pushes on public and private repos use Chicago cutoffs an
   const { result, urls } = await github(t, [page, second]);
   assert.deepEqual(result, { commits_today: 6, commits_week: 9, prs_today: 1, prs_week: 4 });
   assert.deepEqual(urls, [
-    ["https://api.github.com/users/friend/events?per_page=100", true],
-    ["https://api.github.com/users/friend/events?per_page=100&page=2", true],
+    ["https://api.github.com/users/friend/events/public?per_page=100", true],
+    ["https://api.github.com/users/friend/events/public?per_page=100&page=2", true],
   ]);
 });
 
@@ -186,3 +196,60 @@ for (const options of [{ provider: null }, { expired: true }]) {
     assert.equal(result.commits_today, 1);
   });
 }
+
+test("private and unmarked pushes never count or trigger comparisons", async t => {
+  const { result, urls } = await github(t, [[
+    push(midnight, { size: 10 }, { public: false }),
+    push(midnight, { size: 11 }, { public: undefined }),
+    push(midnight, { before: "a".repeat(40), head: "b".repeat(40) }, { public: false }),
+  ]]);
+  assert.equal(urls.length, 1);
+  assert.deepEqual(result, { commits_today: 2, commits_week: 5, prs_today: 1, prs_week: 4 });
+});
+
+for (const options of [{ scopes: "repo, read:user, user:email" }, { scopes: "user:email, public_repo" },
+  { scopes: "read:user, user:email" }, { scopes: null }, { scopeError: true }]) {
+  test(`sign-in survives unsafe or unknown GitHub grant ${JSON.stringify(options)}`, async t => {
+    const { result, requests } = await github(t, [], options);
+    assert.deepEqual(requests, [
+      ["/rate_limit", "Bearer mock"],
+      ["/search/commits", undefined], ["/search/issues", undefined],
+      ["/search/issues", undefined], ["/search/commits", undefined],
+    ]);
+    assert.deepEqual(result, { commits_today: 1, commits_week: 1, prs_today: 1, prs_week: 1 });
+  });
+}
+
+test("GraphQL scope errors fall back to unauthenticated public searches", async t => {
+  const { result, requests } = await github(t, [], { denied: true });
+  assert.equal(result.commits_today, 1);
+  assert.equal(requests[1][0], "/graphql");
+  assert.equal(requests.length, 6);
+  assert(requests.slice(2).every(([path, auth]) => path.startsWith("/search/") && !auth));
+});
+
+test("logout during the scope check prevents subsequent activity reads", async t => {
+  const { FriendsApi } = await (await load(t, true))("friends-api");
+  const api = new FriendsApi();
+  globalThis.window = { setTimeout, __TAURI_INTERNALS__: { invoke: async () => {} } };
+  t.after(() => { delete globalThis.window; });
+  let finishProbe;
+  const probe = new Promise(resolve => { finishProbe = resolve; });
+  const githubCalls = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.includes("/auth/v1/token")) return Response.json({
+      access_token: "mock", refresh_token: "mock", provider_token: "provider", expires_in: 3600,
+    });
+    if (url.endsWith("friend_register")) return Response.json("friend");
+    if (url.includes("/auth/v1/logout")) return new Response(null, { status: 204 });
+    githubCalls.push(url);
+    return probe;
+  });
+  await api.signInWithOAuth();
+  const handle = await api.finish(crypto.randomUUID());
+  const pending = api.metrics(handle);
+  await api.logout();
+  finishProbe(Response.json({}, { headers: { "X-OAuth-Scopes": "user:email" } }));
+  await assert.rejects(pending, /Signed out/);
+  assert.deepEqual(githubCalls, ["https://api.github.com/rate_limit"]);
+});
