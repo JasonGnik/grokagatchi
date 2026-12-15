@@ -1,4 +1,4 @@
-//! Bot display names from a session's working directory.
+//! Resolve the session project before applying optional display styles.
 
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -50,7 +50,7 @@ impl BotMap {
     }
 
     fn invalid() -> Self {
-        eprintln!("Warning: invalid bot name map, using folder titles");
+        eprintln!("Warning: invalid bot name map, using project titles");
         Self::defaults()
     }
 
@@ -59,7 +59,7 @@ impl BotMap {
             Ok(text) => Self::parse(&text, false).unwrap_or_else(Self::invalid),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::defaults(),
             Err(e) => {
-                eprintln!("Warning: cannot read bot name map ({e}), using folder titles");
+                eprintln!("Warning: cannot read bot name map ({e}), using project titles");
                 Self::defaults()
             }
         }
@@ -88,14 +88,14 @@ impl BotMap {
             if folder.trim().is_empty()
                 || folder.trim() != folder
                 || folder.contains(char::is_control)
-                || folder.contains(['/', '\\'])
+                || slash(&folder).is_empty()
                 || name.trim().is_empty()
                 || name.contains(char::is_control)
             {
                 return None;
             }
             map.folders.insert(
-                folder,
+                slash(&folder),
                 BotStyle {
                     name: name.trim().to_owned(),
                     color: color.and_then(|c| valid_color(&c)),
@@ -105,51 +105,63 @@ impl BotMap {
         Some(map)
     }
 
-    /// First folder under `workspace` -> mapped display name (else the folder name);
-    /// cwd outside `workspace` -> its basename. Compared as slash-separated text so the
-    /// same cwd string resolves on Windows and Unix.
     pub fn resolve(&self, cwd: &str, workspace: &Path) -> BotName {
-        let cwd_s = slash(cwd);
+        self.resolve_with_origin(cwd, workspace, None)
+    }
+
+    pub(crate) fn resolve_with_origin(
+        &self,
+        cwd: &str,
+        workspace: &Path,
+        origin_slug: Option<&str>,
+    ) -> BotName {
+        let cwd = slash(cwd);
         let ws = slash(&workspace.to_string_lossy());
-        if cwd_s == ws || cwd_s.starts_with(&(ws.clone() + "/")) {
-            let rest = cwd_s[ws.len()..].trim_start_matches('/');
-            let mut parts = rest.split('/').filter(|p| !p.is_empty());
-            if let Some(first) = parts.next() {
-                let repo_path = Path::new(&ws).join(first);
-                let main = main_repo_folder(&repo_path);
-                let folder = main.as_deref().unwrap_or(first);
-                let style = self
-                    .folders
-                    .get(first)
-                    .or_else(|| self.style_for_folder(folder))
-                    .or_else(|| {
-                        if self.folders.is_empty() {
-                            return None;
-                        }
-                        repo_slug_from_git(&repo_path).and_then(|slug| self.folders.get(&slug))
-                    });
-                let bot = style.map_or_else(|| title_case_slug(folder), |s| s.name.clone());
-                let color = style.and_then(|s| s.color.clone());
-                let tail: Vec<&str> = parts.collect();
-                let worktree = (!tail.is_empty()).then(|| tail.join("/"));
-                return BotName {
-                    bot,
-                    worktree,
-                    color,
-                };
-            }
-        }
-        let bot = Path::new(cwd)
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| cwd.to_string());
-        let bot = main_repo_folder(Path::new(cwd)).unwrap_or(bot);
-        let style = self.folders.get(&bot);
+        let relative = cwd
+            .strip_prefix(&ws)
+            .and_then(|s| s.strip_prefix('/'))
+            .unwrap_or("");
+        let mut parts = relative.split('/').filter(|s| !s.is_empty());
+        let folder = parts
+            .next()
+            .or_else(|| Path::new(&cwd).file_name()?.to_str());
+        let tail = parts.collect::<Vec<_>>().join("/");
+        let project = Project::resolve(&cwd, folder, origin_slug);
+        let style = project
+            .key()
+            .and_then(|key| self.style_for_folder(key))
+            .or_else(|| match &project {
+                Project::Repository { common, .. } if !self.folders.is_empty() => {
+                    repo_slug_from_git(common).and_then(|slug| self.style_for_folder(&slug))
+                }
+                _ => None,
+            })
+            .or_else(|| self.path_style(&cwd, relative))
+            .or_else(|| folder.and_then(|key| self.style_for_folder(key)));
+        let bot = match (style, project.key()) {
+            (Some(style), _) => style.name.clone(),
+            (None, Some(key)) => self.bot_for_repo_slug(key),
+            (None, None) => "Other".into(),
+        };
         BotName {
-            bot: style.map_or_else(|| title_case_slug(&bot), |s| s.name.clone()),
-            worktree: None,
+            bot,
+            worktree: (!tail.is_empty()).then_some(tail),
             color: style.and_then(|s| s.color.clone()),
         }
+    }
+
+    fn path_style(&self, cwd: &str, relative: &str) -> Option<&BotStyle> {
+        self.folders
+            .iter()
+            .filter(|(key, _)| {
+                key.contains('/')
+                    && [cwd, relative].iter().any(|path| {
+                        path.strip_prefix(key.as_str())
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                    })
+            })
+            .max_by_key(|(key, _)| key.len())
+            .map(|(_, style)| style)
     }
 
     fn style_for_folder(&self, folder: &str) -> Option<&BotStyle> {
@@ -165,6 +177,9 @@ impl BotMap {
         self.folders
             .iter()
             .filter(|(key, _)| {
+                if let Some(prefix) = key.strip_suffix('*') {
+                    return !prefix.is_empty() && folder.starts_with(prefix);
+                }
                 folder.len() > key.len()
                     && folder.starts_with(key.as_str())
                     && matches!(folder.as_bytes()[key.len()], b'-' | b'_')
@@ -173,11 +188,11 @@ impl BotMap {
             .map(|(_, style)| style)
     }
 
-    /// Repo short name (folder) -> display bot title for cloud grouping.
+    /// Shared display title for local and cloud repository slugs.
     pub fn bot_for_repo_slug(&self, slug: &str) -> String {
         let slug = slug.trim().trim_end_matches(".git");
         if slug.is_empty() {
-            return "Unknown".into();
+            return "Other".into();
         }
         if let Some(style) = self.folders.get(slug) {
             return style.name.clone();
@@ -186,64 +201,83 @@ impl BotMap {
     }
 }
 
-/// The `.git` directory holding the repo config. For a linked worktree the
-/// `.git` file points at `<main>/.git/worktrees/<name>`, whose `commondir`
-/// names the main repo's `.git`.
+enum Project<'a> {
+    Repository { key: String, common: PathBuf },
+    Origin(&'a str),
+    Folder(&'a str),
+    Other,
+}
+
+impl<'a> Project<'a> {
+    fn resolve(cwd: &str, folder: Option<&'a str>, origin: Option<&'a str>) -> Self {
+        let path = Path::new(cwd);
+        if path.is_absolute() && path.read_dir().is_ok() {
+            let physical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+            if let Some(common) = physical.ancestors().find_map(git_common_dir) {
+                let root = if common.ends_with(".git") {
+                    common.parent().unwrap_or(&common)
+                } else {
+                    &common
+                };
+                if let Some(name) = root.file_name() {
+                    let key = name.to_string_lossy().trim_end_matches(".git").to_owned();
+                    return Self::Repository { key, common };
+                }
+            }
+        } else if let Some(slug) = origin {
+            return Self::Origin(slug);
+        }
+        folder
+            .filter(|s| !s.trim().is_empty())
+            .map_or(Self::Other, Self::Folder)
+    }
+
+    fn key(&self) -> Option<&str> {
+        match self {
+            Self::Repository { key, .. } => Some(key),
+            Self::Origin(key) | Self::Folder(key) => Some(key),
+            Self::Other => None,
+        }
+    }
+}
+
+/// Linked worktrees point to a private gitdir whose commondir names the main .git.
 fn git_common_dir(repo: &Path) -> Option<PathBuf> {
     let git = repo.join(".git");
-    if git.is_dir() {
-        return Some(git);
+    let meta = git.symlink_metadata().ok()?;
+    if meta.is_dir() {
+        // Empty .git placeholders do not establish a repository.
+        return (git.join("HEAD").is_file() || git.join("config").is_file()).then_some(git);
     }
-    let text = std::fs::read_to_string(&git).ok()?;
-    let dir = text.trim().strip_prefix("gitdir:")?.trim();
-    let gitdir = if Path::new(dir).is_absolute() {
-        PathBuf::from(dir)
-    } else {
-        repo.join(dir)
-    };
-    match std::fs::read_to_string(gitdir.join("commondir")) {
-        Ok(common) => {
-            let common = common.trim();
-            Some(if Path::new(common).is_absolute() {
-                PathBuf::from(common)
-            } else {
-                gitdir.join(common)
-            })
-        }
-        Err(_) => Some(gitdir),
-    }
+    let text = crate::source::read::read_capped(&git)?;
+    let gitdir = repo.join(text.trim().strip_prefix("gitdir:")?.trim());
+    let common = crate::source::read::read_capped(&gitdir.join("commondir"))
+        .map_or_else(|| gitdir.clone(), |dir| gitdir.join(dir.trim()));
+    common.canonicalize().ok()
 }
 
-/// Folder name of the main repository when `repo` is a linked worktree.
-fn main_repo_folder(repo: &Path) -> Option<String> {
-    if repo.join(".git").is_dir() {
-        return None;
-    }
-    let common = git_common_dir(repo)?;
-    let common = std::fs::canonicalize(&common).unwrap_or(common);
-    let main = if common.file_name()? == ".git" {
-        common.parent()?
-    } else {
-        common.as_path()
-    };
-    main.file_name()
-        .map(|s| s.to_string_lossy().trim_end_matches(".git").to_string())
-        .filter(|s| !s.is_empty())
-}
-
-fn repo_slug_from_git(repo: &Path) -> Option<String> {
-    let config = git_common_dir(repo)?.join("config");
-    let text = std::fs::read_to_string(config).ok()?;
+fn repo_slug_from_git(common: &Path) -> Option<String> {
+    let text = crate::source::read::read_capped(&common.join("config"))?;
     text.lines()
         .map(str::trim)
         .find_map(|line| line.strip_prefix("url =").map(str::trim))
         .and_then(remote_slug)
 }
 
-fn remote_slug(url: &str) -> Option<String> {
-    let trimmed = url.trim().trim_end_matches('/').trim_end_matches(".git");
-    let last = trimmed.rsplit(['/', ':']).next()?.trim();
-    (!last.is_empty()).then(|| last.to_string())
+pub(crate) fn remote_slug(url: &str) -> Option<String> {
+    let url = url.split(['?', '#']).next()?.trim().trim_end_matches('/');
+    // Ignore the authority, including any embedded credentials or port.
+    let url = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?.1,
+        None => url,
+    };
+    let last = url
+        .rsplit(['/', ':'])
+        .next()?
+        .trim_end_matches(".git")
+        .trim();
+    (!last.is_empty() && !last.contains('@') && !last.contains(char::is_control))
+        .then(|| last.to_string())
 }
 
 fn title_case_slug(slug: &str) -> String {
@@ -277,7 +311,7 @@ fn valid_color(color: &str) -> Option<String> {
     }
 }
 
-/// First folder under `workspace` -> mapped display name, using folder titles.
+/// Default project display without a bot map.
 pub fn bot_name(cwd: &str, workspace: &Path) -> BotName {
     BotMap::defaults().resolve(cwd, workspace)
 }
@@ -342,19 +376,82 @@ mod tests {
 
     #[test]
     fn linked_worktree_uses_main_repo_folder() {
-        let root = std::env::temp_dir().join(format!("naming-wt-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let main_git = root.join("api-server/.git");
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let main_git = root.join("grokagatchi/.git");
         let wt_meta = main_git.join("worktrees/odd-name");
         std::fs::create_dir_all(&wt_meta).unwrap();
         std::fs::write(wt_meta.join("commondir"), "../..\n").unwrap();
         let wt = root.join("odd-name");
-        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::create_dir_all(wt.join("src")).unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_meta.display())).unwrap();
-        let b = bot_name(&wt.join("src").to_string_lossy(), &root);
-        assert_eq!(b.bot, "Api Server");
+        let cwd = wt.join("src");
+        let cwd = cwd.to_str().unwrap();
+        let b = BotMap::defaults().resolve_with_origin(cwd, root, Some("stale-origin"));
+        assert_eq!(b.bot, "Grokagatchi");
         assert_eq!(b.worktree.as_deref(), Some("src"));
-        std::fs::remove_dir_all(&root).unwrap();
+        let map = BotMap::parse(
+            r##"{"grokagatchi":{"name":"Grokagatchi","color":"#0af"},"odd-name":"Scratch"}"##,
+            false,
+        )
+        .unwrap();
+        let styled = map.resolve(cwd, root);
+        assert_eq!(styled.bot, "Grokagatchi");
+        assert_eq!(styled.color.as_deref(), Some("#0af"));
+    }
+
+    #[test]
+    fn closest_repository_wins_inside_and_outside_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let repo = root.join("group/nested-repo");
+        let cwd = repo.join("src");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let cwd = cwd.to_str().unwrap();
+        let map = BotMap::defaults();
+        let outside = root.join("elsewhere");
+        assert_eq!(map.resolve_with_origin(cwd, root, Some("old")).bot, "Group");
+        assert_eq!(map.resolve(cwd, &outside).bot, "Src");
+        std::fs::create_dir(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        for ws in [root, &outside] {
+            assert_eq!(map.resolve(cwd, ws).bot, "Nested Repo");
+        }
+    }
+
+    #[test]
+    fn missing_location_uses_origin_or_other() {
+        let map = BotMap::defaults();
+        let ws = Path::new("/workspace");
+        assert_eq!(map.resolve("", ws).bot, "Other");
+        assert_eq!(
+            map.resolve_with_origin("", ws, Some("my-app")).bot,
+            "My App"
+        );
+        let slug = remote_slug("git@example.invalid:owner/my-app.git").unwrap();
+        assert_eq!(
+            map.resolve_with_origin("/workspace/gg-sidecar", ws, Some(&slug))
+                .bot,
+            "My App"
+        );
+    }
+
+    #[test]
+    fn prefix_styles_match_folders_and_component_bounded_paths() {
+        let map = BotMap::parse(
+            r#"{"gg-*":"Family","group/app":"App","/workspace/group/app/ui":"UI"}"#,
+            false,
+        )
+        .unwrap();
+        let ws = Path::new("/workspace");
+        for (path, expected) in [
+            ("gg-sidecar/src", "Family"),
+            ("group/app/src", "App"),
+            ("group/app/ui/src", "UI"),
+            ("group/apple", "Group"),
+        ] {
+            assert_eq!(map.resolve(&format!("/workspace/{path}"), ws).bot, expected);
+        }
     }
 
     #[test]
@@ -395,6 +492,7 @@ mod tests {
         )
         .unwrap();
         let map = BotMap::parse("sample-app=Sample", true).unwrap();
+        std::fs::create_dir(repo.join("wt-feature")).unwrap();
         let got = map.resolve(&repo.join("wt-feature").to_string_lossy(), dir.path());
         assert_eq!(got.bot, "Sample");
         assert_eq!(got.worktree.as_deref(), Some("wt-feature"));

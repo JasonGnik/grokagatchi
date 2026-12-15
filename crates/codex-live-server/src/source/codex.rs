@@ -300,6 +300,7 @@ pub fn assemble(
             )
         })
         .collect();
+    super::finish::inherit_projects(&mut agents);
     agents.sort_by(|a, b| {
         b.last_activity_ms
             .cmp(&a.last_activity_ms)
@@ -390,7 +391,7 @@ fn to_agent(
     assignment: Option<&String>,
 ) -> Agent {
     let row = c.row;
-    let names = bots.resolve(&row.cwd, workspace);
+    let names = bots.resolve_with_origin(&row.cwd, workspace, row.origin_slug.as_deref());
     let quiet_secs = (req.now_ms - c.last_activity_ms).max(0) / 1000;
     let last_event = c.rollout.as_ref().map_or(LastEvent::None, |r| r.last_event);
     let state = turn_state(

@@ -156,7 +156,9 @@ Saved addresses survive upgrades. Demo pauses subscriptions until you exit.
 
 ## Bot names
 
-Grokagatchi uses the first folder under `WORKSPACE` (default `/workspace`). For example, `api-server` becomes **Api Server** and `docs-bot` becomes **Docs Bot**. Linked Git worktrees use the main repository folder.
+Grokagatchi groups local sessions by project. Git checkouts and linked worktrees use the main repository folder. When a Codex working directory is missing or unreadable, the saved Git origin can still identify the repository. For example, a deleted worktree with origin `github.com/example/api-server` appears under **Api Server**.
+
+Plain folders use the first folder under `WORKSPACE` (default `/workspace`) or the directory name outside it. Sessions with no project information appear under **Other**. Subagents inherit their parent’s project name and color.
 
 For custom names, save a local JSON object in `~/.grokagatchi/bots.json` on the server and restart it.
 
@@ -173,7 +175,7 @@ The first configured source wins at startup.
 2. `BOT_MAP` accepts the same JSON inline or a list such as `BOT_MAP='api-server=Backend,docs-bot=Documentation'`.
 3. The default file is `~/.grokagatchi/bots.json`. The older `BOTS_PATH` or `--bots-path` option can redirect this file. Entries like `{"name":"Backend","color":"#11aa77"}` still work.
 
-Missing files keep folder titles. Malformed maps produce a warning and fall back to folder titles.
+Project keys take priority over checkout folder aliases. A key like `gg-*` matches folders starting with `gg-`. Path prefixes such as `group/app` or `/workspace/group/app` match whole directory names. Missing files keep project titles. Malformed maps produce a warning and fall back to project titles.
 
 ## What the feed will not show
 

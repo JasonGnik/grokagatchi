@@ -29,6 +29,7 @@ const OPTIONAL_COLUMNS: &[&str] = &[
     "agent_path",
     "thread_source",
     "git_branch",
+    "git_origin_url",
     "archived",
 ];
 
@@ -54,6 +55,7 @@ pub struct ThreadRow {
     pub agent_nickname: Option<String>,
     pub agent_path: Option<String>,
     pub is_subagent: bool,
+    pub origin_slug: Option<String>,
     pub git_branch: Option<String>,
     pub archived: bool,
     pub spawn: Option<SpawnInfo>,
@@ -276,7 +278,12 @@ fn query(conn: &Connection) -> Result<DbSnapshot, DbError> {
                 updated_ms: r
                     .get::<_, Option<i64>>("updated_at_ms")?
                     .unwrap_or(updated_s * 1000),
-                cwd: r.get("cwd")?,
+                cwd: r.get::<_, Option<String>>("cwd")?.unwrap_or_default(),
+                origin_slug: r
+                    .get_ref("git_origin_url")?
+                    .as_str()
+                    .ok()
+                    .and_then(crate::naming::remote_slug),
                 model: r.get("model")?,
                 reasoning_effort: r.get("reasoning_effort")?,
                 tokens_used: r.get::<_, Option<i64>>("tokens_used")?.unwrap_or(0).max(0) as u64,
@@ -365,6 +372,7 @@ mod tests {
     fn missing_optional_columns_become_null() {
         let present: HashSet<String> = REQUIRED_COLUMNS.iter().map(|s| s.to_string()).collect();
         assert!(thread_select_sql(&present).contains("NULL AS model"));
+        assert!(thread_select_sql(&present).contains("NULL AS git_origin_url"));
     }
 
     #[cfg(unix)]

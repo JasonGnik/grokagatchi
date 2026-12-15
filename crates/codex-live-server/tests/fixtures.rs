@@ -124,6 +124,56 @@ fn fixtures_summary_counts_and_rate_limits() {
 }
 
 #[test]
+fn legacy_threads_without_origins_use_folder_or_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut src = source(Some(dir.path().into()), None);
+    src.db_path = dir.path().join("legacy.sqlite");
+    rusqlite::Connection::open(&src.db_path).unwrap().execute_batch(
+        "CREATE TABLE threads (id TEXT, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, cwd TEXT);
+         INSERT INTO threads VALUES
+         ('plain', '', 1796420999, 1796420999, '/workspace/plain-folder/docs'),
+         ('unknown', '', 1796420999, 1796420999, NULL);"
+    ).unwrap();
+    let s = summarize(src);
+    assert_eq!(agent(&s, "plain").bot, "Plain Folder");
+    assert_eq!(agent(&s, "unknown").bot, "Other");
+}
+
+#[test]
+fn deleted_worktree_and_its_subagents_share_the_origin_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut src = source(Some(dir.path().into()), None);
+    let path = dir.path().join("state.sqlite");
+    fs::copy(&src.db_path, &path).unwrap();
+    src.db_path = path;
+    let db = rusqlite::Connection::open(&src.db_path).unwrap();
+    db.execute("UPDATE threads SET cwd='/workspace/gg-sidecar', git_origin_url='https://fake-user@example.invalid/team/grokagatchi.git?fake-query' WHERE id=?1", [PARENT]).unwrap();
+    db.execute("UPDATE threads SET cwd='', git_origin_url='git@example.invalid:team/another-project.git' WHERE id=?1", [EPICURUS]).unwrap();
+    drop(db);
+
+    let plain = summarize(src.clone());
+    for id in [PARENT, HELMHOLTZ, EPICURUS] {
+        assert_eq!(agent(&plain, id).bot, "Grokagatchi");
+    }
+    let wire = serde_json::to_string(&plain).unwrap();
+    assert!(!wire.contains("example.invalid") && !wire.contains("fake-query"));
+
+    let file = dir.path().join("bots.json");
+    fs::write(
+        &file,
+        r##"{"grokagatchi":{"name":"Project GG","color":"#abc"},"gg-*":"Scratch"}"##,
+    )
+    .unwrap();
+    src.bots = codex_live_server::naming::BotMap::load(&file);
+    let styled = summarize(src);
+    for id in [PARENT, HELMHOLTZ, EPICURUS] {
+        let a = agent(&styled, id);
+        assert_eq!(a.bot, "Project GG");
+        assert_eq!(a.color.as_deref(), Some("#abc"));
+    }
+}
+
+#[test]
 fn fixtures_subagent_tree() {
     let proc = empty_proc();
     let s = summarize(source(Some(proc.path().into()), None));

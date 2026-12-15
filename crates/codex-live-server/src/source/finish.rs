@@ -93,12 +93,42 @@ pub fn finish(
         .into_iter()
         .map(|row| to_agent(provider, row, req, bots, workspace, &mut children))
         .collect();
+    inherit_projects(&mut agents);
     agents.sort_by(|a, b| {
         b.last_activity_ms
             .cmp(&a.last_activity_ms)
             .then_with(|| a.id.cmp(&b.id))
     });
     agents
+}
+
+/// Walk from roots so nested subagents inherit the same project regardless of
+/// row order. Their cwd and worktree remain session-specific.
+pub(super) fn inherit_projects(agents: &mut [Agent]) {
+    let mut indices: HashMap<_, _> = agents
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.id.clone(), i))
+        .collect();
+    let mut pending: Vec<_> = agents
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| {
+            a.parent_id
+                .as_ref()
+                .is_none_or(|id| !indices.contains_key(id))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    while let Some(i) = pending.pop() {
+        for id in &agents[i].children {
+            if let Some(child) = indices.remove(id) {
+                agents[child].bot = agents[i].bot.clone();
+                agents[child].color = agents[i].color.clone();
+                pending.push(child);
+            }
+        }
+    }
 }
 
 fn propagate_parents(rows: &mut [Observed], req: &SnapshotRequest) {
