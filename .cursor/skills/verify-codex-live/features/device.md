@@ -1,6 +1,6 @@
 # Grokagatchi device
 
-The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides the page, the selection, and the one footer line. The three buttons are Back (left), Home (middle), and Next page (right). Back goes up one level and is disabled on Main. Home always opens Main. Next page cycles Main, Sleeping, Friends, and Settings, and turns a multi-page list or log first. Friends stays locked until GitHub is connected. Connect GitHub opens the sentence "Friends are coming soon. You'll sign in with GitHub here." On Bot, Next toggles History. Enter opens Agent. From Agent, Next opens Stats and Enter opens the full activity log. Back retraces the drill-in. Home shows up to nine tiles per page. Arrows move across the grid. Enter, Space, or a click opens or changes the selection. Esc and Backspace are Back. Cmd or Ctrl Plus, Minus, and 0 resize. The shell stays transparent, motion follows the system setting, and a minimized charm pauses animation.
+The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides the page, the selection, and the one footer line. The three buttons are Back (left), Home (middle), and Next page (right). Back closes the current sub-screen or goes to the previous enabled page. It is disabled on Main. Home always opens Main. Next page cycles Main, Sleeping, Friends, and Settings, and turns a multi-page list or log first. The verification build enables Friends without a service connection. On Bot, Next toggles History. Enter opens Agent. From Agent, Next opens Stats and Enter opens the full activity log. Back retraces the drill-in. Home shows up to nine tiles per page. Arrows move across the grid. Enter, Space, or a click opens or changes the selection. Esc and Backspace are Back. Cmd or Ctrl Plus, Minus, and 0 resize. The shell stays transparent, motion follows the system setting, and a minimized charm pauses animation.
 
 ## Sub-features
 
@@ -20,6 +20,7 @@ The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides th
 - `device-sprites` uses the six original sprites and the seven new ones, in that pool order.
 - `device-still` leaves an unchanged tile in place and keeps the working idle loop.
 - `device-pause` pauses animation while the window is the charm, and resumes it when the shell opens.
+- `device-back` checks the disabled BACK cap and unchanged selection on Main, each previous page after NEXT, and the selected bot session after leaving detail. See `device-back.png`.
 - `device-cycle` walks Main, Sleeping, Friends, and Settings with Next page, and never shows a log page or a hostname.
 - `device-click` opens a bot from its tile, a sleeper from its cot, and a shell or character from Settings. Arrows move along the list. Left and right do not move the sleeping list. Enter opens. Next page is not fully transparent.
 - `device-layout` checks the 1, 2, 3, 4, 9, and 12 bot grids, the page control, empty Main with and without indexed threads (“No recent sessions” and “12 indexed” only with threads), a hidden scrollbar, no hostname, no raw event, and that an error bot is not on Sleeping.
@@ -31,7 +32,7 @@ The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides th
 ## How to get to it (user POV)
 
 - Open Grokagatchi. The Lemon Pop shell is already on the desktop.
-- Arrow keys move between tiles. Enter or a click opens the selection. Back goes up one level and is disabled on Main. Home opens Main. Next page cycles Main, Sleeping, Friends, and Settings, and turns a long list first. Esc and Backspace are Back.
+- Arrow keys move between tiles. Enter or a click opens the selection. Back closes the current sub-screen or goes to the previous enabled page. It is disabled on Main. Home opens Main. Next page cycles Main, Sleeping, Friends, and Settings, and turns a long list first. Esc and Backspace are Back.
 - Sleeping is its own page. Idle and finished bots are there. An error or a needs-you bot stays on Main.
 - A session row on Bot shows a sentence such as "Running tests" with its age and a single progress indicator. A missing field is left off.
 - A bot that has been quiet wears the worried face. A waiting bot has a pink badge and a question mark. An error bot has an exclamation mark.
@@ -67,7 +68,7 @@ Preconditions:
 
 ## Gotchas
 
-- Friends is in the cycle and stays locked until the feed says GitHub is connected. Connect GitHub shows a coming-soon note and does not unlock Friends. The log is not a cycle page. The server URL is only in the Advanced window. Bot and session headers also have a Back control.
+- Friends is skipped when its build flag is off. The drive enables the flag and leaves the service unconfigured to exercise the coming-soon page. The log is not a cycle page. The server URL is only in the Advanced window. Bot and session headers also have a Back control.
 - An empty string from the feed is hidden. Do not substitute "asleep", "Idle", or an em dash.
 - Working sprites bob. Waiting and the current step blink. Reduced motion disables each animation.
 - Shell ids are `lemon-pop`, `smoke`, and `bubble`. The Pearl label is the display name of `bubble`.

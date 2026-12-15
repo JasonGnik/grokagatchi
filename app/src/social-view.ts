@@ -72,7 +72,7 @@ function ranks(s: Social, period: "today" | "week", offset: number) {
   return `<div class="sf-rankhead"><span>${rows.length > 5 ? btn("more", "More ▸") : ""}</span><span>PRs</span><span>COMMITS</span></div>${visible}${mine ? btn("more", "#" + mine.rank + " · " + nudge, "sf-nudge one") : ""}`;
 }
 
-export function socialView(s: Social) {
+export function socialView(s: Social, signingIn: boolean) {
   const mode = s.mode;
   const me = s.data.people.find(p => p.handle === s.me);
   const received = s.received;
@@ -92,6 +92,9 @@ export function socialView(s: Social) {
       <strong class="sf-in one">@${received.handle}</strong><span>sent you a ${label}</span>
       <span>${from ? characterLabel(face(from)) + " · " + shellLabel(from.shell) : ""}</span></div>`, "Any button dismisses", "for you");
   }
+  if (!s.me && !signingIn) return screen("FRIENDS", `<div class="sf-center">
+    ${sprite("dyson", 32)}<span>Sign in to connect with friends.</span>
+    <button class="sf-login" data-act="open">Sign in</button></div>`, "Enter: sign in");
   if (!s.me) return screen("SIGN IN", `<div class="sf-center">
     <div class="sf-line sf-identity">${sprite("dyson", 32)} <span class="sf-avatar">@?</span></div>
     <span>Your public name will be<br>your GitHub handle.</span>

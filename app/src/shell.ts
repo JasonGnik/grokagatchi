@@ -2,6 +2,7 @@
 // Lemon Pop is the default. The window is the shell's shape: 400×500.
 // The charm window is 84×100 so the count and the alert sit inside it.
 // The charm drawing itself stays 72×92.
+import { PAGE_ORDER } from "./machine";
 import { character, visualOf } from "./states";
 import { characterKey, spriteByKey, spriteFor, type Sprite } from "./sprites";
 import { alertKind, isBusy, preview, providerUsage, splitBots, type FeedSnapshot } from "./model";
@@ -290,7 +291,7 @@ export function installShell(device: HTMLElement, id: string = DEFAULT_SHELL_ID)
   if (!host) {
     device.insertAdjacentHTML(
       "beforeend",
-      `<div id="shell" class="shell" data-tauri-drag-region="deep" data-pages="main sleeping friends settings">
+      `<div id="shell" class="shell" data-tauri-drag-region="deep">
         <svg class="egg" viewBox="0 0 400 500" aria-hidden="true"></svg>
         <div class="lcd" data-region="lcd" data-tauri-drag-region="false"><main id="app" class="screen"></main><i class="scan"></i></div>
         <div class="slot"></div>
@@ -312,7 +313,7 @@ export function installShell(device: HTMLElement, id: string = DEFAULT_SHELL_ID)
     );
   }
   if (!host) return;
-  host.dataset.pages = "main sleeping friends settings";
+  host.dataset.pages = PAGE_ORDER.join(" ");
   host.dataset.shell = skin.id;
   if (!device.querySelector(".grip")) {
     device.insertAdjacentHTML(

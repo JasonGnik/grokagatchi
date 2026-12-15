@@ -23,7 +23,7 @@ import { formatCount } from "./count.mjs";
 import { cycleShell, miniEgg, shellLabel, type LocalSettings } from "./shell";
 import type { Social } from "./social";
 import { socialView } from "./social-view";
-import { FRIENDS_ENABLED } from "./friends";
+import { configured } from "./friends-api";
 import { character } from "./states";
 import { POOL, characterKey, characterLabel, cycleKey, defaultCharacter, spriteByKey, spriteFor, type Sprite } from "./sprites";
 import type { Agent, Provider } from "./types.gen";
@@ -80,7 +80,7 @@ export function settingsIds(snap: FeedSnapshot | undefined): string[] {
   const names = snap?.summary
     ? [...new Set(snap.summary.agents.filter((agent) => !agent.parent_id).map((agent) => agent.bot))].sort()
     : [];
-  return ["__shell__", ...names, ...(FRIENDS_ENABLED && !snap?.demo ? ["__sharing__"] : []), "__advanced__", "__demo__"];
+  return ["__shell__", ...names, ...(configured && !snap?.demo ? ["__sharing__"] : []), "__advanced__", "__demo__"];
 }
 
 export function idsFor(snap: FeedSnapshot | undefined, device: Device, _appearance: LocalSettings, now = Date.now()): string[] {
@@ -116,6 +116,7 @@ export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInpu
     ? detailLines(sessions[0], input).max : 0;
   return {
     ids,
+    signedOut: !!input.social && !snap?.demo && !input.social.me,
     isLive: id => snap?.summary?.agents.some(a => a.id === id && isLiveSession(a)) ?? false,
     nameOf: (id) => agentName(snap, id),
     settingsVerb: settingsVerb(selected, input.appearance),
@@ -835,9 +836,9 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
 export function deviceView(snap: FeedSnapshot, input: ScreenInput): DeviceView {
   if (!PAGE_ORDER.includes(input.device.page)) input = { ...input, device: device() };
   const social = snap.demo ? undefined : input.social;
-  if (social && (input.device.page === "friends" || social.received)) {
-    const { head, body, hint } = socialView(social);
-    return { mode: "v friends social", sections: { head, body, foot: footer(hint, "friends") } };
+  if (social && (input.device.page === "friends" || input.device.notice === "github" || social.received)) {
+    const { head, body, hint } = socialView(social, input.device.notice === "github");
+    return { mode: "v friends social", sections: { head, body, foot: footer(hint, input.device.page) } };
   }
   const sharing = input.device.page === "settings" && settingsIds(snap)[input.device.index] === "__sharing__";
   const hint = sharing && social ? social.message || (social.me ? "Toggle sharing" : "Sign in")

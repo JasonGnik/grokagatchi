@@ -541,7 +541,11 @@ async function launch({ server, sample, runId, evidence, fixture }) {
       [path.join(REPO, "app", "node_modules", "vite", "bin", "vite.js"), "--config", path.join(SKILL, "vite.config.mjs"), "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"],
       {
         cwd: path.join(REPO, "app"),
-        env: { ...process.env, PORT: String(vitePort), VITE_CODEX_LIVE_BRIDGE: bridgeUrl },
+        env: {
+          ...process.env, PORT: String(vitePort), VITE_CODEX_LIVE_BRIDGE: bridgeUrl,
+          // Cover all four pages with the offline Friends placeholder.
+          VITE_FRIENDS_ENABLED: "true", VITE_SUPABASE_URL: "", VITE_SUPABASE_PUBLISHABLE_KEY: "",
+        },
         logPath: path.join(scratch, "vite.log"),
       },
     );
@@ -2754,6 +2758,57 @@ async function checkWidgetScreen(ctx) {
   }
 }
 
+async function checkDeviceBack({ page, evidence }) {
+  await closeAdvanced(page);
+  await reachMain(page);
+  const back = page.locator(".hit[data-act=back]");
+  const next = page.locator(".hit[data-act=page]");
+  const pages = ["main", "sleeping", "friends", "settings"];
+  const titles = [HOME_TITLE, /^SLEEPING/, /^FRIENDS$/, /^SETTINGS$/];
+  async function expectPage(index) {
+    const dot = await page.locator(".v-dots button.on").getAttribute("data-dot");
+    const title = await page.locator("#app .v-t").innerText();
+    if (dot !== pages[index] || !titles[index].test(title)) {
+      throw new Error(`expected ${pages[index]}, saw ${dot} (${title})`);
+    }
+    if (await back.isDisabled() !== (index === 0) ||
+        await page.locator("body").getAttribute("data-back") !== (index ? "on" : "off")) {
+      throw new Error(`wrong BACK state on ${pages[index]}`);
+    }
+  }
+  await expectPage(0);
+  const opacity = await page.locator(".egg .btn.back").evaluate(cap => getComputedStyle(cap).opacity);
+  if (opacity !== "0.35") throw new Error(`Home BACK cap opacity was ${opacity}`);
+  await page.keyboard.press("ArrowRight");
+  const selected = await page.locator(".vtl.sel").getAttribute("data-bot");
+  await back.evaluate(button => button.click());
+  await expectPage(0);
+  await page.keyboard.press("Escape");
+  await expectPage(0);
+  if (await page.locator(".vtl.sel").getAttribute("data-bot") !== selected) throw new Error("BACK reset the Home selection");
+  for (let i = 1; i < pages.length; i++) {
+    await next.click();
+    await expectPage(i);
+    await back.click();
+    await expectPage(i - 1);
+    await next.click();
+    await expectPage(i);
+  }
+  await next.click();
+  await expectPage(0);
+  await page.locator("[data-bot='Web App']").click();
+  const session = await page.locator(".branches .ag-row.sel").getAttribute("data-id");
+  await openAgent(page);
+  await back.click();
+  if (!session || await page.locator(".agent").count() || await page.locator(".branches .ag-row.sel").getAttribute("data-id") !== session) {
+    throw new Error("BACK from session detail did not restore the bot and selected session");
+  }
+  await capture(page, evidence, "device-back");
+  await back.click();
+  await expectPage(0);
+  return "BACK preserves Home, steps through enabled pages and restores the bot from session detail";
+}
+
 async function checkDeviceCycle(ctx) {
   for (let i = 0; i < 4 && !(await ctx.page.locator(".vtl").count()); i++) {
     await ctx.page.locator(".hit[data-act=page]").click();
@@ -2802,6 +2857,8 @@ async function checkDeviceClick(ctx) {
   await ctx.page.waitForFunction((name) => document.querySelector(".vcot.sel")?.getAttribute("data-bot") !== name, cot);
   await ctx.page.locator(".vcot").first().click();
   await ctx.page.locator(".bp").waitFor({ timeout: 15000 });
+  await ctx.page.locator(".hit[data-act=back]").click();
+  await ctx.page.locator(".v-t", { hasText: "SLEEPING" }).waitFor({ timeout: 3000 });
   await ctx.page.locator(".hit[data-act=back]").click();
   await ctx.page.locator(".v-t", { hasText: HOME_TITLE }).waitFor({ timeout: 15000 });
   await gotoPage(ctx.page, "SETTINGS");
@@ -3016,8 +3073,12 @@ async function checkDeviceKeys(ctx) {
   if (!(await hintText(page)).toLowerCase().includes("open advanced")) throw new Error(await hintText(page));
   await page.keyboard.press("Enter");
   await page.locator("#advanced #servers").waitFor({ timeout: 15000 });
-  await closeAdvanced(page);
   await page.locator(".hit[data-act=back]").click();
+  await page.locator("#advanced").waitFor({ state: "hidden", timeout: 3000 });
+  for (const title of ["SETTINGS", "FRIENDS", "SLEEPING"]) {
+    await page.locator(".v-t", { hasText: title }).waitFor({ timeout: 3000 });
+    await page.locator(".hit[data-act=back]").click();
+  }
   await page.locator(".vtl").first().waitFor({ timeout: 15000 });
 
   await page.locator(".hit[data-act=page]").click();
@@ -3151,6 +3212,9 @@ async function checkDeviceLog(ctx) {
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await page.locator(".hit[data-act=back]").click();
+  await page.locator(".v-t", { hasText: "SLEEPING" }).waitFor({ timeout: 3000 });
+  await page.locator(".hit[data-act=back]").click();
+  await page.locator(".vtl").first().waitFor({ timeout: 3000 });
   await page.locator(".hit[data-act=page]").click();
   await page.locator(".v-t", { hasText: "SLEEPING" }).waitFor({ timeout: 15000 });
   await page.locator("[data-bot='Night Owl']").click();
@@ -4206,6 +4270,7 @@ const CHECKS = [
   { feature: "device", id: "device-sprites", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkDeviceSprites },
   { feature: "device", id: "device-still", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkDeviceStill },
   { feature: "device", id: "device-pause", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkDevicePause },
+  { feature: "device", id: "device-back", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkDeviceBack },
   { feature: "device", id: "device-cycle", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkDeviceCycle },
   { feature: "device", id: "device-click", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkDeviceClick },
   { feature: "device", id: "device-layout", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkDeviceLayout },
