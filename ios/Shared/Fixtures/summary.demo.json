@@ -1,0 +1,593 @@
+{
+  "schema_version": 6,
+  "updated_at": "2026-01-01T00:00:00Z",
+  "updated_at_ms": 1767225600000,
+  "agents": [
+    {
+      "id": "demo-tree",
+      "bot": "Starpatch",
+      "provider": "codex",
+      "git_branch": "feat/star-map",
+      "cwd": "/code/starpatch",
+      "depth": 0,
+      "children": [
+        "demo-Bitbug",
+        "demo-Quillbit"
+      ],
+      "started_at": "2025-12-31T23:42:00Z",
+      "last_activity_ms": 1767225600000,
+      "last_activity_at": "2026-01-01T00:00:00Z",
+      "liveness": "live",
+      "state": "working",
+      "status": "working",
+      "current_activity": "Drawing star map",
+      "plain_activity": "Drawing star map",
+      "steps": [
+        {
+          "label": "Read files",
+          "status": "done"
+        },
+        {
+          "label": "Draw map tiles",
+          "status": "current"
+        }
+      ],
+      "tokens": {
+        "source": "rollout",
+        "uncached_input": 4320,
+        "output": 1240,
+        "reasoning": 320,
+        "cached_input": 8200,
+        "new_tokens": 5560,
+        "total": 13760
+      },
+      "recent_log": [
+        {
+          "ts": "2025-12-31T23:59:45Z",
+          "kind": "message",
+          "text": "Read stars.ts"
+        },
+        {
+          "ts": "2025-12-31T23:59:50Z",
+          "kind": "message",
+          "text": "Edited map.ts"
+        },
+        {
+          "ts": "2025-12-31T23:59:55Z",
+          "kind": "message",
+          "text": "Ran unit tests"
+        },
+        {
+          "ts": "2026-01-01T00:00:00Z",
+          "kind": "message",
+          "text": "Tested zoom"
+        }
+      ]
+    },
+    {
+      "id": "demo-Bitbug",
+      "bot": "Starpatch",
+      "provider": "codex",
+      "git_branch": "feat/star-map",
+      "cwd": "/code/starpatch",
+      "depth": 1,
+      "children": [],
+      "started_at": "2025-12-31T23:48:00Z",
+      "last_activity_ms": 1767225600000,
+      "last_activity_at": "2026-01-01T00:00:00Z",
+      "liveness": "live",
+      "state": "working",
+      "status": "working",
+      "current_activity": "Drawing star map",
+      "plain_activity": "Drawing star map",
+      "steps": [
+        {
+          "label": "Read files",
+          "status": "done"
+        },
+        {
+          "label": "Draw map tiles",
+          "status": "current"
+        }
+      ],
+      "tokens": {
+        "source": "rollout",
+        "uncached_input": 2880,
+        "output": 1240,
+        "reasoning": 320,
+        "cached_input": 8200,
+        "new_tokens": 4120,
+        "total": 12320
+      },
+      "recent_log": [
+        {
+          "ts": "2025-12-31T23:59:45Z",
+          "kind": "message",
+          "text": "Read stars.ts"
+        },
+        {
+          "ts": "2025-12-31T23:59:50Z",
+          "kind": "message",
+          "text": "Edited map.ts"
+        },
+        {
+          "ts": "2025-12-31T23:59:55Z",
+          "kind": "message",
+          "text": "Ran unit tests"
+        },
+        {
+          "ts": "2026-01-01T00:00:00Z",
+          "kind": "message",
+          "text": "Tested zoom"
+        }
+      ],
+      "parent_id": "demo-tree",
+      "nickname": "Bitbug",
+      "agent_task": "Tests"
+    },
+    {
+      "id": "demo-Quillbit",
+      "bot": "Starpatch",
+      "provider": "codex",
+      "git_branch": "feat/star-map",
+      "cwd": "/code/starpatch",
+      "depth": 1,
+      "children": [],
+      "started_at": "2025-12-31T23:51:00Z",
+      "last_activity_ms": 1767225600000,
+      "last_activity_at": "2026-01-01T00:00:00Z",
+      "liveness": "live",
+      "state": "working",
+      "status": "working",
+      "current_activity": "Writing a guide",
+      "plain_activity": "Writing a guide",
+      "steps": [
+        {
+          "label": "Read files",
+          "status": "done"
+        },
+        {
+          "label": "Update examples",
+          "status": "current"
+        }
+      ],
+      "tokens": {
+        "source": "rollout",
+        "uncached_input": 2160,
+        "output": 1240,
+        "reasoning": 320,
+        "cached_input": 8200,
+        "new_tokens": 3400,
+        "total": 11600
+      },
+      "recent_log": [
+        {
+          "ts": "2025-12-31T23:59:45Z",
+          "kind": "message",
+          "text": "Read README.md"
+        },
+        {
+          "ts": "2025-12-31T23:59:50Z",
+          "kind": "message",
+          "text": "Edited setup.md"
+        },
+        {
+          "ts": "2025-12-31T23:59:55Z",
+          "kind": "message",
+          "text": "Checked links"
+        },
+        {
+          "ts": "2026-01-01T00:00:00Z",
+          "kind": "message",
+          "text": "Updated examples"
+        }
+      ],
+      "parent_id": "demo-tree",
+      "nickname": "Quillbit",
+      "agent_task": "Docs"
+    },
+    {
+      "id": "demo-retry",
+      "bot": "Starpatch",
+      "provider": "codex",
+      "git_branch": "fix/auto-save",
+      "cwd": "/code/starpatch",
+      "depth": 0,
+      "children": [
+        "demo-Zipzap"
+      ],
+      "started_at": "2025-12-31T23:52:00Z",
+      "last_activity_ms": 1767225600000,
+      "last_activity_at": "2026-01-01T00:00:00Z",
+      "liveness": "live",
+      "state": "working",
+      "status": "working",
+      "current_activity": "Testing saves",
+      "plain_activity": "Testing saves",
+      "steps": [
+        {
+          "label": "Read files",
+          "status": "done"
+        },
+        {
+          "label": "Test auto-save",
+          "status": "current"
+        }
+      ],
+      "tokens": {
+        "source": "rollout",
+        "uncached_input": 1920,
+        "output": 1240,
+        "reasoning": 320,
+        "cached_input": 8200,
+        "new_tokens": 3160,
+        "total": 11360
+      },
+      "recent_log": [
+        {
+          "ts": "2025-12-31T23:59:45Z",
+          "kind": "message",
+          "text": "Read save.ts"
+        },
+        {
+          "ts": "2025-12-31T23:59:50Z",
+          "kind": "message",
+          "text": "Edited backup.ts"
+        },
+        {
+          "ts": "2025-12-31T23:59:55Z",
+          "kind": "message",
+          "text": "Ran save tests"
+        },
+        {
+          "ts": "2026-01-01T00:00:00Z",
+          "kind": "message",
+          "text": "Checked timeouts"
+        }
+      ]
+    },
+    {
+      "id": "demo-Zipzap",
+      "bot": "Starpatch",
+      "provider": "codex",
+      "git_branch": "fix/auto-save",
+      "cwd": "/code/starpatch",
+      "depth": 1,
+      "children": [],
+      "started_at": "2025-12-31T23:55:00Z",
+      "last_activity_ms": 1767225600000,
+      "last_activity_at": "2026-01-01T00:00:00Z",
+      "liveness": "live",
+      "state": "working",
+      "status": "working",
+      "current_activity": "Testing saves",
+      "plain_activity": "Testing saves",
+      "steps": [
+        {
+          "label": "Read files",
+          "status": "done"
+        },
+        {
+          "label": "Test auto-save",
+          "status": "current"
+        }
+      ],
+      "tokens": {
+        "source": "rollout",
+        "uncached_input": 1200,
+        "output": 1240,
+        "reasoning": 320,
+        "cached_input": 8200,
+        "new_tokens": 2440,
+        "total": 10640
+      },
+      "recent_log": [
+        {
+          "ts": "2025-12-31T23:59:45Z",
+          "kind": "message",
+          "text": "Read save.ts"
+        },
+        {
+          "ts": "2025-12-31T23:59:50Z",
+          "kind": "message",
+          "text": "Edited backup.ts"
+        },
+        {
+          "ts": "2025-12-31T23:59:55Z",
+          "kind": "message",
+          "text": "Ran save tests"
+        },
+        {
+          "ts": "2026-01-01T00:00:00Z",
+          "kind": "message",
+          "text": "Checked timeouts"
+        }
+      ],
+      "parent_id": "demo-retry",
+      "nickname": "Zipzap",
+      "agent_task": "Lint"
+    },
+    {
+      "id": "demo-readme",
+      "bot": "Moonkit",
+      "provider": "codex",
+      "git_branch": "docs/readme-refresh",
+      "cwd": "/code/moonkit",
+      "depth": 0,
+      "children": [],
+      "started_at": "2025-12-31T23:46:00Z",
+      "last_activity_ms": 1767225600000,
+      "last_activity_at": "2026-01-01T00:00:00Z",
+      "liveness": "live",
+      "state": "working",
+      "status": "working",
+      "current_activity": "Writing a guide",
+      "plain_activity": "Writing a guide",
+      "steps": [
+        {
+          "label": "Read files",
+          "status": "done"
+        },
+        {
+          "label": "Update examples",
+          "status": "current"
+        }
+      ],
+      "tokens": {
+        "source": "rollout",
+        "uncached_input": 3360,
+        "output": 1240,
+        "reasoning": 320,
+        "cached_input": 8200,
+        "new_tokens": 4600,
+        "total": 12800
+      },
+      "recent_log": [
+        {
+          "ts": "2025-12-31T23:59:45Z",
+          "kind": "message",
+          "text": "Read README.md"
+        },
+        {
+          "ts": "2025-12-31T23:59:50Z",
+          "kind": "message",
+          "text": "Edited setup.md"
+        },
+        {
+          "ts": "2025-12-31T23:59:55Z",
+          "kind": "message",
+          "text": "Checked links"
+        },
+        {
+          "ts": "2026-01-01T00:00:00Z",
+          "kind": "message",
+          "text": "Updated examples"
+        }
+      ]
+    },
+    {
+      "id": "demo-cache",
+      "bot": "Starpatch",
+      "provider": "codex",
+      "git_branch": "feat/cache",
+      "cwd": "/code/starpatch",
+      "depth": 0,
+      "children": [],
+      "started_at": "2025-12-31T23:15:00Z",
+      "last_activity_ms": 1767223620000,
+      "last_activity_at": "2025-12-31T23:27:00Z",
+      "liveness": "inactive",
+      "state": "done",
+      "status": "done",
+      "current_activity": "Finished",
+      "plain_activity": "Finished",
+      "steps": [
+        {
+          "label": "Read files",
+          "status": "done"
+        },
+        {
+          "label": "Draw map tiles",
+          "status": "done"
+        }
+      ],
+      "tokens": {
+        "source": "rollout",
+        "uncached_input": 10800,
+        "output": 1240,
+        "reasoning": 320,
+        "cached_input": 8200,
+        "new_tokens": 12040,
+        "total": 20240
+      },
+      "recent_log": [
+        {
+          "ts": "2025-12-31T23:26:45Z",
+          "kind": "message",
+          "text": "Read stars.ts"
+        },
+        {
+          "ts": "2025-12-31T23:26:50Z",
+          "kind": "message",
+          "text": "Edited map.ts"
+        },
+        {
+          "ts": "2025-12-31T23:26:55Z",
+          "kind": "message",
+          "text": "Ran unit tests"
+        },
+        {
+          "ts": "2025-12-31T23:27:00Z",
+          "kind": "message",
+          "text": "Finished"
+        }
+      ],
+      "ended_at": "2025-12-31T23:27:00Z",
+      "attention": "finished"
+    },
+    {
+      "id": "demo-links",
+      "bot": "Moonkit",
+      "provider": "codex",
+      "git_branch": "docs/links",
+      "cwd": "/code/moonkit",
+      "depth": 0,
+      "children": [],
+      "started_at": "2025-12-31T22:55:00Z",
+      "last_activity_ms": 1767222420000,
+      "last_activity_at": "2025-12-31T23:07:00Z",
+      "liveness": "inactive",
+      "state": "done",
+      "status": "done",
+      "current_activity": "Finished",
+      "plain_activity": "Finished",
+      "steps": [
+        {
+          "label": "Read files",
+          "status": "done"
+        },
+        {
+          "label": "Update examples",
+          "status": "done"
+        }
+      ],
+      "tokens": {
+        "source": "rollout",
+        "uncached_input": 15600,
+        "output": 1240,
+        "reasoning": 320,
+        "cached_input": 8200,
+        "new_tokens": 16840,
+        "total": 25040
+      },
+      "recent_log": [
+        {
+          "ts": "2025-12-31T23:06:45Z",
+          "kind": "message",
+          "text": "Read README.md"
+        },
+        {
+          "ts": "2025-12-31T23:06:50Z",
+          "kind": "message",
+          "text": "Edited setup.md"
+        },
+        {
+          "ts": "2025-12-31T23:06:55Z",
+          "kind": "message",
+          "text": "Checked links"
+        },
+        {
+          "ts": "2025-12-31T23:07:00Z",
+          "kind": "message",
+          "text": "Finished"
+        }
+      ],
+      "ended_at": "2025-12-31T23:07:00Z",
+      "attention": "finished"
+    },
+    {
+      "id": "demo-timeout",
+      "bot": "Garden Planner",
+      "provider": "codex",
+      "git_branch": "plan/spring-beds",
+      "cwd": "/code/garden-planner",
+      "depth": 0,
+      "children": [],
+      "started_at": "2025-12-31T22:40:00Z",
+      "last_activity_ms": 1767221520000,
+      "last_activity_at": "2025-12-31T22:52:00Z",
+      "liveness": "inactive",
+      "state": "done",
+      "status": "done",
+      "current_activity": "Finished",
+      "plain_activity": "Finished",
+      "steps": [
+        {
+          "label": "Review seedlings",
+          "status": "done"
+        },
+        {
+          "label": "Plan spring beds",
+          "status": "done"
+        }
+      ],
+      "tokens": {
+        "source": "rollout",
+        "uncached_input": 19200,
+        "output": 1240,
+        "reasoning": 320,
+        "cached_input": 8200,
+        "new_tokens": 20440,
+        "total": 28640
+      },
+      "recent_log": [
+        {
+          "ts": "2025-12-31T22:51:45Z",
+          "kind": "stargaze",
+          "text": "Reviewed seedlings"
+        },
+        {
+          "ts": "2025-12-31T22:51:50Z",
+          "kind": "message",
+          "text": "Mapped sunny beds"
+        },
+        {
+          "ts": "2025-12-31T22:51:55Z",
+          "kind": "message",
+          "text": "Checked spacing"
+        },
+        {
+          "ts": "2025-12-31T22:52:00Z",
+          "kind": "message",
+          "text": "Finished"
+        }
+      ],
+      "ended_at": "2025-12-31T22:52:00Z",
+      "attention": "finished"
+    }
+  ],
+  "bots": [
+    {
+      "bot": "Starpatch",
+      "agents": 6,
+      "live": 5
+    },
+    {
+      "bot": "Moonkit",
+      "agents": 2,
+      "live": 1
+    },
+    {
+      "bot": "Garden Planner",
+      "agents": 1,
+      "live": 0
+    }
+  ],
+  "counts": {
+    "agents": 9,
+    "threads_total": 9,
+    "live": 6,
+    "recent": 0,
+    "by_state": {
+      "working": 6,
+      "done": 3,
+      "stopped": 0,
+      "idle": 0,
+      "error": 0,
+      "thinking": 0
+    }
+  },
+  "processes": [],
+  "sources": [],
+  "rate_limits": [
+    {
+      "provider": "codex",
+      "observed_at": "2026-01-01T00:00:00Z",
+      "weekly": {
+        "window_minutes": 10080,
+        "used_percent": 34
+      }
+    }
+  ],
+  "future_field": true
+}

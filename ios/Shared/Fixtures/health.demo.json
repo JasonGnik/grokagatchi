@@ -1,0 +1,8 @@
+{
+  "ok": true,
+  "db_readable": true,
+  "sessions_dir": true,
+  "process_scan": true,
+  "now_ms": 1767225600000,
+  "version": "0.1.0"
+}
