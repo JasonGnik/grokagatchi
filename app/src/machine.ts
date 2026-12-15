@@ -7,13 +7,8 @@
 
 import { gridFor, pageCount, sheetOf } from "./layout";
 
-import { FRIENDS_ENABLED, FRIENDS_LOG_PAGE } from "./friends";
-
-export const PAGE_ORDER: readonly Page[] = FRIENDS_ENABLED
-  ? ["main", "sleeping", FRIENDS_LOG_PAGE, "friends", "settings"]
-  : ["main", "sleeping", "friends", "settings"];
-
-export type Page = "main" | "sleeping" | typeof FRIENDS_LOG_PAGE | "friends" | "settings";
+export const PAGE_ORDER = ["main", "sleeping", "friends", "settings"] as const;
+export type Page = (typeof PAGE_ORDER)[number];
 
 export const SCALE_MIN = 0.6;
 export const SCALE_MAX = 2;
@@ -142,7 +137,6 @@ function go(page: Page, index = 0): Step {
 /** Back one level. The activity returns to its bot, a bot returns to its grid, any other page returns to Main. */
 export function goBack(device: Device): Device {
   if (device.notice) return { ...device, notice: null };
-  if (device.page === FRIENDS_LOG_PAGE) return freshDevice("main", 0);
   if (device.log) return { ...device, log: null, logPage: 0 };
   if (device.panel === "stats") return { ...device, panel: "agent" };
   if (device.panel === "agent") return { ...device, helper: undefined, panel: device.fromHistory ? "history" : undefined, offset: 0 };
@@ -174,7 +168,6 @@ export function selectionHint(device: Device, ctx: ActionContext): string {
 }
 
 function openVerb(device: Device, ctx: ActionContext): string {
-  if (device.page === FRIENDS_LOG_PAGE) return "back to Main";
   if (device.notice) return "";
   if (device.page === "friends") return "";
   if (device.page === "settings") {
@@ -249,7 +242,7 @@ function turn(device: Device, ctx: ActionContext): Step {
 }
 
 function openSelection(device: Device, ctx: ActionContext): Step {
-  if (device.log || device.page === FRIENDS_LOG_PAGE) return noop(device);
+  if (device.log) return noop(device);
   if (device.notice) return noop(device);
   if (device.panel === "stats") return done(goBack(device));
   if (device.drill) {

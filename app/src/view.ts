@@ -1,7 +1,7 @@
 // The LCD. It renders a snapshot. It does not read provider events.
 // A missing field is left out. Nothing on this screen is invented to fill a gap.
 import type { Device } from "./machine";
-import { PAGE_ORDER, selectionHint, type ActionContext } from "./machine";
+import { device, PAGE_ORDER, selectionHint, type ActionContext } from "./machine";
 import { gridFor, pageCount, sheetOf } from "./layout";
 import {
   bots, shortBranch, isLiveSession,
@@ -117,7 +117,6 @@ export function settingsIds(snap: FeedSnapshot | undefined): string[] {
 
 export function idsFor(snap: FeedSnapshot | undefined, device: Device, _appearance: LocalSettings): string[] {
   if (device.page === "settings") return settingsIds(snap);
-  if (device.page === "log") return snap?.summary?.agents.map(a => a.id) ?? [];
   if (!snap?.summary || device.page === "friends") return [];
   const { awake, asleep } = splitBots(snap.summary);
   if (device.drill || device.page === "main") return awake.map((bot) => preview(bot).id);
@@ -295,9 +294,11 @@ const PROVIDER_META: Record<Provider, { label: string; icon: string }> = {
 function providerTip(row: ProviderUsage): string {
   const label = PROVIDER_META[row.provider].label;
 
+  const last = row.provider === "codex" && row.observedAtMs != null ? `\nlast reading ${ctWhen(row.observedAtMs)}` : "";
+  if (row.state === "reset") return `${label} - usage reset, no new reading yet${last}`;
   if (row.leftPercent == null) return `${label} - No limit reported`;
-  const reset = row.resetsAtMs ? `\nresets ${ctWhen(row.resetsAtMs).replace(" CT", "")}` : "";
-  return `${label} - ${row.leftPercent}% left this week${reset}`;
+  const reset = row.resetsAtMs ? `\nresets ${ctWhen(row.resetsAtMs)}` : "";
+  return `${label} - ${row.leftPercent}% left this week${reset}${last}`;
 }
 
 function providerChip(row: ProviderUsage, tipShift: number): string {
@@ -315,12 +316,12 @@ function providerChip(row: ProviderUsage, tipShift: number): string {
   return `<button type="button" class="u-chip${low ? " low" : ""}${known ? "" : " no-limit"}${bare ? " bare" : ""}" style="${style}" aria-label="${esc(tip)}" data-tauri-drag-region="false">${ring}<span class="u-icon">${meta.icon}</span><span class="u-tip">${esc(tip)}</span></button>`;
 }
 
-function usageRings(snap: FeedSnapshot): string {
+function usageRings(snap: FeedSnapshot, now: number): string {
   if (!snap.summary) return "";
-  const rows = providerUsage(snap.summary);
+  const rows = providerUsage(snap.summary, now);
   const cursor = snap.summary.agents.some((agent) => providerOf(agent) === "grok" && agent.source === "cloud");
   const shown = rows
-    .filter((row) => !cursor || row.provider === "grok" || row.leftPercent != null)
+    .filter((row) => !cursor || row.provider === "grok" || row.state !== "none")
     .map((row) => row.provider === "grok" ? { ...row, leftPercent: null } : row);
   if (!shown.length) return "";
   return `<span class="u-cluster">${shown.map((row, index) => providerChip(row, (shown.length - index - 1) * 26)).join("")}</span>`;
@@ -341,9 +342,9 @@ function footer(hint: string, page: (typeof PAGE_ORDER)[number] | "bot"): string
 
 
 
-function header(title: string, snap: FeedSnapshot, mid = ""): string {
+function header(title: string, snap: FeedSnapshot, now: number, mid = ""): string {
   const tag = snap.demo ? '<button class="demo-tag" data-act="demo" title="Exit Demo">DEMO ×</button>' : snap.reconnecting ? `<span class="re" data-k="re">reconnecting…</span>` : "";
-  return `<div class="v-hd"><span class="v-t">${esc(title)}</span>${mid}${tag || usageRings(snap)}</div>`;
+  return `<div class="v-hd"><span class="v-t">${esc(title)}</span>${mid}${tag || usageRings(snap, now)}</div>`;
 }
 
 function pips(steps: { status: string }[]): string {
@@ -444,7 +445,7 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode:
     return {
       mode: "v empty",
       sections: {
-        head: header("WORKING 0", snap),
+        head: header("WORKING 0", snap, input.now),
         scene:
           `<div class="vemp">${pets ? `<div class="slp">${pets}<i class="zz z1">z</i><i class="zz z2">z</i></div>` : ""}` +
           `<div class="t1">${outsideWindow ? "No recent sessions" : "No bots working right now"}</div>` +
@@ -458,7 +459,7 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode:
   const size = grid.pageSize;
   const shown = awake.length >= 10 ? awake.slice(sheet * size, sheet * size + size) : awake;
   const sections: Sections = {
-    head: header(`WORKING · ${working} bot${working === 1 ? "" : "s"}`, snap, awake.length >= 10 ? pager(input.device.index, awake.length) : ""),
+    head: header(`WORKING · ${working} bot${working === 1 ? "" : "s"}`, snap, input.now, awake.length >= 10 ? pager(input.device.index, awake.length) : ""),
   };
   shown.forEach((bot, i) => {
     const global = sheet * size + i;
@@ -673,7 +674,7 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
   while (end < blocks.length && used + blocks[end].height <= budget) used += blocks[end++].height;
   const empty = history ? '<div class="resting">No past sessions yet</div>' : '<div class="resting">No live sessions<br>NEXT for history</div>';
   const body = `<div class="bp ag-body" style="--c:${sprite.color}">${top}<div class="branches">${blocks.slice(start, end).map(b => b.html).join("") || empty}</div></div>`;
-  return { mode: "v bot", sections: { head: header(history ? "HISTORY" : "BOT", snap, live + nav), body, foot: footer(hint, "bot") } };
+  return { mode: "v bot", sections: { head: header(history ? "HISTORY" : "BOT", snap, input.now, live + nav), body, foot: footer(hint, "bot") } };
 }
 
 function detailLines(session: Session, input: ScreenInput) {
@@ -735,7 +736,7 @@ function agentView(snap: FeedSnapshot, session: Session, input: ScreenInput, hin
     content = `${step}<div class="detail-lines">${lines.slice(offset, offset + cap).join("")}</div>`;
   }
   const body = `<div class="bp ag-body agent" data-agent="${esc(run.id)}" style="--c:${spriteByKey(defaultCharacter(run.id))!.color}">${title}${content}</div>`;
-  return { mode: "v bot", sections: { head: header(stats ? "STATS" : "AGENT", snap, nav), body, foot: footer(hint, "bot") } };
+  return { mode: "v bot", sections: { head: header(stats ? "STATS" : "AGENT", snap, input.now, nav), body, foot: footer(hint, "bot") } };
 }
 
 function statsBody(run: Agent) {
@@ -826,7 +827,7 @@ function logView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
     `<div class="lg-sub${status.cls ? ` ${status.cls}` : ""}">${esc(status.text)}</div>` +
     `<div class="lg-list">${rows}</div></div>`;
   const mid = !input.wide && pages > 1 ? logPager(page, pages) : "";
-  return { mode: "v vlog", sections: { head: header("LOG", snap, mid), body, foot: footer(hint, input.device.page === "log" ? "log" : "bot") } };
+  return { mode: "v vlog", sections: { head: header("LOG", snap, input.now, mid), body, foot: footer(hint, "bot") } };
 }
 
 function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
@@ -851,7 +852,7 @@ function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
   return {
     mode: "v sleeping",
     sections: {
-      head: header(`SLEEPING ${asleep.length}`, snap),
+      head: header(`SLEEPING ${asleep.length}`, snap, input.now),
       body:
         `<div class="cots">${cots || `<div class="t2">Nobody is sleeping.</div>`}</div>` +
         `<div class="wake">Wakes on a new task, error or needs-you</div>`,
@@ -860,12 +861,12 @@ function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
   };
 }
 
-function friendsView(snap: FeedSnapshot, hint: string): { mode: string; sections: Sections } {
+function friendsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
   const body = `<div class="soon"><div class="t1">Friends are coming soon.</div></div>`;
   return {
     mode: "v friends",
     sections: {
-      head: header("FRIENDS", snap),
+      head: header("FRIENDS", snap, input.now),
       body,
       foot: footer(hint, "friends"),
     },
@@ -912,7 +913,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
   return {
     mode: "v settings",
     sections: {
-      head: header("SETTINGS", snap),
+      head: header("SETTINGS", snap, input.now),
       body:
         `<div class="set-body">` +
         `<div class="vsl"><span>SHELL</span></div><div class="vtiles${index === 0 ? " sel" : ""}">${tiles}</div>` +
@@ -925,6 +926,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
 }
 
 export function deviceView(snap: FeedSnapshot, input: ScreenInput): { mode: string; sections: Sections } {
+  if (!PAGE_ORDER.includes(input.device.page)) input = { ...input, device: device() };
   const social = snap.demo ? undefined : input.social;
   if (social && (input.device.page === "friends" || social.received)) {
     const { head, body, hint } = socialView(social);
@@ -934,16 +936,11 @@ export function deviceView(snap: FeedSnapshot, input: ScreenInput): { mode: stri
   const hint = sharing && social ? social.message || (social.me ? "Toggle sharing" : "Sign in")
     : selectionHint(input.device, controlContext(snap, input));
   if (input.device.page === "settings") return settingsView(snap, input, hint);
-  if (input.device.page === "friends") return friendsView(snap, hint);
+  if (input.device.page === "friends") return friendsView(snap, input, hint);
   const summary = snap.summary;
   if (input.device.log && summary) {
     const agent = summary.agents.find((item) => item.id === input.device.log);
     if (agent) return logView(snap, agent, input, hint);
-  }
-  if (input.device.page === "log") {
-    const agent = summary?.agents[0];
-    if (agent) return logView(snap, agent, input, hint);
-    return { mode: "v empty", sections: { head: header("LOG", snap), body: '<div class="soon">No activity yet.</div>', foot: footer(hint, "log") } };
   }
   if (input.device.drill && summary) {
     const bot = bots(summary).find(item => item.bot === input.device.bot);
@@ -956,7 +953,7 @@ export function deviceView(snap: FeedSnapshot, input: ScreenInput): { mode: stri
     }
   }
   if (input.device.page === "sleeping" && summary) return sleepingView(snap, input, hint);
-  if (!summary) return { mode: "v empty", sections: { head: header("WORKING", snap), foot: footer(hint, "main") } };
+  if (!summary) return { mode: "v empty", sections: { head: header("WORKING", snap, input.now), foot: footer(hint, "main") } };
   return mainView(snap, input, hint);
 }
 

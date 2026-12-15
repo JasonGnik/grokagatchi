@@ -1,7 +1,7 @@
 // Pure derivations from the typed feed. No DOM, no IPC.
 import { spriteFor, type Sprite } from "./sprites";
 
-import type { Agent, AgentState, Provider, Summary } from "./types.gen";
+import type { Agent, AgentState, Provider, RateLimits, Summary } from "./types.gen";
 
 /** Mirrors `feed::ServerLink` in src-tauri/src/feed.rs. */
 export interface ServerLink {
@@ -85,17 +85,21 @@ export function preview(bot: BotView, freshest = false): Agent {
   }, sessions[0].run);
 }
 
-export interface Limit {
-  provider: Provider;
-  percent: number | null;
+interface Reading {
+  state: "none" | "live" | "reset";
+  observedAtMs: number | null;
   resetsAtMs: number | null;
 }
 
-export interface ProviderUsage {
+export interface Limit extends Reading {
+  provider: Provider;
+  percent: number | null;
+}
+
+export interface ProviderUsage extends Reading {
   provider: Provider;
   usedPercent: number | null;
   leftPercent: number | null;
-  resetsAtMs: number | null;
 }
 
 const PROVIDER_ORDER: Provider[] = ["codex", "grok", "claude", "gemini", "opencode"];
@@ -207,39 +211,44 @@ export function onTask(started: string | undefined, now: number): number | null 
   return Math.max(0, Math.floor((now - at) / 60000));
 }
 
-/** One row per provider that recorded a limit window. No row means the tool did not record one. */
-export function limits(s: Summary): Limit[] {
-  const rows = s.rate_limits ?? [];
-  const recorded = rows.flatMap((rl) => {
-    if (!rl.weekly) return [];
-    return [{
-      provider: rl.provider,
-      percent: rl.weekly.used_percent,
-      resetsAtMs: rl.weekly.resets_at ? rl.weekly.resets_at.epoch * 1000 : null,
-    }];
-  });
-  if (recorded.length || rows.length) return recorded;
-  if (s.weekly_limit_percent == null && !s.weekly_reset_at) return [];
-  return [{
-    provider: "codex",
-    percent: s.weekly_limit_percent ?? null,
-    resetsAtMs: s.weekly_reset_at ? s.weekly_reset_at.epoch * 1000 : null,
-  }];
+/** Pick the newest observation before expiring it, including on older feeds. */
+export function limits(s: Summary, now = Date.now()): Limit[] {
+  const latest = new Map<Provider, RateLimits>();
+  for (const row of s.rate_limits ?? []) {
+    const prior = latest.get(row.provider);
+    if (!prior || Date.parse(row.observed_at) >= Date.parse(prior.observed_at)) latest.set(row.provider, row);
+  }
+  function reading(provider: Provider, percent: number | null, epoch?: number, observed?: string): Limit {
+    const at = Date.parse(observed ?? "");
+    const observedAtMs = Number.isFinite(at) ? at : null;
+    const resetsAtMs = epoch == null ? null : epoch * 1000;
+    if (percent != null && (resetsAtMs == null || resetsAtMs > now)) {
+      return { provider, state: "live", percent, resetsAtMs, observedAtMs };
+    }
+    // The server retains the Codex observation after clearing its elapsed window.
+    const reset = provider === "codex" && (observedAtMs != null || resetsAtMs != null);
+    return { provider, state: reset ? "reset" : "none", percent: null, resetsAtMs: null, observedAtMs };
+  }
+  if (!latest.size && s.weekly_limit_percent != null) {
+    return [reading("codex", s.weekly_limit_percent, s.weekly_reset_at?.epoch)];
+  }
+  return [...latest.values()].map(row =>
+    reading(row.provider, row.weekly?.used_percent ?? null, row.weekly?.resets_at?.epoch, row.observed_at));
 }
 
-/** Providers that have run code, with real limits only when the feed recorded one. */
-export function providerUsage(s: Summary): ProviderUsage[] {
-  const ran = new Set<Provider>();
-  for (const agent of s.agents) ran.add(providerOf(agent));
-  const byProvider = new Map<Provider, Limit>();
-  for (const row of limits(s)) byProvider.set(row.provider, row);
-  return PROVIDER_ORDER.filter((provider) => ran.has(provider)).map((provider) => {
+export function providerUsage(s: Summary, now = Date.now()): ProviderUsage[] {
+  const ran = new Set(s.agents.map(providerOf));
+  const byProvider = new Map(limits(s, now).map(row => [row.provider, row]));
+  if (byProvider.has("codex")) ran.add("codex");
+  return PROVIDER_ORDER.filter(provider => ran.has(provider)).map(provider => {
     const row = byProvider.get(provider);
-    const used = typeof row?.percent === "number" ? Math.max(0, Math.min(100, Math.round(row.percent))) : null;
+    const used = row?.percent == null ? null : Math.max(0, Math.min(100, Math.round(row.percent)));
     return {
       provider,
+      state: row?.state ?? "none",
+      observedAtMs: row?.observedAtMs ?? null,
       usedPercent: used,
-      leftPercent: used == null ? null : Math.max(0, 100 - used),
+      leftPercent: used == null ? null : 100 - used,
       resetsAtMs: row?.resetsAtMs ?? null,
     };
   });

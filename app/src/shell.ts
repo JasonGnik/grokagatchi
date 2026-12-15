@@ -4,7 +4,7 @@
 // The charm drawing itself stays 72×92.
 import { character, visualOf } from "./states";
 import { characterKey, spriteByKey, spriteFor, type Sprite } from "./sprites";
-import { alertKind, isBusy, preview, splitBots, type FeedSnapshot } from "./model";
+import { alertKind, isBusy, preview, providerUsage, splitBots, type FeedSnapshot } from "./model";
 import type { AgentState } from "./types.gen";
 
 export interface ShellTokens {
@@ -351,7 +351,7 @@ export function busiest(snap: FeedSnapshot | undefined, characters: Record<strin
   const leads = awake.map(bot => preview(bot, true));
   const face = leads.sort((a, b) => Number(isBusy(b)) - Number(isBusy(a)) || b.last_activity_ms - a.last_activity_ms)[0]
     ?? (asleep.length ? preview(asleep[0]) : undefined);
-  const used = summary.weekly_limit_percent;
+  const codex = providerUsage(summary, now).find(row => row.provider === "codex");
   const key = face ? characterKey(face.bot, characters) : "";
   const base = (key && spriteByKey(key)) || spriteFor("Grokagatchi");
   return {
@@ -359,7 +359,7 @@ export function busiest(snap: FeedSnapshot | undefined, characters: Record<strin
     state: face ? visualOf(face, now) : "idle",
     count: working,
     sleeping: asleep.length,
-    left: used == null ? null : Math.round(100 - used),
+    left: codex?.leftPercent ?? null,
     needsYou: leads.filter(agent => alertKind(agent) === "needs_you").length,
     errors: leads.filter(agent => alertKind(agent) === "error").length,
   };
