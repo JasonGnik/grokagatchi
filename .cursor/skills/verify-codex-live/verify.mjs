@@ -303,6 +303,9 @@ async function assertGeometry(page) {
     const lcdRect = lcd?.getBoundingClientRect();
     const shellRect = shell?.getBoundingClientRect();
 
+    for (const label of document.querySelectorAll("#app.bot.glance .v-hd :is(.v-t, .live-count, .live-pill)")) {
+      if (label.scrollWidth > label.clientWidth) out.push("clipped header " + nameOf(label));
+    }
     const textBoxes = [];
     const walker = document.createTreeWalker(document.querySelector("#app") || document.body, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
@@ -1071,8 +1074,9 @@ async function checkOverview(ctx, screen) {
       await tile.locator(".age", { hasText: /^1m$/ }).waitFor({ timeout: 2500 });
       await page.clock.setFixedTime(new Date());
       await tile.click();
-      if (await page.locator(".live-count").innerText() !== "4 live sessions" ||
+      if (await page.locator(".live-count").innerText() !== "4 live" ||
           await page.locator(".live-pill").innerText() !== "6 helpers") throw new Error("session or helper count");
+      if (await page.locator(".ag-row.sel .sentence").innerText() !== "Reviewing changes") throw new Error("missing session action");
       const sessions = new Set();
       for (let i = 0; i < 4; i++) {
         const selected = page.locator(".ag-row.sel");
@@ -1087,7 +1091,7 @@ async function checkOverview(ctx, screen) {
       await tile.click();
       const pill = await page.locator(".live-pill").innerText();
       const sessions = await page.locator(".live-count").innerText();
-      if (sessions !== "4 live sessions" || pill !== "6 helpers") throw new Error(`${sessions} · ${pill}`);
+      if (sessions !== "4 live" || pill !== "6 helpers") throw new Error(`${sessions} · ${pill}`);
       const first = page.locator(".ag-row.sel");
       if (await first.getAttribute("data-id") !== "session-0" || await first.locator(".hr").count() !== 4 ||
           !/Bitbug · Providers[\s\S]*Quillbit · Drafts[\s\S]*Zipzap · Forms[\s\S]*Tickbit · Checks/.test(await first.innerText())) throw new Error(await first.innerText());
@@ -1107,10 +1111,10 @@ async function checkOverview(ctx, screen) {
       }
       if (screen === "history") {
         await next();
-        if (await page.locator(".v-t").innerText() !== "HISTORY" || await page.locator(".live-pill").innerText() !== "5 total") throw new Error("missing full history");
+        if (await page.locator(".v-t").innerText() !== "HISTORY" || await page.locator(".live-pill").innerText() !== "5 past") throw new Error("missing full history");
         if (!await page.locator('[data-id="session-4"] .end-mark').isVisible()) throw new Error("finished session missing");
         await page.locator(".hit[data-act=back]").click();
-        if (await page.locator(".v-t").innerText() !== "BOT") throw new Error("History back failed");
+        if (await page.locator(".live-count").innerText() !== "4 live") throw new Error("History back failed");
         await next();
       }
       if (screen === "agent") {
@@ -1141,6 +1145,9 @@ async function checkOverview(ctx, screen) {
       await castOverview(ctx, 1);
       await tile.locator(".goal", { hasText: "auth-retry" }).waitFor({ timeout: 3000 });
       if (!/Reviewing changes/.test(await tile.innerText())) throw new Error("stale session action");
+      await tile.click();
+      if (await page.locator('.ag-row[data-id="session-1"] .sentence').innerText() !== "Reviewing changes") throw new Error("stale session action");
+      await page.locator(".hit[data-act=home]").click();
       await fetch(`${ctx.instance.serverUrl}/cast`, { method: "POST", body: JSON.stringify({ count: 9 }) });
       await page.locator(".v-pg", { hasText: "1/3" }).waitFor();
       await openHomeRow(page, "Docs Bot");
@@ -1154,7 +1161,8 @@ async function checkOverview(ctx, screen) {
       await assertGeometry(page);
       await capture(page, evidence, "overview-nine");
       await docs.click();
-      if (await page.locator(".live-count").innerText() !== "1 live session" || await page.locator(".live-pill").innerText() !== "1 helper" ||
+      if (await page.locator(".ag-row.sel .sentence").innerText() !== "Editing a file") throw new Error("Docs activity");
+      if (await page.locator(".live-count").innerText() !== "1 live" || await page.locator(".live-pill").innerText() !== "1 helper" ||
           await page.locator(".hr").count() !== 1) throw new Error("Docs tree counts");
     }
     return "four live sessions and six live sidekicks · " + screen;
@@ -1712,7 +1720,8 @@ async function checkProviders(ctx) {
   for (const word of ["DATA TOOLS", "CLAUDE", "GEMINI"]) {
     if (main.toUpperCase().includes(word)) throw new Error(`main shows ${word}`);
   }
-  if (!await ctx.page.locator('.vtl[data-bot="Api Server"] .goal').isVisible()) throw new Error(main);
+  if (!main.includes("API SERVER") && !main.includes("Api Server")) throw new Error(main);
+  if (main.includes("Finished:")) throw new Error(main);
   await ctx.page.locator(".hit[data-act=page]").click();
   const nap = await ctx.page.locator(".lcd").innerText();
   if (!nap.toUpperCase().includes("SLEEPING")) throw new Error(nap);
@@ -2202,9 +2211,14 @@ async function checkDeviceNap(ctx) {
 }
 
 async function checkDeviceActivity(ctx) {
-  const text = await ctx.page.locator("[data-bot='Web App']").innerText();
+  const tile = ctx.page.locator("[data-bot='Web App']");
+  const text = await tile.innerText();
   if (!text.includes("Running tests")) throw new Error(text);
   if (text.toLowerCase().includes("cargo")) throw new Error(text);
+  await tile.click();
+  const detail = await ctx.page.locator(".ag-row.sel").innerText();
+  if (!detail.includes("Running tests") || /cargo/i.test(detail)) throw new Error(detail);
+  await ctx.page.locator(".hit[data-act=home]").click();
   return text.trim();
 }
 
@@ -2240,6 +2254,10 @@ async function checkDeviceStuck(ctx) {
   const stale = ctx.page.locator(".vtl.stale[data-bot='Mail Client']");
   if (!await stale.locator(".st-worried .ew").isVisible() || !await stale.locator(".warn").isVisible() ||
       !(await stale.innerText()).includes("Login failed on the CRM")) throw new Error("missing stale warning");
+  await stale.click();
+  await ctx.page.locator(".live-pill").click();
+  if (await ctx.page.locator(".ag-row.sel .sentence").innerText() !== "Login failed on the CRM") throw new Error("missing error reason");
+  await ctx.page.locator(".hit[data-act=home]").click();
   return "Waiting overrides age and Mail Client is worried";
 }
 
@@ -3604,7 +3622,8 @@ async function checkCloudActiveNap(ctx) {
   }
   await openCloudBot(ctx.page, "Grokagatchi");
   const tree = await ctx.page.locator(".lcd").innerText();
-  if (!tree.includes("2 live sessions") || !tree.includes("0 helpers") || await ctx.page.locator(".hr, .tok").count()) throw new Error(tree);
+  if (await ctx.page.locator(".live-count").innerText() !== "2 live" ||
+      await ctx.page.locator(".live-pill").innerText() !== "0 helpers" || await ctx.page.locator(".hr, .tok").count()) throw new Error(tree);
   await ctx.page.locator('.ag-row[data-id="grok:bc-working"] .run-title').click();
   const detail = await ctx.page.locator(".agent").innerText();
   await openStats(ctx.page);
@@ -3751,7 +3770,7 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems, agen
       ["working", "thinking"].includes(a.state) || (a.liveness === "live" && !a.ended_at && a.state !== "done")
     )).map(a => a.id));
     const pastCount = expected.size - liveIds.size;
-    if (await page.locator(".live-pill").innerText() !== pastCount + " total") problems.push("incorrect history count");
+    if (await page.locator(".live-pill").innerText() !== pastCount + " past") problems.push("incorrect history count");
     await geometryAt(page, `${label} bot ${b} history`, problems);
     const rows = Math.max(expected.size, await page.locator(".ag-row").count(), 1);
     if (!expected.size || (sample.startsWith("messy-real") && expected.size < 6)) problems.push(`[${label}] missing expected agents`);
@@ -3992,12 +4011,14 @@ async function checkGlance({ page, evidence, instance }, scenario) {
       await shot("tree");
     } else if (scenario === "detail") {
       const garden = await open("garden");
+      await expectText(garden.locator(".sentence"), "Found 2 failing checks");
       await expectText(garden.locator(".age").first(), "Last update 6 min ago");
       await expectText(garden.locator(".progress"), "2 of 4 helpers done");
       if ((await garden.locator(".block-label").allTextContents()).join() !== "GOAL,NOW,PROGRESS,RECENT" ||
           !(await garden.locator(".event").last().innerText()).includes("Found 2 failing checks")) throw new Error(await garden.innerText());
       await shot("helpers");
       const pet = await open("pet");
+      await expectText(pet.locator(".sentence"), "Found 3 broken buttons");
       await expectText(pet.locator(".half"), "About halfway");
       await expectText(pet.locator(".progress"), "3 of 6");
       await shot("steps");

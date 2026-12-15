@@ -86,8 +86,7 @@ export function settingsIds(snap: FeedSnapshot | undefined): string[] {
 export function idsFor(snap: FeedSnapshot | undefined, device: Device, _appearance: LocalSettings, now = Date.now()): string[] {
   if (device.page === "settings") return settingsIds(snap);
   if (!snap?.summary || device.page === "friends") return [];
-  const { rows, asleep, lastResult } = homeBots(snap.summary, now);
-  if (device.page === "main" && lastResult) return [lastResult.id];
+  const { rows, asleep } = homeBots(snap.summary, now);
   if (device.drill || device.page === "main") return rows.map(({ run }) => run.id);
   return asleep.map((bot) => preview(bot).id);
 }
@@ -255,7 +254,7 @@ function footer(hint: string, page: (typeof PAGE_ORDER)[number] | "bot", pages =
 
 function header(title: string, snap: FeedSnapshot, now: number, mid = ""): string {
   const tag = snap.demo ? '<button class="demo-tag" data-act="demo" title="Exit Demo">DEMO ×</button>' : snap.reconnecting ? `<span class="re" data-k="re">reconnecting…</span>` : "";
-  return `<div class="v-hd"><span class="v-t">${esc(title)}</span>${mid}${tag || usageRings(snap, now)}</div>`;
+  return `<div class="v-hd">${title ? `<span class="v-t">${esc(title)}</span>` : ""}${mid}${tag || usageRings(snap, now)}</div>`;
 }
 
 const glyphs = {
@@ -318,7 +317,7 @@ function pager(index: number, count: number): string {
   );
 }
 
-function homeRow(bot: BotView, run: Agent, input: ScreenInput, selected: boolean, showBar = true) {
+function homeRow(bot: BotView, run: Agent, input: ScreenInput, selected: boolean, showBar: boolean) {
   const g = glance(run, input.now);
   const sprite = face(bot, input.appearance.characters);
   return `<button class="vtl ${tone(run)} ${g.kind}${selected ? " sel" : ""}" data-id="${esc(run.id)}" data-bot="${esc(bot.bot)}" title="${esc(bot.bot)}">
@@ -328,27 +327,26 @@ function homeRow(bot: BotView, run: Agent, input: ScreenInput, selected: boolean
 
 function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
   const summary = snap.summary!;
-  const { rows: awake, asleep, title, lastResult } = homeBots(summary, input.now);
+  const { rows: awake, asleep, title } = homeBots(summary, input.now);
   if (!awake.length) {
     const indexed = summary.counts.threads_total;
     const outsideWindow = !summary.agents.length && indexed > 0;
     const last = asleep[0];
     const ago = last ? onTask(preview(last).last_activity_at, input.now) : null;
     const lastLabel = last ? `Last: ${esc(last.bot)}${ago != null ? `, ${idleAgo(ago)}` : ""}` : "";
-    const lastLink = lastResult && last ? homeRow(last, lastResult, input, true) : "";
     const pets = asleep
       .slice(0, 5)
       .map((bot) => character(face(bot, input.appearance.characters), 24, "done", "", false))
       .join("");
     return {
-      mode: lastLink ? "v empty glance" : "v empty",
+      mode: "v empty",
       sections: {
         head: header("WORKING 0", snap, input.now),
         scene:
           `<div class="vemp">${pets ? `<div class="slp">${pets}<i class="zz z1">z</i><i class="zz z2">z</i></div>` : ""}` +
           `<div class="t1">${outsideWindow ? "No recent sessions" : "No bots working right now"}</div>` +
           `<div class="t2">${outsideWindow ? `${indexed} indexed` : `${asleep.length} sleeping`}</div>` +
-          `${last ? `<div class="t2">${lastLabel}</div>` : ""}${lastLink}</div>`,
+          `${last ? `<div class="t2">${lastLabel}</div>` : ""}</div>`,
         foot: footer(hint, "main"),
       },
     };
@@ -528,8 +526,8 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
   const history = device.panel === "history";
   const rows = listRows(bot, device);
   const selected = rows[device.row]?.run ?? preview(bot);
-  const live = history ? "" : `<span class="live-count one">${rows.length} live session${rows.length === 1 ? "" : "s"}</span>`;
-  const pill = history ? `${rows.length} total` : `${bot.live.subagents} helper${bot.live.subagents === 1 ? "" : "s"}`;
+  const live = history ? "" : `<span class="live-count one">${rows.length} live</span>`;
+  const pill = history ? `${rows.length} past` : `${bot.live.subagents} helper${bot.live.subagents === 1 ? "" : "s"}`;
   const nav = arrows(device.row, rows.length);
   const top = botHeader(selected, glance(selected, now), input, nav, "open");
   const blocks = rows.map(({ run, descendants }, index) => {
@@ -554,7 +552,7 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
   while (end < blocks.length && used + blocks[end].height <= budget) used += blocks[end++].height;
   const empty = history ? '<div class="resting">No past sessions yet</div>' : '<div class="resting">No live sessions<br>NEXT for history</div>';
   const body = `<div class="bp">${top}<div class="branches">${blocks.slice(start, end).map(b => b.html).join("") || empty}</div></div>`;
-  return { mode: "v bot glance", sections: { head: header(history ? "HISTORY" : "BOT", snap, now,
+  return { mode: "v bot glance", sections: { head: header(history ? "HISTORY" : "", snap, now,
     live + `<button class="live-pill one" data-act="page">${pill}</button>`), body, foot: footer(hint, "bot") } };
 }
 

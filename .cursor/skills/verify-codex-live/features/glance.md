@@ -1,6 +1,6 @@
 # Glance status
 
-Home shows four bots per page. Each row shows a goal, a current sentence with its age, and one progress indicator. Opening a bot reveals sessions and helpers. Opening a session reveals recent actions.
+Home shows four bots per page. Each row shows a goal, a current sentence with its age, and one progress indicator. Empty Home keeps the last bot’s name and age. Opening a bot reveals sessions, notes, results and helpers. Opening a session reveals recent actions.
 
 ## Sub-features
 

@@ -69,6 +69,7 @@ test("Home pages and Enter use the same ordering and never open a log", () => {
   assert.equal(html().match(/class="pips"/g).length, 1);
   assert.doesNotMatch(html(), /About halfway|Button too small|Started 4 helpers|class="lg"/);
   press("down"); press("open"); press("open");
+  assert.match(html(), /Found 3 broken buttons/);
   assert.match(html(), /About halfway/);
   assert.match(html(), /Button too small/);
   press("home"); press("page");
@@ -98,6 +99,7 @@ test("recent outcomes open in History and Back returns to the same Home page", (
   const press = key => { input.device = applyControl(input.device, key, controlContext(snap, input)).device; };
   press("page"); press("open");
   assert.equal(input.device.panel, "history");
+  assert.match(deviceView(snap, input).sections.body, /Finished: Gift notes now show on receipts/);
   press("open");
   assert.equal(input.device.selected, "gift");
   assert.match(deviceView(snap, input).sections.body, /Done 12 min ago/);
@@ -157,16 +159,24 @@ test("recent local outcomes sleep at 24 hours and ages use whole days", () => {
   const ended = Date.parse(gift.ended_at);
   assert.deepEqual(homeBots(feed.summary, ended + day - 1).rows.map(row => row.run.id), ["gift"]);
   assert.equal(glance(gift, ended + day).age, "Done 1 day ago");
-  const input = { now: ended + 10 * day, device: device(), appearance: { characters: {} }, acked: new Set() };
+});
+
+test("empty Home names the last bot and age without any bot output", () => {
+  const agents = [run("gift"), run("sync")].map(agent => ({
+    ...agent, note: { text: "Private note " + agent.id, at_ms: agent.last_activity_ms },
+  }));
+  const feed = { summary: { ...snap.summary, agents } };
+  const input = { now: now + 10 * 86400000, device: device(), appearance: { characters: {} }, acked: new Set() };
   const home = homeBots(feed.summary, input.now);
   assert.equal(home.rows.length, 0);
   assert.equal(home.asleep.length, 2);
   const { sections } = deviceView(feed, input);
   assert.match(sections.scene, /No bots working right now/);
-  assert.match(sections.scene, /Done 10 days ago/);
+  assert.match(sections.scene, /Last: Gift Shop, 10d ago/);
+  assert.doesNotMatch(Object.values(sections).join(""), /Finished:|Gift notes|Private note|Save failed|Done 10 days ago/);
   const ctx = controlContext(feed, input);
-  assert.deepEqual(ctx.ids, ["gift"]);
-  assert.equal(applyControl(input.device, "open", ctx).device.panel, "history");
+  assert.deepEqual(ctx.ids, []);
+  assert.equal(applyControl(input.device, "open", ctx).device.drill, null);
   assert.equal(applyControl(input.device, "page", ctx).device.page, "sleeping");
 });
 
@@ -185,8 +195,12 @@ test("an ended error keeps its reason and shows the actual run time on Home", ()
     started_at: new Date(now - 31 * 60000).toISOString(), ended_at: new Date(now - 30 * 60000).toISOString(),
     last_activity_ms: now - 30 * 60000, reason_plain: "Login failed on the CRM" };
   const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
-  const row = firstRow(deviceView({ summary: { agents: [mail] } }, input));
+  const feed = { summary: { agents: [mail] } };
+  const row = firstRow(deviceView(feed, input));
   assert.match(row, /Working on Mail Client.*Login failed on the CRM.*30m.*Ran 1 min/s);
+  input.device = applyControl(input.device, "open", controlContext(feed, input)).device;
+  input.device = applyControl(input.device, "page", controlContext(feed, input)).device;
+  assert.match(deviceView(feed, input).sections.body, /Login failed on the CRM/);
 });
 
 test("Recent scrolls through all helpers while keeping the session blocks in place", () => {

@@ -231,8 +231,5 @@ export function homeBots(summary: Summary, now = summary.updated_at_ms) {
   const count = rows.length;
   const title = waiting ? `${count} BOT${count === 1 ? "" : "S"} · ${waiting} NEED${waiting === 1 ? "S" : ""} YOU`
     : `WORKING · ${working} bot${working === 1 ? "" : "s"}`;
-  // An idle feed can still link to its last local result without taking it out of Sleeping.
-  const last = !count && asleep.length ? preview(asleep[0]) : null;
-  const lastResult = last && last.source !== "cloud" && last.liveness === "recent" && terminal(last) ? last : null;
-  return { rows, asleep, title, lastResult };
+  return { rows, asleep, title };
 }

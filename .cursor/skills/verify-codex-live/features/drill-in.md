@@ -5,8 +5,8 @@ Home summarizes one session per bot. Bot shows the live tree. Agent shows one se
 ## Sub-features
 
 - `overview-home` checks the Home sprite, latest project and action, the minute boundary, absence of logs and tokens, and the identities and counts on Bot. It checks the next session after a poll and the three pages of nine bots too.
-- `overview-tree` checks the “4 live sessions” header and “6 helpers” count and four nested rows with a check for the finished helper, stable ID selection across a poll, and scrolling to the fourth session.
-- `overview-history` checks only the five past sessions and BACK to Bot.
+- `overview-tree` checks the unclipped “4 live” and “6 helpers” counts and four nested rows with a check for the finished helper, stable ID selection across a poll, and scrolling to the fourth session.
+- `overview-history` checks the “5 past” count, only the five past sessions and BACK to Bot.
 - `overview-agent` checks the project label, current action with elapsed time, busy count, all four sidekick sprites including a finished one, three visible entries in the timestamped scrollable log, Stats and return.
 - `drill-activity` checks the VT323 action line, minimum 16px type, ellipsis and absence of raw commands.
 - `drill-log` keeps the expanded log closed on Bot and shows a mapped earlier line on Agent without raw event kinds.
