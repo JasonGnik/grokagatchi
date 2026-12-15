@@ -35,7 +35,15 @@
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src ipc: http://ipc.localhost https://*.supabase.co https://api.github.com"
     }
   },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/JasonGnik/grokagatchi/releases/latest/download/latest.json"],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ3NUVGRDI0NjcyOEY5QUYKUldTditTaG5KUDFlMTJFYnF2L2pUVHRid0NhMEpBVG9wbTRsMy9ybURzN3lxa2laU0NCcXJQZC8K",
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
+    "externalBin": ["binaries/codex-live-server"],
     "active": true,
     "targets": ["app", "dmg"],
     "category": "DeveloperTool",

@@ -432,7 +432,7 @@ async fn watch_clock(wake: Arc<WakeSignal>) {
 /// A config change restarts the set. `retry` wakes every backoff wait.
 pub async fn run(
     app: AppHandle,
-    mut servers: watch::Receiver<Vec<String>>,
+    mut servers: watch::Receiver<crate::local_server::Targets>,
     mut recent: watch::Receiver<bool>,
     retry: Arc<WakeSignal>,
     shared: Shared,
@@ -450,10 +450,18 @@ pub async fn run(
         .expect("http client");
     let mut held: Vec<LinkState> = Vec::new();
     loop {
-        let list = servers.borrow_and_update().clone();
+        let targets = servers.borrow_and_update().clone();
+        let list = targets.as_deref().unwrap_or_default();
         let show_recent = *recent.borrow_and_update();
         if list.is_empty() {
-            publish(&app, &shared, initial(""));
+            held.clear();
+            let mut snap = initial("");
+            if let Err(reason) = targets {
+                snap.status = Status::Offline;
+                snap.error = Some(reason.into());
+                snap.links.clear();
+            }
+            publish(&app, &shared, snap);
             tokio::select! {
                 _ = servers.changed() => {}
                 _ = recent.changed() => {}

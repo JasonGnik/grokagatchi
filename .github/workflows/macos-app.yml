@@ -28,8 +28,15 @@ jobs:
       - name: Test the feed client
         working-directory: app/src-tauri
         run: cargo test
+      - name: Prepare bundled server
+        working-directory: app
+        run: npm run sidecar -- --target aarch64-apple-darwin
       - name: Build unsigned Apple Silicon app and dmg
         working-directory: app
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_FRIENDS_ENABLED: ${{ vars.VITE_FRIENDS_ENABLED }}
         run: npm run tauri build -- --target aarch64-apple-darwin --bundles app,dmg
       - uses: actions/upload-artifact@v4
         with:

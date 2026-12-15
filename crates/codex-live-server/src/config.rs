@@ -285,6 +285,9 @@ pub struct Config {
         default_value_t = 20
     )]
     pub codex_cloud_poll_secs: u64,
+    /// Stop when the desktop parent closes its pipe.
+    #[arg(long, env = "EXIT_ON_STDIN_EOF", hide_env_values = true, value_parser = clap::builder::BoolishValueParser::new())]
+    pub exit_on_stdin_eof: bool,
     /// Print one /summary JSON document to stdout and exit.
     #[arg(long)]
     pub once: bool,

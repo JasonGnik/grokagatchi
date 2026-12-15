@@ -146,7 +146,12 @@ function inQuiet(downSince, now, hasSummary) {
   return Boolean(hasSummary) && downSince != null && now - downSince < QUIET_MS;
 }
 
+function activeServers() {
+  return mode === "local" ? initial.slice(0, 1) : servers;
+}
+
 function emit() {
+  const servers = activeServers();
   if (holdConnecting) return;
   const now = Date.now();
   const states = servers.map((url) => links.get(url) ?? { status: "connecting", error: null, retry_at_ms: null, summary: null, down_since_ms: null });
@@ -333,6 +338,7 @@ async function waitBackoff(ms, onTick) {
 async function loop() {
   for (;;) {
     const gen = epoch;
+    const servers = activeServers();
     for (const url of [...links.keys()]) if (!servers.includes(url)) links.delete(url);
     let stop = () => {};
     const changed = new Promise((resolve) => {
@@ -420,7 +426,9 @@ createServer((req, res) => {
         return;
       }
       if (cmd === "get_config") return send(res, 200, { result: { servers, mode } });
+      if (cmd === "update_status") return send(res, 200, { result: null });
       if (cmd === "set_mode") {
+        if (!["local", "demo", "servers"].includes(args.mode)) return send(res, 400, { error: "invalid mode" });
         mode = args.mode;
         writeFileSync(values.config, JSON.stringify({ version: 2, servers, mode }));
         publishConfig();
@@ -506,6 +514,7 @@ createServer((req, res) => {
       if (cmd === "stall_feed") {
         holdConnecting = Boolean(args.on);
         if (holdConnecting) {
+          const servers = activeServers();
           publish({
             server: servers[0] ?? "",
             links: servers.map((url) => ({ url, label: hostLabel(url), status: "connecting", error: null })),
@@ -534,7 +543,7 @@ createServer((req, res) => {
       if (cmd === "set_servers") {
         try {
           const next = normalizeServers(Array.isArray(args.servers) ? args.servers : []);
-          const changed = mode === "demo" || next.join("\n") !== servers.join("\n");
+          const changed = mode !== "servers" || next.join("\n") !== servers.join("\n");
           mode = "servers";
           servers = next;
           writeFileSync(values.config, `${JSON.stringify({ version: 2, servers }, null, 2)}\n`);

@@ -974,7 +974,7 @@ export function applyEdit(appearance: LocalSettings, snap: FeedSnapshot | undefi
 }
 
 export function setupView(index: number, error: string): Sections {
-  const choices = ["Try Demo", "Watch Local Codex<small>(127.0.0.1:8787)</small>", "Connect Remote Server<small>Advanced…</small>"];
+  const choices = ["Try Demo", "Watch Local Codex<small>(built-in server)</small>", "Connect Remote Server<small>Advanced…</small>"];
   return {
     head: `<div class="v-hd"><span class="v-t">WELCOME!</span></div>`,
     body: `<div class="vemp chooser" data-k="setup">
@@ -984,12 +984,18 @@ export function setupView(index: number, error: string): Sections {
   };
 }
 
-export function offlineView(snap: FeedSnapshot, stalled = false): Sections {
+export function updateHeader(version: string, installing: boolean): string {
+  const actions = installing ? "Installing…" :
+    '<button class="adv" data-update="yes">Yes</button><button class="adv" data-update="later">Later</button>';
+  return `<div class="v-hd update" data-tauri-drag-region="false"><span class="one">Update to ${esc(version)}?</span>${actions}</div>`;
+}
+
+export function offlineView(snap: FeedSnapshot, stalled = false, local = false): Sections {
   const offline = snap.status === "offline";
   const sprite = spriteFor("Grokagatchi");
   const hint = offline
-    ? `<div class="t2" data-k="down">Is Tailscale on? Your bot's computer may be asleep. Retrying…</div>`
-    : stalled
+    ? `<div class="t2" data-k="down">${local ? esc(snap.error || "Local server offline") : "Is Tailscale on? Your bot's computer may be asleep. Retrying…"}</div>`
+    : stalled && !local
       ? `<div class="t2" data-k="stall">Can't reach your server. Is Tailscale on?</div>`
       : "";
   return {
@@ -1014,7 +1020,7 @@ export function advancedHtml(servers: string, status: string, error: string, lau
     `${test ? `<div class="note">Test result</div><div class="settings err" data-k="test">${esc(test)}</div>` : ""}` +
     `<div class="note">Paste the server address your bot gave you. Never shown on the device.</div>` +
     `<button type="button" class="login" data-act="login" aria-pressed="${launch ? "true" : "false"}">Launch at login</button>` +
-    `<div class="bt"><button type="button" data-adv="reset">Reset</button><button type="button" data-adv="test">Test</button>` +
+    `<div class="bt"><button type="button" data-choice="1">Use local</button><button type="button" data-adv="reset">Reset</button><button type="button" data-adv="test">Test</button>` +
     `<button type="button" class="p" data-act="save">Save</button></div>` +
     `<div class="quitrow"><button type="button" data-act="quit">QUIT GROKAGATCHI</button></div></div></div>`
   );

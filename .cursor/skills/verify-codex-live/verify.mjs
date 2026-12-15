@@ -1494,10 +1494,20 @@ async function checkFirstRun({ page, instance }, demo) {
         if (!(await chooser.locator(".sel").innerText()).includes(label)) throw new Error(label);
         await page.locator(".hit[data-act=page]").click();
       }
-      if (!(await chooser.innerText()).includes("127.0.0.1:8787")) throw new Error("missing local address");
+      if (await chooser.locator('[data-choice="1"] small').innerText() !== "(built-in server)") throw new Error("missing built-in server label");
       await page.locator(".hit[data-act=home]").click();
       await page.locator(".demo-tag").waitFor({ timeout: 5000 });
-      return "NEXT cycles all three choices and HOME starts Demo";
+      await page.locator(".demo-tag").click();
+      await chooser.waitFor({ timeout: 5000 });
+      await chooser.locator('[data-choice="1"]').click();
+      await page.locator(".vtl").first().waitFor({ timeout: 5000 });
+      const response = await fetch(instance.bridgeUrl + "/invoke/get_config", {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+      });
+      const { result } = await response.json();
+      if (result.mode !== "local" || result.servers.length) throw new Error("local choice must use explicit mode");
+      await assertGeometry(page);
+      return "NEXT cycles all three choices, HOME starts Demo, and Local connects without a saved URL";
     }
     await chooser.getByText("Try Demo").click();
     await page.locator(".demo-tag").waitFor({ timeout: 5000 });

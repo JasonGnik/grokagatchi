@@ -791,3 +791,6 @@ body[data-panel="advanced"] #device { display: none; }
 #app.v .compact-count { letter-spacing: -0.5px; }
 #app.v.pair .compact-count { letter-spacing: -0.6px; }
 #app.v.pair .t-nm { font-size: 19px; height: 20px; line-height: 20px; }
+
+#app.v .v-hd.update { justify-content: center; font-size: 16px; }
+#app.v .update .adv { min-width: 42px; padding: 0 4px; }
