@@ -139,15 +139,15 @@ export function isLiveSession(run: Agent) {
 }
 
 export function alertKind(run: Agent) {
-  if (run.state === "stopped") return null;
   if (run.attention === "needs_you") return "needs_you";
   if (run.state === "error" || run.attention === "error") return "error";
-  return run.attention === "finished" ? "finished" : null;
+  if (run.state === "stopped") return "stopped";
+  return run.state === "done" ? "finished" : null;
 }
 
 function awakeRank(agent: Agent): number {
   const kind = alertKind(agent);
-  return kind === "needs_you" ? 0 : kind === "error" ? 1 : 2;
+  return kind === "needs_you" ? 0 : kind === "error" ? 1 : kind === "stopped" ? 2 : 3;
 }
 
 // Only traverse from real roots. A dangling edge or cycle cannot create a bot.

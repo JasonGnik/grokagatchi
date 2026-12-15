@@ -38,6 +38,8 @@ Each feature file starts with an H1 and one paragraph of user-visible behavior, 
 
 ## Features
 
+- [Session alerts](./alerts.md) covers session transitions, acknowledgment and charm pings.
+
 - [Glance status](./glance.md) covers Home, the subagent tree, session detail, age tiers, progress and motion.
 
 - [Feed](./feed.md) covers health, both committed sample shapes, SSE, keepalive, delta, the token split, privacy, the weekly window, cwd bot names, and provider / nickname / model / liveness.

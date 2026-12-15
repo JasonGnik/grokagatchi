@@ -389,7 +389,7 @@ function moveMain(device: Device, ctx: ActionContext, dx: number, dy: number): D
   return { ...device, index: cellAt(device.index, grid.columns, dx, dy, count) };
 }
 
-function openBot(device: Device, id: string, bot: string, history: boolean): Device {
+export function openBot(device: Device, id: string, bot: string, history: boolean): Device {
   return push(device, { drill: id, bot, selected: id, panel: history ? "history" : undefined });
 }
 

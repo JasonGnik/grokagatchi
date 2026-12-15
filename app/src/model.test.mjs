@@ -208,11 +208,11 @@ test("Home counts one working bot even with several sessions and a separate erro
   assert.equal(busiest(snap, {}, now).count, 1);
 });
 
-test("stopped sessions have a neutral label and no notification", () => {
+test("stopped sessions notify without attention and show a stop badge instead of an error", () => {
   const stopped = run("stopped");
   const snap = { summary: { agents: [stopped] } };
-  assert.equal(notification(stopped), null);
-  assert.equal(notification({ ...stopped, attention: "error" }), null);
+  assert.equal(notification(stopped).word, "Stopped");
+  assert.equal(notification({ ...stopped, attention: "error" }).word, "Error");
   assert.equal(notification(run("error")).word, "Error");
   for (const screen of [
     { page: "sleeping" },
@@ -221,7 +221,12 @@ test("stopped sessions have a neutral label and no notification", () => {
   ]) {
     const { sections } = deviceView(snap, { ...input, device: { ...device(), ...screen } });
     assert.match(sections.body, /Stopped/);
-    assert.doesNotMatch(sections.body, /alert |led-blink|Error/);
+    if (screen.page === "sleeping") {
+      assert.match(sections.body, /alert stop/);
+      assert.doesNotMatch(sections.body, /alert (?!stop)|led-blink|Error/);
+    } else {
+      assert.doesNotMatch(sections.body, /alert |led-blink|Error/);
+    }
   }
 });
 

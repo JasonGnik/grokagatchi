@@ -1,3 +1,4 @@
+import { AlertQueue, AlertTracker, type AlertEvent } from "./alerts";
 import { normalizeFeed } from "./glance";
 import "./design/playground.css";
 import "./app.css";
@@ -9,13 +10,13 @@ import { listen } from "@tauri-apps/api/event";
 import { applyChrome, type WindowState } from "./chrome";
 import {
   PAGE_ORDER, SCALE_MIN, SCALE_MAX, applyControl, botHistory, canGoBack, controlFor,
-  device as fresh, goBack, jumpPage, openInlineAdvanced, openSession, selectRow, stepScale,
+  device as fresh, goBack, jumpPage, openBot, openInlineAdvanced, openSession, selectRow, stepScale,
   turnLog, turnSheet, type Control, type Device,
 } from "./machine";
 import { demoSnapshot } from "./demo";
-import { connection, duration, limits, splitBots, type Config, type FeedSnapshot } from "./model";
+import { connection, duration, isLiveSession, limits, splitBots, type Config, type FeedSnapshot } from "./model";
 import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
-import { updateHeader, advancedHtml, notification, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
+import { updateHeader, advancedHtml, alertBanner, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
 
 const deviceEl = document.getElementById("device")!;
 if (new URLSearchParams(location.search).get("panel") === "advanced") {
@@ -48,8 +49,13 @@ let plainResult = "";
 let resultTimer = 0;
 let visible = !document.hidden;
 let charmDragged = false;
-const acked = new Set<string>();
-const notified = new Set<string>();
+const tracker = new AlertTracker();
+const pending = new AlertQueue();
+const overlay = document.createElement("div");
+overlay.setAttribute("aria-live", "polite");
+root.after(overlay);
+let banner = "";
+let settingsReady = false;
 
 function ticking() {
   return visible && chrome.placement === "expanded" && !document.hidden;
@@ -114,7 +120,6 @@ function screen(now = Date.now()): ScreenInput {
     launchAtLogin: chrome.launch_at_login,
     servers: config.servers,
     settingsError,
-    acked,
     now,
     wide: chrome.placement === "expanded" && chrome.screen,
     scale: chrome.placement === "expanded" && chrome.screen ? chrome.screen_scale : chrome.scale,
@@ -131,7 +136,11 @@ function render() {
   const now = Date.now();
   const readings = snap?.summary ? limits(snap.summary, now) : [];
   nextReset = Math.min(...readings.map(row => row.resetsAtMs ?? Infinity));
-  paintCharm(snap, appearance.characters, now);
+  if (!appearance.notifications || snap?.demo) pending.dismissAll();
+  const alert = pending.current();
+  const html = alert ? alertBanner(alert, pending.count, appearance.characters) : "";
+  if (html !== banner) overlay.innerHTML = banner = html;
+  paintCharm(snap, appearance.characters, now, alert, pending.count, appearance.notifications);
   if (ui.notice === "github" && social?.me) ui = goBack(ui);
   paintAdvanced();
   if (!ticking() || !snap) return;
@@ -178,7 +187,6 @@ function render() {
   }
   syncButtons();
   tick();
-  if (!snap.demo) void announce();
   if (document.body.dataset.surface === "screen") void fit();
 }
 
@@ -190,27 +198,75 @@ function tick() {
   }
 }
 
-function ack() {
-  if (!snap?.summary) return;
-  for (const agent of snap.summary.agents) {
-    const alert = notification(agent);
-    if (alert) acked.add(alert.key);
+let audio: AudioContext | undefined;
+
+function chirp(kind: AlertEvent["kind"]) {
+  try {
+    audio ??= new AudioContext();
+    if (audio.state !== "running") return;
+    const notes = kind === "finished" ? [784, 1175] : kind === "waiting" ? [660, 784] : [988, 587];
+    const tone = audio.createOscillator();
+    const envelope = audio.createGain();
+    const at = audio.currentTime;
+    tone.type = "square";
+    tone.connect(envelope).connect(audio.destination);
+    for (const [i, pitch] of notes.entries()) {
+      const start = at + i * .12;
+      tone.frequency.setValueAtTime(pitch, start);
+      envelope.gain.setValueAtTime(0, start);
+      envelope.gain.linearRampToValueAtTime(.045, start + .005);
+      envelope.gain.linearRampToValueAtTime(0, start + .095);
+    }
+    tone.start(at);
+    tone.stop(at + .22);
+  } catch {}
+}
+
+function unlockAudio() {
+  if (!appearance.notifications || snap?.demo || document.body.dataset.panel) return;
+  try {
+    audio ??= new AudioContext();
+    if (audio.state === "suspended") void audio.resume().catch(() => undefined);
+  } catch {}
+}
+document.addEventListener("pointerdown", unlockAudio);
+document.addEventListener("keydown", unlockAudio);
+
+async function attend() {
+  try {
+    await invoke("attend");
+  } catch {}
+}
+
+async function notify(event: AlertEvent) {
+  try {
+    await invoke("notify", { title: "Grokagatchi", body: event.sentence });
+  } catch {}
+}
+
+function track(feed: FeedSnapshot) {
+  for (const event of tracker.update(feed, settingsReady && appearance.notifications)) {
+    pending.push(event);
+    chirp(event.kind);
+    void attend();
+    void notify(event);
   }
 }
 
-async function announce() {
-  if (!snap?.summary || appearance.notifications === false) return;
-  for (const agent of snap.summary.agents) {
-    const alert = notification(agent);
-    if (!alert || notified.has(alert.key)) continue;
-    notified.add(alert.key);
-    try {
-      await invoke("notify", { title: "Grokagatchi", body: `${agent.bot}: ${alert.word}` });
-    } catch {
-      // A desktop without the plugin still shows the on-screen alert.
-    }
+overlay.addEventListener("click", () => {
+  const event = pending.current();
+  if (!event) return;
+  pending.dismiss(event.key);
+  const run = snap?.summary?.agents.find(agent => agent.id === event.id);
+  if (run) {
+    const live = isLiveSession(run);
+    const page = jumpPage(live ? "main" : "sleeping");
+    const ids = idsFor(snap, page, appearance);
+    page.index = Math.max(0, ids.indexOf(run.id));
+    ui = openSession(openBot(page, run.id, run.bot, !live), run.id);
   }
-}
+  render();
+});
 
 let appearanceWrite: Promise<void> = Promise.resolve();
 
@@ -248,6 +304,7 @@ async function choose(index: number) {
 }
 
 function runControl(control: Control): void {
+  if (control === "open" || control === "home") pending.dismissAll();
   if (!ui.notice && connection(config) === "setup" && !["bigger", "smaller", "reset-size"].includes(control)) {
     if (control === "home" || control === "open") return void choose(choice);
     choice = (choice + (["left", "up", "back"].includes(control) ? 2 : 1)) % 3;
@@ -273,7 +330,6 @@ function runControl(control: Control): void {
   }
   if (step.size != null) void resizeBy(step.size);
   if (step.advanced) void openAdvanced();
-  if (control === "open" || (control === "home" && ui.drill)) ack();
   settingsError = "";
   render();
 }
@@ -352,6 +408,7 @@ function applySaved(saved: Config) {
     if (saved.mode === "demo") {
       demoStart = Date.now();
       snap = demoSnapshot(demoStart, demoStart);
+      track(snap);
     } else if (snap?.demo) {
       snap = { server: "", status: "connecting", error: null, retry_at_ms: null, summary: null };
       void social?.restore();
@@ -375,6 +432,7 @@ async function watchDesk() {
   await listen<FeedSnapshot>("feed", (event) => {
     if (config.mode === "demo") return;
     snap = normalizeFeed(event.payload);
+    track(snap);
     if (snap.status === "live") plainResult = "";
     render();
   });
@@ -489,6 +547,7 @@ document.addEventListener("click", async (event) => {
   }
   if (act === "notify") {
     appearance = { ...appearance, notifications: appearance.notifications === false };
+    if (snap) track(snap);
     installShell(deviceEl, appearance.shell);
     settingsError = "";
     void saveAppearance();
@@ -611,7 +670,7 @@ root.addEventListener("input", event => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if ((event.target as HTMLElement).closest("[data-update]")) return;
+  if ((event.target as HTMLElement).closest("[data-update], .alert-banner, [data-act=notify]")) return;
   const typing = (event.target as HTMLElement).closest("textarea, input");
   if (typing && !(typing.matches(".sf-input") && ["Enter", "Escape"].includes(event.key))
       && !(ui.notice === "advanced" && event.key === "Escape")) return;
@@ -920,7 +979,12 @@ async function start() {
   } catch {
     // Lemon Pop stays. A missing settings file must not blank the LCD.
   }
-  if (!snap) snap = normalizeFeed(await invoke<FeedSnapshot>("feed_snapshot"));
+  if (!snap) {
+    const initial = await invoke<FeedSnapshot>("feed_snapshot");
+    snap ??= normalizeFeed(initial);
+  }
+  settingsReady = true;
+  track(snap);
   render();
   await fit();
   let minute = Math.floor(Date.now() / 60_000);

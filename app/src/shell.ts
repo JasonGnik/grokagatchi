@@ -2,9 +2,10 @@
 // Lemon Pop is the default. The window is the shell's shape: 400×500.
 // The charm window is 84×100 so the count and the alert sit inside it.
 // The charm drawing itself stays 72×92.
+import { ALERT, type AlertEvent } from "./alerts";
 import { PAGE_ORDER } from "./machine";
 import { character, visualOf } from "./states";
-import { characterKey, spriteByKey, spriteFor, type Sprite } from "./sprites";
+import { characterKey, spriteByKey, spriteFor, spriteSvg, type Sprite } from "./sprites";
 import { alertKind, isBusy, preview, providerUsage, splitBots, type FeedSnapshot } from "./model";
 import type { AgentState } from "./types.gen";
 
@@ -374,7 +375,7 @@ export function busiest(snap: FeedSnapshot | undefined, characters: Record<strin
   };
 }
 
-export function paintCharm(snap: FeedSnapshot | undefined, characters: Record<string, string> = {}, now = Date.now()) {
+export function paintCharm(snap: FeedSnapshot | undefined, characters: Record<string, string> = {}, now = Date.now(), pending?: AlertEvent, total = 0, enabled = true) {
   const face = document.querySelector(".charm-face");
   const badge = document.querySelector("[data-badge]");
   const pips = document.querySelector(".c-pel");
@@ -382,19 +383,24 @@ export function paintCharm(snap: FeedSnapshot | undefined, characters: Record<st
   const charm = document.querySelector<HTMLElement>("#charm");
   if (!face || !badge || !pips || !ask || !charm) return;
   const busy = busiest(snap, characters, now);
-  const html = character(busy.sprite, 18, busy.state, "", false);
+  charm.classList.toggle("ping", !!pending);
+  const reaction = pending && ALERT[pending.kind];
+  charm.style.setProperty("--ac", reaction?.color ?? "");
+  const html = pending && reaction
+    ? spriteSvg(spriteByKey(characterKey(pending.bot, characters))!, 18, reaction.face)
+    : character(busy.sprite, 18, busy.state, "", false);
   if (face.innerHTML !== html) face.innerHTML = html;
-  const count = String(busy.count);
+  const count = String(pending ? total : busy.count);
   if (badge.textContent !== count) badge.textContent = count;
   const lit = busy.left == null ? 0 : Math.round((8 * busy.left) / 100);
   const pip = Array.from({ length: 8 }, (_, i) => `<i class="${i < lit ? "on" : ""}"></i>`).join("");
   if (pips.innerHTML !== pip) pips.innerHTML = pip;
-  ask.innerHTML = busy.needsYou
+  ask.innerHTML = !enabled || pending ? "" : busy.needsYou
     ? `<span class="c-mark ask" role="img" aria-label="Needs you">?</span>`
     : busy.errors
       ? `<span class="c-mark err" role="img" aria-label="Error">!</span>`
       : "";
   const left = busy.left == null ? "" : `${busy.left}% left`;
-  const needs = busy.needsYou ? `${busy.needsYou} needs you` : "";
-  charm.title = [`${busy.count} working`, needs, left].filter(Boolean).join(" · ");
+  const needs = enabled && busy.needsYou ? `${busy.needsYou} needs you` : "";
+  charm.title = pending ? pending.sentence : [`${busy.count} working`, needs, left].filter(Boolean).join(" · ");
 }
