@@ -3,7 +3,7 @@
 
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -29,6 +29,7 @@ const OPTIONAL_COLUMNS: &[&str] = &[
     "agent_path",
     "thread_source",
     "git_branch",
+    "git_origin_url",
     "archived",
 ];
 
@@ -54,6 +55,7 @@ pub struct ThreadRow {
     pub agent_nickname: Option<String>,
     pub agent_path: Option<String>,
     pub is_subagent: bool,
+    pub origin_key: Option<String>,
     pub git_branch: Option<String>,
     pub archived: bool,
     pub spawn: Option<SpawnInfo>,
@@ -61,6 +63,7 @@ pub struct ThreadRow {
 
 #[derive(Debug, Clone, Default)]
 pub struct DbSnapshot {
+    pub goals: HashMap<String, String>,
     pub threads: Vec<ThreadRow>,
     /// (parent_thread_id, child_thread_id)
     pub edges: Vec<(String, String)>,
@@ -76,7 +79,24 @@ impl std::fmt::Display for DbError {
 }
 
 pub fn read_snapshot(path: &Path) -> Result<DbSnapshot, DbError> {
-    open_read_only(path).and_then(|c| query(&c))
+    let mut snapshot = open_read_only(path).and_then(|c| query(&c))?;
+    snapshot.goals = read_goals(&path.with_file_name("goals_1.sqlite")).unwrap_or_default();
+    Ok(snapshot)
+}
+
+fn read_goals(path: &Path) -> Option<HashMap<String, String>> {
+    let conn = open_read_only(path).ok()?;
+    let mut stmt = conn
+        .prepare("SELECT thread_id, objective FROM thread_goals")
+        .ok()?;
+    let rows = stmt
+        .query_map([], |row| {
+            let id: String = row.get(0)?;
+            let objective: String = row.get(1)?;
+            Ok(crate::redact::sentence(&objective).map(|text| (id, text)))
+        })
+        .ok()?;
+    Some(rows.flatten().flatten().collect())
 }
 
 pub fn read_via_copy(path: &Path) -> Result<DbSnapshot, DbError> {
@@ -258,7 +278,12 @@ fn query(conn: &Connection) -> Result<DbSnapshot, DbError> {
                 updated_ms: r
                     .get::<_, Option<i64>>("updated_at_ms")?
                     .unwrap_or(updated_s * 1000),
-                cwd: r.get("cwd")?,
+                cwd: r.get::<_, Option<String>>("cwd")?.unwrap_or_default(),
+                origin_key: r
+                    .get_ref("git_origin_url")?
+                    .as_str()
+                    .ok()
+                    .and_then(crate::naming::normalized_origin),
                 model: r.get("model")?,
                 reasoning_effort: r.get("reasoning_effort")?,
                 tokens_used: r.get::<_, Option<i64>>("tokens_used")?.unwrap_or(0).max(0) as u64,
@@ -294,7 +319,11 @@ fn query(conn: &Connection) -> Result<DbSnapshot, DbError> {
             rows
         }
     };
-    Ok(DbSnapshot { threads, edges })
+    Ok(DbSnapshot {
+        threads,
+        edges,
+        goals: HashMap::new(),
+    })
 }
 
 /// `source` is either a bare string (`exec`) or JSON, possibly JSON-encoded as a string.
@@ -343,6 +372,7 @@ mod tests {
     fn missing_optional_columns_become_null() {
         let present: HashSet<String> = REQUIRED_COLUMNS.iter().map(|s| s.to_string()).collect();
         assert!(thread_select_sql(&present).contains("NULL AS model"));
+        assert!(thread_select_sql(&present).contains("NULL AS git_origin_url"));
     }
 
     #[cfg(unix)]

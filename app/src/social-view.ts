@@ -72,7 +72,7 @@ function ranks(s: Social, period: "today" | "week", offset: number) {
   return `<div class="sf-rankhead"><span>${rows.length > 5 ? btn("more", "More ▸") : ""}</span><span>PRs</span><span>COMMITS</span></div>${visible}${mine ? btn("more", "#" + mine.rank + " · " + nudge, "sf-nudge one") : ""}`;
 }
 
-export function socialView(s: Social) {
+export function socialView(s: Social, signingIn: boolean) {
   const mode = s.mode;
   const me = s.data.people.find(p => p.handle === s.me);
   const received = s.received;
@@ -92,10 +92,13 @@ export function socialView(s: Social) {
       <strong class="sf-in one">@${received.handle}</strong><span>sent you a ${label}</span>
       <span>${from ? characterLabel(face(from)) + " · " + shellLabel(from.shell) : ""}</span></div>`, "Any button dismisses", "for you");
   }
+  if (!s.me && !signingIn) return screen("FRIENDS", `<div class="sf-center">
+    ${sprite("dyson", 32)}<span>Sign in to connect with friends.</span>
+    <button class="sf-login" data-act="open">Sign in</button></div>`, "Enter: sign in");
   if (!s.me) return screen("SIGN IN", `<div class="sf-center">
-    <div class="sf-line">${sprite("dyson", 32)} <span class="sf-avatar">@?</span></div>
+    <div class="sf-line sf-identity">${sprite("dyson", 32)} <span class="sf-avatar">@?</span></div>
     <span>Your public name will be<br>your GitHub handle.</span>
-    <button class="sf-login" data-social="login" aria-label="Sign in with GitHub">${icon("github", 16)} Sign in with GitHub</button>
+    <button class="sf-login" data-social="login" aria-label="Sign in with GitHub">${icon("github", 16)}<span class="one">Sign in with GitHub</span></button>
     <strong>GITHUB REPO ACCESS</strong><span>Grants repo read/write access.<br>Only pet stats and counts are shared.</span></div>`, "Sign in to connect", "GitHub");
   if (s.stopping) return screen("FRIENDS", `<div class="sf-center">${icon("lock", 36)}<strong>Uploads paused</strong><span>Waiting for the server to hide<br>your last shared scorecard.</span>${btn("share", "Retry turning off", "sf-go")}</div>`, "Retry when connected", "@" + s.me);
   if (!s.data.sharing) return screen("FRIENDS", `<div class="sf-center">${icon("lock", 36)}<strong>Sharing is off</strong><span>Friends can't see your pets,<br>and you won't see theirs.<br>Your pets still work as usual.</span>${btn("share", "Turn sharing on", "sf-go")}</div>`, "Share to see friends", "@" + s.me);

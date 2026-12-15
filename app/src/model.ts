@@ -80,7 +80,8 @@ export function displayState(run: Agent): AgentState {
 export function preview(bot: BotView, freshest = false): Agent {
   const sessions = bot.live.sessions.length ? bot.live.sessions : bot.history;
   return sessions.reduce<Agent>((best, { run }) => {
-    const rank = PRIORITY[displayState(run)] - PRIORITY[displayState(best)] || awakeRank(run) - awakeRank(best);
+    const rank = Number(best.attention === "needs_you") - Number(run.attention === "needs_you") ||
+      PRIORITY[displayState(run)] - PRIORITY[displayState(best)] || awakeRank(run) - awakeRank(best);
     return rank < 0 || (rank === 0 && freshest && run.last_activity_ms > best.last_activity_ms) ? run : best;
   }, sessions[0].run);
 }

@@ -88,9 +88,87 @@ pub fn clean(text: &str) -> String {
     truncate(&redact(text), MAX_TEXT_CHARS)
 }
 
+/// Redact before splitting sentences or shortening paths, even across line breaks.
+pub(crate) fn sentence(raw: &str) -> Option<String> {
+    static PREFIX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^[ \t]*(?:(?:[-*]|[0-9]+\.|#{1,6})[ \t]+)+").unwrap());
+    static STARS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\*\*([^*\n]+)\*\*|\*([^*\s](?:[^*\n]*[^*\s])?)\*").unwrap());
+    static UNDERSCORES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b(?:__(.+?)__|_(.+?)_)\b").unwrap());
+    static PATH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"[^\s`"'()<>]*[/\\][^\s`"'()<>]*"#).unwrap());
+    let safe = redact(raw);
+    let plain = PREFIX.replace_all(&safe, "");
+    let plain = STARS.replace_all(&plain, "$1$2");
+    let plain = UNDERSCORES.replace_all(&plain, "$1$2");
+    let plain = plain.replace('`', "");
+    // Removing formatting can join fragments into a credential.
+    let safe = if plain == safe { safe } else { redact(&plain) };
+    let line = PATH.replace_all(&safe, |cap: &regex::Captures| {
+        let token = &cap[0];
+        let path = token.trim_end_matches(['.', ',', '!', '?', ':', ';']);
+        let file = crate::phrase::basename(path).unwrap_or_default();
+        file + &token[path.len()..]
+    });
+    let mut end = 0;
+    for word in line.split_inclusive(char::is_whitespace) {
+        end += word.len();
+        let bare = word
+            .trim_end()
+            .trim_end_matches(['"', '\'', '’', '”', ')', ']', '`']);
+        if bare.ends_with(['.', '?', '!']) {
+            break;
+        }
+    }
+    let text = truncate(&line[..end], 120);
+    text.chars().any(char::is_alphanumeric).then_some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sentence_strips_markdown_before_finding_the_end() {
+        for (raw, expected) in [
+            (
+                "- **Reverted** generic Home statuses. More.",
+                "Reverted generic Home statuses.",
+            ),
+            (
+                "* __Checked__ the *new page!* Next.",
+                "Checked the new page!",
+            ),
+            ("1. _Ready?_ Later.", "Ready?"),
+            (
+                "Check 2 * 3 * 4 and fake_task.",
+                "Check 2 * 3 * 4 and fake_task.",
+            ),
+            (
+                "  ### **Updated `src/fake_file.rs`.** Next.",
+                "Updated fake_file.rs.",
+            ),
+            (
+                "12. Run `fake_task` on _test_data_ files.",
+                "Run fake_task on test_data files.",
+            ),
+        ] {
+            assert_eq!(sentence(raw).as_deref(), Some(expected), "{raw}");
+        }
+    }
+
+    #[test]
+    fn sentence_keeps_redaction_around_markdown() {
+        assert_eq!(
+            sentence("Removed sk`-`proj-fake1234 today. Next.").as_deref(),
+            Some("Removed [REDACTED] today.")
+        );
+        assert_eq!(
+            sentence("- **Removed** `sk-proj-fake1234` today. Next.").as_deref(),
+            Some("Removed [REDACTED] today.")
+        );
+    }
 
     #[test]
     fn redacts_openai_keys() {

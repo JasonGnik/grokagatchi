@@ -4,7 +4,7 @@ The popup shows Codex, Claude Code, Gemini CLI, and Grok Build in one tree. Each
 
 ## Sub-features
 
-- `providers-mixed` reads a binary server pointed at all four fixture trees. The full summary has Codex, Claude, Gemini, and Grok. The playground shows the active ones, Codex and Grok, and the header shows four provider chips with a weekly ring only for Codex.
+- `providers-mixed` reads a binary server pointed at all four fixture trees. The full summary has Codex, Claude, Gemini, and Grok. Home shows the working Codex session for Api Server, and the header shows four provider chips with a weekly ring only for Codex.
 
 ## How to get to it (user POV)
 
@@ -20,7 +20,7 @@ Preconditions:
 - `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports bridge status `live`.
 - The launch copies `fixtures/claude`, `fixtures/gemini`, and `fixtures/grok` plus the Codex fixtures, and writes a bots file that colors Data Tools `#11aa77` without renaming it.
 
-- **Mixed providers.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive providers`. `GET /summary` contains an agent for each of `codex`, `claude`, `gemini`, and `grok`. `rate_limits` has one Codex row. The body does not contain `ping`, `do-not-read`, `costUsd`, or `$`. The Gemini Data Tools agent has color `#11aa77`. Main does not include `DATA TOOLS`, `CLAUDE`, `GEMINI`, or `DOCS BOT`. Main plus the nap zone includes `CODEX`, `GROK`, `API SERVER`, and `WEB APP`; the header has Codex, Grok Build, Claude, and Gemini chips, with `% left this week` only on Codex and `No limit reported` on the others. Evidence gains `mixed.png`.
+- **Mixed providers.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive providers`. `GET /summary` contains an agent for each of `codex`, `claude`, `gemini`, and `grok`. `rate_limits` has one Codex row. The body does not contain `ping`, `do-not-read`, `costUsd`, or `$`. The Gemini Data Tools agent has color `#11aa77`. The fake Codex process holds the Api Server rollout open with a pending tool call. The summary reports it as live and working, and Main names Api Server without a finished summary. Main does not include `DATA TOOLS`, `CLAUDE`, `GEMINI`, or `DOCS BOT`. Main plus the nap zone includes `CODEX`, `GROK`, `API SERVER`, and `WEB APP`; the header has Codex, Grok Build, Claude, and Gemini chips, with `% left this week` only on Codex and `No limit reported` on the others. Evidence gains `mixed.png`.
 
 ## Gotchas
 

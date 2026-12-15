@@ -3,7 +3,7 @@
 
 use super::SnapshotRequest;
 use crate::naming::BotMap;
-use crate::phrase::{describe, Observation};
+use crate::phrase::Observation;
 use crate::state::{current_activity, derive_state, LastEvent, StateInput};
 use crate::time::iso_from_ms;
 use codex_live_types::{Agent, Liveness, LogEntry, Provider, SessionOrigin, Tokens};
@@ -93,12 +93,43 @@ pub fn finish(
         .into_iter()
         .map(|row| to_agent(provider, row, req, bots, workspace, &mut children))
         .collect();
+    inherit_projects(&mut agents);
     agents.sort_by(|a, b| {
         b.last_activity_ms
             .cmp(&a.last_activity_ms)
             .then_with(|| a.id.cmp(&b.id))
     });
     agents
+}
+
+/// Walk from roots so nested subagents inherit the same project regardless of
+/// row order. Their cwd and worktree remain session-specific.
+pub(super) fn inherit_projects(agents: &mut [Agent]) {
+    let mut indices: HashMap<_, _> = agents
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (a.id.clone(), i))
+        .collect();
+    let mut pending: Vec<_> = agents
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| {
+            a.parent_id
+                .as_ref()
+                .is_none_or(|id| !indices.contains_key(id))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    while let Some(i) = pending.pop() {
+        for id in &agents[i].children {
+            if let Some(child) = indices.remove(id) {
+                agents[child].origin_key = agents[i].origin_key.clone();
+                agents[child].bot = agents[i].bot.clone();
+                agents[child].color = agents[i].color.clone();
+                pending.push(child);
+            }
+        }
+    }
 }
 
 fn propagate_parents(rows: &mut [Observed], req: &SnapshotRequest) {
@@ -158,7 +189,9 @@ fn to_agent(
     let kids = children.remove(&row.id).unwrap_or_default();
     let parent_id = row.parent_id.filter(|p| p != &row.id);
     let depth = u32::from(parent_id.is_some());
-    let (plain_activity, steps, attention) = describe(provider, &row.observation, state);
+    let (plain_activity, steps, attention, progress) =
+        row.observation
+            .describe_session(provider, state, row.last_event, row.live, row.started_ms);
     Agent {
         id: row.id,
         parent_id,
@@ -166,6 +199,7 @@ fn to_agent(
         source: SessionOrigin::Cli,
         color: names.color,
         server: None,
+        origin_key: names.origin_key,
         bot: names.bot,
         nickname: row.nickname,
         state,
@@ -194,6 +228,9 @@ fn to_agent(
         agent_task: None,
         git_branch: row.git_branch,
         pr_url: None,
+        note: row.observation.note,
+        progress: Some(progress),
+        goal_source: None,
         goal: None,
         agent_path: None,
         depth,

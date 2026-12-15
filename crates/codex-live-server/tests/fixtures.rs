@@ -124,6 +124,56 @@ fn fixtures_summary_counts_and_rate_limits() {
 }
 
 #[test]
+fn legacy_threads_without_origins_use_folder_or_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut src = source(Some(dir.path().into()), None);
+    src.db_path = dir.path().join("legacy.sqlite");
+    rusqlite::Connection::open(&src.db_path).unwrap().execute_batch(
+        "CREATE TABLE threads (id TEXT, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, cwd TEXT);
+         INSERT INTO threads VALUES
+         ('plain', '', 1796420999, 1796420999, '/workspace/plain-folder/docs'),
+         ('unknown', '', 1796420999, 1796420999, NULL);"
+    ).unwrap();
+    let s = summarize(src);
+    assert_eq!(agent(&s, "plain").bot, "Plain Folder");
+    assert_eq!(agent(&s, "unknown").bot, "Other");
+}
+
+#[test]
+fn deleted_worktree_and_its_subagents_share_the_origin_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut src = source(Some(dir.path().into()), None);
+    let path = dir.path().join("state.sqlite");
+    fs::copy(&src.db_path, &path).unwrap();
+    src.db_path = path;
+    let db = rusqlite::Connection::open(&src.db_path).unwrap();
+    db.execute("UPDATE threads SET cwd='/workspace/gg-sidecar', git_origin_url='https://fake-user@example.invalid/team/grokagatchi.git?fake-query' WHERE id=?1", [PARENT]).unwrap();
+    db.execute("UPDATE threads SET cwd='', git_origin_url='git@example.invalid:team/another-project.git' WHERE id=?1", [EPICURUS]).unwrap();
+    drop(db);
+
+    let plain = summarize(src.clone());
+    for id in [PARENT, HELMHOLTZ, EPICURUS] {
+        assert_eq!(agent(&plain, id).bot, "Grokagatchi");
+    }
+    let wire = serde_json::to_string(&plain).unwrap();
+    assert!(!wire.contains("example.invalid") && !wire.contains("fake-query"));
+
+    let file = dir.path().join("bots.json");
+    fs::write(
+        &file,
+        r##"{"grokagatchi":{"name":"Project GG","color":"#abc"},"gg-*":"Scratch"}"##,
+    )
+    .unwrap();
+    src.bots = codex_live_server::naming::BotMap::load(&file);
+    let styled = summarize(src);
+    for id in [PARENT, HELMHOLTZ, EPICURUS] {
+        let a = agent(&styled, id);
+        assert_eq!(a.bot, "Project GG");
+        assert_eq!(a.color.as_deref(), Some("#abc"));
+    }
+}
+
+#[test]
 fn fixtures_subagent_tree() {
     let proc = empty_proc();
     let s = summarize(source(Some(proc.path().into()), None));
@@ -200,6 +250,38 @@ fn fd_liveness_from_fake_proc() {
     assert_eq!(s.processes.len(), 1);
     assert_eq!(s.processes[0].elapsed_secs, Some(500));
     assert_eq!(s.counts.live, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn live_worktree_stays_working_after_origin_grouping() {
+    let proc = fake_proc();
+    let dir = tempfile::tempdir().unwrap();
+    let mut src = source(Some(proc.path().into()), Some(dir.path().into()));
+    let db_path = dir.path().join("state.sqlite");
+    fs::copy(&src.db_path, &db_path).unwrap();
+    src.db_path = db_path;
+    rusqlite::Connection::open(&src.db_path).unwrap().execute(
+        "UPDATE threads SET git_origin_url='https://example.invalid/team/backend.git' WHERE id=?1",
+        [PARENT],
+    ).unwrap();
+    let event = serde_json::json!({
+        "timestamp": "2026-12-04T21:49:58.000Z", "type": "response_item",
+        "payload": {"type": "function_call", "name": "shell", "arguments": "{}", "call_id": "c9"}
+    });
+    let rollout = dir
+        .path()
+        .join(format!("rollout-2026-12-04T15-41-43-{PARENT}.jsonl"));
+    fs::write(rollout, format!("{event}\n")).unwrap();
+
+    let summary = summarize(src);
+    let parent = agent(&summary, PARENT);
+    assert_eq!(parent.bot, "Backend");
+    assert_eq!(agent(&summary, EPICURUS).bot, parent.bot);
+    assert_eq!(parent.worktree.as_deref(), Some("wt-live-tree"));
+    assert_eq!(parent.liveness, Liveness::Live);
+    assert_eq!(parent.state, AgentState::Working);
+    assert_eq!(parent.status, "working");
 }
 
 #[test]
@@ -860,4 +942,253 @@ fn local_home_without_proc_reads_sessions_and_prefers_the_named_file() {
             && a.liveness == Liveness::Live
             && !a.recent_log.is_empty()));
     }
+}
+
+fn glance_rollout(dir: &Path, payloads: &[serde_json::Value]) {
+    let lines = payloads
+        .iter()
+        .map(|payload| {
+            let kind = if payload["type"] == "function_call" {
+                "response_item"
+            } else {
+                "event_msg"
+            };
+            serde_json::json!({"type":kind,"timestamp":"2026-12-04T21:49:59Z","payload":payload})
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(
+        dir.join(format!("rollout-2026-12-04T15-41-43-{PARENT}.jsonl")),
+        lines,
+    )
+    .unwrap();
+}
+
+#[test]
+fn commentary_keeps_its_time_while_file_activity_changes() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let note = json!({"type":"item_completed","completed_at_ms":NOW_MS-600_000,"item":{
+        "type":"AgentMessage","phase":"commentary","content":[{"type":"Text","text":"Checking   /workspace/demo/feed.rs\nwith sk-testFAKE123. Discard this."}]}});
+    let answer = json!({"type":"item_completed","item":{"type":"AgentMessage","phase":"final_answer",
+        "content":[{"type":"Text","text":"Discard final."}]}});
+    let edit = json!({"type":"item_completed","item":{"type":"FileChange","changes":{
+        "/workspace/demo/feed.rs":{"type":"update","unified_diff":"Discard diff","move_path":null}}}});
+    glance_rollout(dir.path(), &[note, answer, edit]);
+    let s = summarize(source(None, Some(dir.path().into())));
+    let row = agent(&s, PARENT);
+    let wire = json!(row);
+    assert_eq!(
+        wire["note"],
+        json!({"text":"Checking feed.rs with [REDACTED].","at_ms":NOW_MS-600_000})
+    );
+    assert_eq!(
+        wire["progress"],
+        json!({"kind":"elapsed","started_at_ms":codex_live_server::time::parse_iso_ms(&row.started_at).unwrap()})
+    );
+    assert_eq!(row.plain_activity, "Editing feed.rs");
+    for forbidden in ["Discard", "sk-test", "/workspace/demo"] {
+        assert!(!wire.to_string().contains(forbidden));
+    }
+}
+
+#[test]
+fn distinct_helpers_yield_to_plans_and_terminal_events() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let read = |items: &[_]| {
+        glance_rollout(dir.path(), items);
+        summarize(source(None, Some(dir.path().into())))
+    };
+    let helper = |id: &str, kind: &str| {
+        json!({"type":"item_completed","item":{
+        "type":"SubAgentActivity","id":"demo","kind":kind,"agent_thread_id":id,"agent_path":"/root/verifier",
+        "model":null,"reasoning_effort":null}})
+    };
+    let mut items = vec![
+        helper(EPICURUS, "started"),
+        helper(HELMHOLTZ, "started"),
+        helper("00000000-0000-4000-8000-000000000001", "started"),
+        helper(EPICURUS, "completed"),
+        helper(EPICURUS, "completed"),
+        helper(HELMHOLTZ, "completed"),
+    ];
+    let s = read(&items);
+    let parent = agent(&s, PARENT);
+    assert_eq!(
+        json!(parent.progress),
+        json!({"kind":"helpers","done":2,"total":3})
+    );
+    assert_eq!(parent.plain_activity, "Waiting for subagents");
+    let child = agent(&s, EPICURUS);
+    assert_eq!(child.goal.as_deref(), Some("verifier"));
+    assert_eq!(json!(child.goal_source), "helper_task");
+    items.push(json!({"type":"function_call","name":"update_plan","arguments":json!({"plan":[
+        {"step":"Read","status":"completed"},{"step":"Test","status":"in_progress"}]}).to_string()}));
+    assert_eq!(
+        json!(agent(&read(&items), PARENT).progress),
+        json!({"kind":"steps","done":1,"total":2,"current":"Test"})
+    );
+    items.push(json!({"type":"task_complete","last_agent_message":"Updated /workspace/demo/feed.rs. Discard this."}));
+    assert_eq!(
+        json!(agent(&read(&items), PARENT).progress),
+        json!({"kind":"finished","summary":"Updated feed.rs."})
+    );
+    items.push(json!({"type":"turn_aborted","reason":"interrupted"}));
+    let s = read(&items);
+    assert_eq!(json!(agent(&s, PARENT).progress), json!({"kind":"stopped"}));
+    assert_eq!(agent(&s, PARENT).plain_activity, "Stopped");
+}
+
+#[test]
+fn dead_turn_does_not_inherit_an_earlier_completion() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let proc = empty_proc();
+    glance_rollout(
+        dir.path(),
+        &[
+            json!({"type":"task_complete","last_agent_message":"Old."}),
+            json!({"type":"turn_started"}),
+            json!({"type":"agent_reasoning"}),
+        ],
+    );
+    let s = summarize(source(Some(proc.path().into()), Some(dir.path().into())));
+    let row = agent(&s, PARENT);
+    assert_eq!(json!(row.progress), json!({"kind":"stopped"}));
+    assert_eq!(row.plain_activity, "Stopped");
+}
+
+#[test]
+fn goals_are_explicit_read_only_and_take_priority_over_helper_names() {
+    use rusqlite::Connection;
+    let dir = tempfile::tempdir().unwrap();
+    let mut src = source(None, Some(dir.path().into()));
+    let db = dir.path().join("state_5.sqlite");
+    fs::copy(&src.db_path, &db).unwrap();
+    src.db_path = db.clone();
+    Connection::open(&db)
+        .unwrap()
+        .execute(
+            "UPDATE threads SET title='Demo title', first_user_message='Discard prompt'",
+            [],
+        )
+        .unwrap();
+    let goals = dir.path().join("goals_1.sqlite");
+    let check = || {
+        let s = summarize(src.clone());
+        assert!(s.sources[0].ok);
+        assert!(agent(&s, PARENT).goal.is_none());
+        assert!(agent(&s, PARENT).goal_source.is_none());
+    };
+    check();
+    assert!(!goals.exists());
+    let conn = Connection::open(&goals).unwrap();
+    check();
+    conn.execute_batch(
+        "CREATE TABLE thread_goals(thread_id TEXT PRIMARY KEY,objective TEXT,status TEXT)",
+    )
+    .unwrap();
+    conn.execute("INSERT INTO thread_goals VALUES (?1,'Review /workspace/demo/feed.rs with sk-testFAKE. Discard this.','active')",[EPICURUS]).unwrap();
+    drop(conn);
+    let before = fs::read(&goals).unwrap();
+    let s = summarize(src);
+    let row = agent(&s, EPICURUS);
+    assert_eq!(row.goal.as_deref(), Some("Review feed.rs with [REDACTED]."));
+    assert_eq!(serde_json::json!(row.goal_source), "codex_goal");
+    assert_eq!(fs::read(goals).unwrap(), before);
+    assert!(!serde_json::to_string(&s).unwrap().contains("Discard"));
+}
+
+#[test]
+fn claude_links_task_descriptions_and_reports_current_and_final_text() {
+    use codex_live_server::source::claude::ClaudeSource;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("projects/demo");
+    let children = project.join("root/subagents");
+    fs::create_dir_all(&children).unwrap();
+    let event = |content, ts: &str| {
+        json!({"type":"assistant","sessionId":"root","cwd":"/workspace/demo","timestamp":ts,"message":{"content":content}}).to_string()
+    };
+    let tasks = event(
+        json!([
+            {"type":"text","text":"Starting."},
+            {"type":"tool_use","name":"Agent","id":"a","input":{"description":"Other job","prompt":"Discard"}},
+            {"type":"tool_use","name":"Task","id":"b","input":{"description":"Check /workspace/demo/feed.rs. Discard.","prompt":"Discard","subagent_type":"demo"}}
+        ]),
+        "2026-12-04T21:49:30Z",
+    );
+    let plan = event(
+        json!([{"type":"tool_use","name":"TodoWrite","input":{"todos":[
+        {"content":"One","status":"completed"},{"content":"Two","status":"completed"},
+        {"content":"Three","status":"in_progress","activeForm":"Testing /workspace/demo/feed.rs"},
+        {"content":"Four","status":"pending"}]}}]),
+        "2026-12-04T21:49:59Z",
+    );
+    fs::write(project.join("root.jsonl"), format!("{tasks}\n{plan}")).unwrap();
+    fs::write(
+        children.join("agent-demo.meta.json"),
+        r#"{"toolUseId":"b","agentType":"demo"}"#,
+    )
+    .unwrap();
+    fs::write(children.join("agent-demo.jsonl"),r#"{"type":"assistant","sessionId":"root","cwd":"/workspace/demo","timestamp":"2026-12-04T21:49:59Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Checked sk-testFAKE. Discard this."}]}}"#).unwrap();
+    let bots = codex_live_server::naming::BotMap::defaults();
+    let src = ClaudeSource {
+        root: dir.path().into(),
+        workspace: "/workspace".into(),
+        proc_root: None,
+        bots: bots.clone(),
+    };
+    let snapshot = || build_summary(&[Box::new(src.clone())], &request(), &bots);
+    let s = snapshot();
+    let parent = agent(&s, "root");
+    assert_eq!(
+        json!(parent.progress),
+        json!({"kind":"steps","done":2,"total":4,"current":"Testing feed.rs"})
+    );
+    assert_eq!(
+        json!(parent.note),
+        json!({"text":"Testing feed.rs","at_ms":NOW_MS-1000})
+    );
+    assert!(parent.goal.is_none());
+    let child = agent(&s, "root:demo");
+    assert_eq!(child.goal.as_deref(), Some("Check feed.rs."));
+    assert_eq!(json!(child.goal_source), "claude_task");
+    assert_eq!(
+        json!(child.progress),
+        json!({"kind":"finished","summary":"Checked [REDACTED]."})
+    );
+    assert_eq!(child.note.as_ref().unwrap().text, "Checked [REDACTED].");
+    assert!(!json!(s).to_string().contains("Discard"));
+
+    fs::write(
+        children.join("agent-demo.meta.json"),
+        r#"{"agentType":"other"}"#,
+    )
+    .unwrap();
+    let ambiguous = snapshot();
+    assert!(agent(&ambiguous, "root:demo").goal.is_none());
+}
+
+#[test]
+fn long_plan_counts_every_step_and_note_clips_on_a_character_boundary() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let note = json!({"type":"item_completed","item":{"type":"AgentMessage","phase":"commentary",
+        "content":[{"type":"Text","text":"é".repeat(140)}]}});
+    let mut steps = vec![json!({"step":"Demo check","status":"completed"}); 12];
+    steps.push(json!({"step":"Verify","status":"in_progress"}));
+    let plan = json!({"type":"function_call","name":"update_plan",
+        "arguments":json!({"plan":steps}).to_string()});
+    glance_rollout(dir.path(), &[note, plan]);
+    let s = summarize(source(None, Some(dir.path().into())));
+    let row = agent(&s, PARENT);
+    assert_eq!(row.steps.len(), 12);
+    assert_eq!(
+        json!(row.progress),
+        json!({"kind":"steps","done":12,"total":13,"current":"Verify"})
+    );
+    assert_eq!(row.note.as_ref().unwrap().text, "é".repeat(119) + "…");
 }

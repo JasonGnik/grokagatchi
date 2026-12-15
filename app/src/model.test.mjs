@@ -7,7 +7,7 @@ const vite = await createServer({ configFile: false, server: { middlewareMode: t
 after(() => vite.close());
 const { bots, preview, limits, providerUsage } = await vite.ssrLoadModule("/src/model.ts");
 const { busiest } = await vite.ssrLoadModule("/src/shell.ts");
-const { device } = await vite.ssrLoadModule("/src/machine.ts");
+const { device, applyControl, canGoBack, jumpPage, openInlineAdvanced, openLog } = await vite.ssrLoadModule("/src/machine.ts");
 const { deviceView, notification } = await vite.ssrLoadModule("/src/view.ts");
 
 const now = Date.UTC(2026, 0, 1);
@@ -97,17 +97,21 @@ test("local errors and update choices fit the existing screen roles", async () =
 });
 
 for (const enabled of [false, true]) {
-  test(`NEXT cycles only Home pages with Friends enabled=${enabled}`, async t => {
+  test(`NEXT and BACK follow enabled pages with Friends enabled=${enabled}`, async t => {
     const build = await createServer({
       configFile: false,
-      define: { "import.meta.env.VITE_FRIENDS_ENABLED": JSON.stringify(String(enabled)) },
+      define: {
+        "import.meta.env.VITE_FRIENDS_ENABLED": JSON.stringify(String(enabled)),
+        "import.meta.env.VITE_SUPABASE_URL": '"https://fixture.supabase.co"',
+        "import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY": '"sb_publishable_fixture"',
+      },
       server: { middlewareMode: true, ws: false, watch: null },
     });
     t.after(() => build.close());
     assert.equal((await build.ssrLoadModule("/src/friends.ts")).FRIENDS_ENABLED, enabled);
-    const { PAGE_ORDER, applyControl, device } = await build.ssrLoadModule("/src/machine.ts");
+    const { PAGE_ORDER, applyControl, canGoBack, device, jumpPage } = await build.ssrLoadModule("/src/machine.ts");
     const { controlContext, deviceView } = await build.ssrLoadModule("/src/view.ts");
-    const pages = ["main", "sleeping", "friends", "settings"];
+    const pages = enabled ? ["main", "sleeping", "friends", "settings"] : ["main", "sleeping", "settings"];
     assert.deepEqual(PAGE_ORDER, pages);
     const agents = [run("done"), run("done", "Beta Bot")];
     agents[0].recent_log = [{ kind: "run", text: "fixture check", ts: new Date(now).toISOString() }];
@@ -122,6 +126,13 @@ for (const enabled of [false, true]) {
     for (const page of [...pages, "main"]) {
       assert.equal(screen.device.page, page);
       assert.equal(screen.device.log, null);
+      assert.equal(canGoBack(screen.device), page !== "main");
+      const before = screen.device;
+      press("back");
+      assert.equal(screen.device.page, pages[Math.max(0, pages.indexOf(page) - 1)]);
+      if (page === "main") assert.equal(screen.device, before);
+      else press("page");
+      assert.equal(screen.device.page, page);
       const view = deviceView(snap, screen);
       assert.doesNotMatch(view.mode, /vlog/);
       assert.doesNotMatch(Object.values(view.sections).join(""), /fixture check|>LOG</);
@@ -134,8 +145,111 @@ for (const enabled of [false, true]) {
     assert.match(deviceView(snap, screen).sections.body, /fixture check/);
     press("back");
     assert.equal(screen.device.log, null);
+    assert.equal(screen.device.panel, "agent");
+    press("back");
+    assert.equal(screen.device.panel, "history");
+    const history = screen.device;
+    press("page");
+    assert.equal(screen.device.panel, undefined);
+    press("back");
+    assert.deepEqual(screen.device, history);
+    press("back");
+    assert.deepEqual(screen.device, jumpPage("sleeping"));
+
+    if (!enabled) {
+      assert.equal(jumpPage("friends").page, "main");
+      return;
+    }
+    screen.social = { me: "", mode: { page: "list", index: 0 }, data: { people: [] } };
+    for (const page of ["friends", "settings"]) {
+      screen.device = jumpPage(page);
+      if (page === "settings") {
+        screen.device.index = controlContext(snap, screen).ids.indexOf("__sharing__");
+        assert.ok(screen.device.index > 0);
+      }
+      const opener = structuredClone(screen.device);
+      assert.match(deviceView(snap, screen).sections.body, /Sign in/);
+      press("open");
+      assert.match(deviceView(snap, screen).sections.head, /SIGN IN/);
+      assert.equal(canGoBack(screen.device), true);
+      press("back");
+      assert.deepEqual(screen.device, opener);
+      assert.doesNotMatch(deviceView(snap, screen).sections.head, /SIGN IN/);
+    }
   });
 }
+
+test("BACK retraces helper, session and bot, HOME clears every level", () => {
+  const ctx = { ids: ["one", "two"], nameOf: id => id, rows: ["first", "second"], helpers: [], maxOffset: 3 };
+  const press = (state, key) => applyControl(state, key, ctx).device;
+  const main = press(device(), "right");
+  assert.equal(main.index, 1);
+  assert.equal(canGoBack(main), false);
+  assert.equal(press(main, "back"), main);
+  const bot = press(press(main, "open"), "down");
+  assert.equal(bot.drill, "two");
+  assert.equal(bot.row, 1);
+  const detail = press(press(bot, "open"), "down");
+  assert.equal(detail.panel, "agent");
+  assert.equal(detail.selected, "second");
+  assert.equal(detail.offset, 1);
+  const helper = openLog(detail, "child");
+  assert.equal(helper.log, "child");
+  assert.deepEqual(press(helper, "back"), detail);
+  assert.deepEqual(press(detail, "back"), bot);
+  assert.deepEqual(press(bot, "back"), main);
+  const stats = press(detail, "page");
+  assert.equal(stats.panel, "stats");
+  assert.deepEqual(press(stats, "back"), detail);
+  assert.deepEqual(press(press(stats, "page"), "back"), stats);
+  const history = press(bot, "page");
+  assert.equal(history.panel, "history");
+  assert.deepEqual(press(history, "back"), bot);
+  assert.deepEqual(press(history, "page"), bot);
+  assert.deepEqual(press(press(history, "open"), "back"), history);
+  for (const state of [bot, history, detail, helper, stats]) {
+    assert.equal(canGoBack(state), true);
+    assert.deepEqual(press(state, "home"), device());
+  }
+});
+
+test("friend detail returns to the list or rankings that opened it", async () => {
+  const { Social } = await vite.ssrLoadModule("/src/social.ts");
+  const social = new Social(() => {}, () => ({}));
+  social.me = "me";
+  social.data = { sharing: true, people: [{ handle: "friend" }], requests: [] };
+  const list = social.mode;
+  social.control("open");
+  assert.equal(social.mode.page, "visit");
+  assert.equal(social.control("back"), true);
+  assert.equal(social.mode, list);
+  social.click("ranks");
+  const ranks = social.mode;
+  social.click("visit-friend");
+  const visit = social.mode;
+  social.control("open");
+  assert.equal(social.mode.page, "picker");
+  for (const opener of [visit, ranks, list]) {
+    assert.equal(social.control("back"), true);
+    assert.equal(social.mode, opener);
+  }
+  assert.equal(social.control("back"), false);
+});
+
+test("settings edits stay in place and BACK closes inline Advanced", () => {
+  const settings = jumpPage("settings");
+  const ctx = { ids: ["__shell__", "__advanced__"] };
+  for (const [key, edit] of [["left", -1], ["right", 1], ["open", 1]]) {
+    const step = applyControl(settings, key, ctx);
+    assert.equal(step.edit, edit);
+    assert.equal(step.device, settings);
+  }
+  const row = applyControl(settings, "down", ctx).device;
+  assert.equal(applyControl(row, "open", ctx).advanced, true);
+  const advanced = openInlineAdvanced(row);
+  assert.deepEqual(applyControl(advanced, "back", ctx).device, row);
+  assert.deepEqual(applyControl(advanced, "home", ctx).device, device());
+});
 
 test("Codex ring, tooltip and charm expire together at the weekly reset", () => {
   const reset = { epoch: now / 1000 };

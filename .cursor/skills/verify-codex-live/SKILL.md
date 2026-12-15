@@ -40,7 +40,7 @@ Binary launch copies `fixtures/sessions` and `fixtures/state_fixture.sqlite` int
 - `DB_PATH`, `SESSIONS_DIR`, `PROC_ROOT`, `RUNS_DIR`, and `CODEX_HOME` inside the scratch directory
 - `CLAUDE_DIR`, `GEMINI_DIR`, `GROK_HOME`, and `BOTS_PATH` pointed at paths that do not exist, except for `--sample mixed`, which points them at the copied provider fixtures and a bots file
 - `CODEX_CLOUD=off`, and `GROK_DASHBOARD_API_KEY` removed, except for `--sample cloud`, which sets a fixture key, `GROK_DASHBOARD_API_BASE` to the local stand-in, and `CODEX_CLOUD_BIN` to `codex-cloud-fake.sh`
-- `PROC_ROOT` contains an empty pid `1` so `/health` reports the process scan as readable. `fixtures-live` also writes the fake `codex exec` at pid 4242. Pid 1 is not a Codex process and does not appear in the summary.
+- `PROC_ROOT` contains an empty pid `1` so `/health` reports the process scan as readable. Both `fixtures-live` and `mixed` add the fake `codex exec` at pid 4242. `mixed` also appends a pending tool call to the scratch copy of the Api Server rollout. Pid 1 is not a Codex process and does not appear in the summary.
 
 The instance file is `.cursor/skills/verify-codex-live/run/instance.json`. A second launch fails while those pids are alive.
 
@@ -59,6 +59,7 @@ Doctor is read-only. It passes when all three pids are alive, their command line
 ```bash
 node .cursor/skills/verify-codex-live/verify.mjs drive feed
 node .cursor/skills/verify-codex-live/verify.mjs drive playground
+node .cursor/skills/verify-codex-live/verify.mjs drive glance
 node .cursor/skills/verify-codex-live/verify.mjs drive drill-in
 node .cursor/skills/verify-codex-live/verify.mjs drive offline
 node .cursor/skills/verify-codex-live/verify.mjs drive settings

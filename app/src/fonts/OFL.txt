@@ -4,6 +4,9 @@ Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with Reserv
 VT323
 Copyright 2011 The VT323 Project Authors (peter.hull@oikoi.com), with Reserved Font Name "VT323".
 
-Both fonts are licensed under the SIL Open Font License, Version 1.1.
+IBM Plex Mono
+Copyright 2017 IBM Corp. All rights reserved.
+
+All three fonts are licensed under the SIL Open Font License, Version 1.1.
 The license text is at https://openfontlicense.org and https://scripts.sil.org/OFL.
 This notice and the license must travel with the font files.

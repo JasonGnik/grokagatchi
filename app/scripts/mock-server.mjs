@@ -2,6 +2,7 @@
 //   node scripts/mock-server.mjs [--file <summary.json>] [--port 8787]   serve a summary file (re-sent on change)
 //   node scripts/mock-server.mjs --demo                                  six bots in every state, live changes
 //   node scripts/mock-server.mjs --down                                  503 on every route (offline UI)
+import { glanceCast } from "./glance-cast.mjs";
 import { createServer } from "node:http";
 import { readFileSync, watchFile } from "node:fs";
 import { parseArgs } from "node:util";
@@ -61,7 +62,7 @@ createServer((req, res) => {
     req.on("end", () => {
       const payload = JSON.parse(Buffer.concat(chunks).toString() || "{}");
       hold = true;
-      summary = payload.layout === "overview" ? overviewSummary(payload.poll) : payload.layout === "stress"
+      summary = payload.layout === "glance" ? glanceCast(Date.now(), payload.finishedOnly) : payload.layout === "overview" ? overviewSummary(payload.poll) : payload.layout === "stress"
         ? stressSummary(payload.attention === "error" ? "error" : "needs_you", payload.reason !== false, payload.activity)
         : castSummary(Number(payload.count));
       if (payload.indexed !== undefined) {
@@ -146,7 +147,7 @@ function demo(step) {
     const [cached, fresh, output, reasoning] = tok;
     const live = state !== "done" && state !== "stopped" && state !== "error";
     const a = {
-      id, parent_id: null, provider: "codex", bot, nickname: null, state, status: state,
+      id, parent_id: null, provider: "codex", bot, display_label: bot, nickname: null, state, status: state,
       current_activity: { working: "running exec_command: cargo test", thinking: "reasoning", idle: "idle for 3m", done: "finished", stopped: "stopped", error: "error: exit 101" }[state],
       plain_activity: { working: "Working", thinking: "Thinking", idle: "", done: "Finished", stopped: "Stopped", error: "Error" }[state],
       steps: [],
@@ -346,6 +347,10 @@ function stressSummary(attention, withReason = true, activity) {
     { ts: new Date(now - 3 * 60e3).toISOString(), kind: "read", text: "the brief" },
     { ts: new Date(now - 60e3).toISOString(), kind: "write", text: "the reply" },
   ];
+  if (error) {
+    clock.provider = "claude";
+    clock.progress = { kind: "steps", done: 3, total: 4, current: "Send the note" };
+  }
   clock.children = [helper.id];
   base.agents.push(helper);
   for (const agent of base.agents) {
@@ -369,7 +374,7 @@ function castSummary(count) {
   for (let i = seeds.length; i < count; i++) {
     const clone = structuredClone(web);
     clone.id = `cast-${i}`;
-    clone.bot = `Cast ${i + 1}`;
+    clone.display_label = clone.bot = `Cast ${i + 1}`;
     clone.children = [];
     clone.attention = "none";
     clone.state = "working";
@@ -447,7 +452,7 @@ function overviewSummary(poll) {
     }
   }
   agents.push({ ...agents[1], id: "finished-child", nickname: "Tickbit", state: "done", status: "done",
-    agent_task: "Checks", liveness: "recent", ended_at: new Date(now).toISOString() });
+    agent_task: "Checks", started_at: new Date(now - 4 * 60000).toISOString(), liveness: "recent", ended_at: new Date(now).toISOString() });
   agents[0].children.push("finished-child");
   base.agents = poll ? agents.reverse() : agents;
   return base;

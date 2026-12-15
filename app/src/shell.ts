@@ -2,6 +2,7 @@
 // Lemon Pop is the default. The window is the shell's shape: 400×500.
 // The charm window is 84×100 so the count and the alert sit inside it.
 // The charm drawing itself stays 72×92.
+import { PAGE_ORDER } from "./machine";
 import { character, visualOf } from "./states";
 import { characterKey, spriteByKey, spriteFor, type Sprite } from "./sprites";
 import { alertKind, isBusy, preview, providerUsage, splitBots, type FeedSnapshot } from "./model";
@@ -290,7 +291,7 @@ export function installShell(device: HTMLElement, id: string = DEFAULT_SHELL_ID)
   if (!host) {
     device.insertAdjacentHTML(
       "beforeend",
-      `<div id="shell" class="shell" data-tauri-drag-region="deep" data-pages="main sleeping friends settings">
+      `<div id="shell" class="shell" data-tauri-drag-region="deep">
         <svg class="egg" viewBox="0 0 400 500" aria-hidden="true"></svg>
         <div class="lcd" data-region="lcd" data-tauri-drag-region="false"><main id="app" class="screen"></main><i class="scan"></i></div>
         <div class="slot"></div>
@@ -312,7 +313,7 @@ export function installShell(device: HTMLElement, id: string = DEFAULT_SHELL_ID)
     );
   }
   if (!host) return;
-  host.dataset.pages = "main sleeping friends settings";
+  host.dataset.pages = PAGE_ORDER.join(" ");
   host.dataset.shell = skin.id;
   if (!device.querySelector(".grip")) {
     device.insertAdjacentHTML(
@@ -320,13 +321,21 @@ export function installShell(device: HTMLElement, id: string = DEFAULT_SHELL_ID)
       `<button type="button" class="grip se sogrip" data-corner="se" data-tauri-drag-region="false" aria-label="Resize">${GRIP}</button><div class="sztip" hidden></div>`,
     );
   }
-  const svg = host.querySelector(".egg");
-  if (svg) svg.innerHTML = shellSvg(skin);
+  paintSurface(host, document.body.dataset.surface === "screen");
   const charm = device.querySelector(".charm-egg");
   if (charm) charm.innerHTML = charmSvg(skin);
+}
+
+export function paintSurface(host: HTMLElement, screen: boolean) {
+  const svg = host.querySelector(".egg");
+  if (svg) svg.innerHTML = screen ? "" : shellSvg(resolveShell(host.dataset.shell));
   const slot = host.querySelector(".slot");
   if (slot) {
     slot.innerHTML = HITS.map((hit) => {
+      if (screen) {
+        if (hit.act === "collapse") return "";
+        return `<button type="button" class="hit" data-act="${hit.act}" data-tauri-drag-region="false" aria-label="${hit.label}">${hit.act === "page" ? "Next" : hit.label}</button>`;
+      }
       const size = hit.small ? 22 : 36;
       return `<button type="button" class="hit" data-act="${hit.act}" data-tauri-drag-region="false" aria-label="${hit.label}" style="left:${hit.x}px;top:${hit.y}px;width:${size}px;height:${size}px"></button>`;
     }).join("");

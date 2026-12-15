@@ -66,7 +66,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [
@@ -97,6 +97,9 @@
       "reasoning_effort": "high",
       "git_branch": "feat/live-tree",
       "display_label": "live-tree",
+      "progress": {
+        "kind": "stopped"
+      },
       "agent_path": null,
       "depth": 0,
       "children": [
@@ -116,7 +119,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [],
@@ -141,6 +144,11 @@
       "reasoning_effort": "high",
       "git_branch": "feat/live-tree",
       "agent_task": "Verify",
+      "progress": {
+        "kind": "stopped"
+      },
+      "goal_source": "helper_task",
+      "goal": "verify",
       "agent_path": "/root/verify",
       "depth": 1,
       "children": [],
@@ -157,7 +165,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [],
@@ -182,6 +190,11 @@
       "reasoning_effort": "high",
       "git_branch": "feat/live-tree",
       "agent_task": "Parser",
+      "progress": {
+        "kind": "stopped"
+      },
+      "goal_source": "helper_task",
+      "goal": "parser",
       "agent_path": "/root/parser",
       "depth": 1,
       "children": [],
@@ -198,7 +211,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [],
@@ -223,6 +236,9 @@
       "reasoning_effort": "high",
       "git_branch": "feat/add-search",
       "display_label": "add-search",
+      "progress": {
+        "kind": "stopped"
+      },
       "agent_path": null,
       "depth": 0,
       "children": [
@@ -241,7 +257,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [],
@@ -266,6 +282,11 @@
       "reasoning_effort": "high",
       "git_branch": "feat/add-search",
       "agent_task": "Comment review",
+      "progress": {
+        "kind": "stopped"
+      },
+      "goal_source": "helper_task",
+      "goal": "comment_review",
       "agent_path": "/root/comment_review",
       "depth": 1,
       "children": [],
@@ -282,7 +303,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [
@@ -313,6 +334,9 @@
       "reasoning_effort": "high",
       "git_branch": "feat/auth-retry",
       "display_label": "auth-retry",
+      "progress": {
+        "kind": "stopped"
+      },
       "agent_path": null,
       "depth": 0,
       "children": [],
@@ -329,7 +353,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [],
@@ -354,6 +378,9 @@
       "reasoning_effort": "high",
       "git_branch": "feat/add-filter",
       "display_label": "add-filter",
+      "progress": {
+        "kind": "stopped"
+      },
       "agent_path": null,
       "depth": 0,
       "children": [
@@ -372,7 +399,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [
@@ -403,6 +430,11 @@
       "reasoning_effort": "high",
       "git_branch": "feat/add-filter",
       "agent_task": "Reviewer",
+      "progress": {
+        "kind": "stopped"
+      },
+      "goal_source": "helper_task",
+      "goal": "reviewer",
       "agent_path": "/root/reviewer",
       "depth": 1,
       "children": [],
@@ -419,7 +451,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [],
@@ -444,6 +476,9 @@
       "reasoning_effort": "high",
       "git_branch": "readme-refresh",
       "display_label": "readme-refresh",
+      "progress": {
+        "kind": "stopped"
+      },
       "agent_path": null,
       "depth": 0,
       "children": [],
@@ -460,7 +495,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [],
@@ -485,6 +520,9 @@
       "reasoning_effort": "high",
       "git_branch": "feat/cleanup",
       "display_label": "cleanup",
+      "progress": {
+        "kind": "stopped"
+      },
       "agent_path": null,
       "depth": 0,
       "children": [],
@@ -501,7 +539,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [],
@@ -526,6 +564,9 @@
       "reasoning_effort": "high",
       "git_branch": "update-guide",
       "display_label": "update-guide",
+      "progress": {
+        "kind": "stopped"
+      },
       "agent_path": null,
       "depth": 0,
       "children": [],
@@ -542,7 +583,7 @@
       "state": "done",
       "status": "done",
       "current_activity": "finished",
-      "plain_activity": "Finished",
+      "plain_activity": "Stopped",
       "steps": [],
       "attention": "finished",
       "recent_log": [],
@@ -567,6 +608,9 @@
       "reasoning_effort": "high",
       "git_branch": "update-guide",
       "display_label": "update-guide",
+      "progress": {
+        "kind": "stopped"
+      },
       "agent_path": null,
       "depth": 0,
       "children": [],

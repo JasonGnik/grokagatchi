@@ -1,15 +1,17 @@
-import "@fontsource/press-start-2p/400.css";
-import "@fontsource/ibm-plex-mono/400.css";
-import "@fontsource/ibm-plex-mono/600.css";
+import { normalizeFeed } from "./glance";
 import "./design/playground.css";
 import "./app.css";
 import "./social.css";
-import { FRIENDS_ENABLED } from "./friends";
+import { configured } from "./friends-api";
 import { Social } from "./social";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { applyChrome, type WindowState } from "./chrome";
-import { PAGE_ORDER, SCALE_MIN, SCALE_MAX, applyControl, canGoBack, controlFor, device as fresh, jumpPage, selectRow, stepScale, turnLog, turnSheet, type Control, type Device } from "./machine";
+import {
+  PAGE_ORDER, SCALE_MIN, SCALE_MAX, applyControl, botHistory, canGoBack, controlFor,
+  device as fresh, goBack, jumpPage, openInlineAdvanced, openLog, selectRow, stepScale,
+  turnLog, turnSheet, type Control, type Device,
+} from "./machine";
 import { demoSnapshot } from "./demo";
 import { connection, duration, limits, splitBots, type Config, type FeedSnapshot } from "./model";
 import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
@@ -39,7 +41,7 @@ let chrome: WindowState = {
   screen_scale: 1.75,
 };
 let ui: Device = fresh();
-const social = FRIENDS_ENABLED ? new Social(render, () => ({ feed: snap, settings: appearance })) : undefined;
+const social = configured ? new Social(render, () => ({ feed: snap, settings: appearance })) : undefined;
 let settingsError = "";
 let testResult = "";
 let plainResult = "";
@@ -128,6 +130,7 @@ function render() {
   const readings = snap?.summary ? limits(snap.summary, now) : [];
   nextReset = Math.min(...readings.map(row => row.resetsAtMs ?? Infinity));
   paintCharm(snap, appearance.characters, now);
+  if (ui.notice === "github" && social?.me) ui = goBack(ui);
   paintAdvanced();
   if (!ticking() || !snap) return;
   if (configReady && connection(config) === "setup") {
@@ -136,6 +139,7 @@ function render() {
     if (document.body.dataset.surface === "screen") void fit();
     return;
   }
+  if ((ui.page === "main" || ui.page === "sleeping") && !ui.drill && snap.summary) ui.index = Math.min(ui.index, Math.max(0, idsFor(snap, ui, appearance).length - 1));
   if (ui.drill && snap.summary) {
     if (!snap.summary.agents.some(a => a.bot === ui.bot && !a.parent_id)) ui = fresh();
     else {
@@ -144,11 +148,11 @@ function render() {
       const row = anchored >= 0 ? anchored : Math.min(ui.row, Math.max(0, ctx.rows.length - 1));
       ui = { ...ui, row, selected: ctx.rows[row], offset: Math.min(ui.offset ?? 0, ctx.maxOffset) };
       if (!ctx.rows.length && (ui.panel === "agent" || ui.panel === "stats")) {
-        ui = { ...ui, panel: "history", row: 0, selected: undefined, helper: undefined };
+        ui = botHistory(ui);
         ui.selected = controlContext(snap, screen()).rows[0];
       }
       if (ui.helper && !ctx.helpers.includes(ui.helper)) ui.helper = undefined;
-      if (ui.log && !snap.summary.agents.some(a => a.id === ui.log)) ui.log = null;
+      if (ui.log && !snap.summary.agents.some(a => a.id === ui.log)) ui = goBack(ui);
     }
   }
   noteConnection(snap);
@@ -173,14 +177,6 @@ function render() {
 
 function tick() {
   const now = Date.now();
-  // A new timestamp alone must not replace the tile and restart its sprite.
-  for (const el of root.querySelectorAll<HTMLElement>("[data-activity-id]")) {
-    const id = el.dataset.activityId;
-    const run = snap?.summary?.agents.find(agent => agent.id === id);
-    if (!run) continue;
-    const label = duration(now - run.last_activity_ms).split(" ", 1)[0].replace(/m$/, " min") + " ago";
-    if (el.textContent !== label) el.textContent = label;
-  }
   for (const el of root.querySelectorAll<HTMLElement>("[data-until]")) {
     const left = Number(el.dataset.until) - now;
     el.textContent = left > 0 ? duration(left) : "now";
@@ -245,7 +241,7 @@ async function choose(index: number) {
 }
 
 function runControl(control: Control): void {
-  if (connection(config) === "setup" && !["bigger", "smaller", "reset-size"].includes(control)) {
+  if (!ui.notice && connection(config) === "setup" && !["bigger", "smaller", "reset-size"].includes(control)) {
     if (control === "home" || control === "open") return void choose(choice);
     choice = (choice + (["left", "up", "back"].includes(control) ? 2 : 1)) % 3;
     return render();
@@ -256,16 +252,11 @@ function runControl(control: Control): void {
       if (control !== "home") return render();
     }
     if (control === "home" || control === "page") social.list();
-    if (ui.page === "friends" && social.control(control)) return render();
-  }
-  if (social && ui.page === "settings" && idsFor(snap, ui, appearance)[ui.index] === "__sharing__"
-      && ["open", "left", "right"].includes(control)) {
-    if (!social.me) ui = jumpPage("friends");
-    social.toggle();
-    return render();
+    if (ui.page === "friends" && social.me && !ui.notice && social.control(control)) return render();
   }
   const step = applyControl(ui, control, controlContext(snap, screen()));
   ui = step.device;
+  if (step.sharing) social?.toggle();
   if (step.edit && ui.page === "settings" && !ui.notice) {
     if (idsFor(snap, ui, appearance)[ui.index] === "__demo__") return void choose(0);
     appearance = applyEdit(appearance, snap, ui, step.edit);
@@ -374,7 +365,7 @@ function armResult() {
 async function watchDesk() {
   await listen<FeedSnapshot>("feed", (event) => {
     if (config.mode === "demo") return;
-    snap = event.payload;
+    snap = normalizeFeed(event.payload);
     if (snap.status === "live") plainResult = "";
     render();
   });
@@ -387,6 +378,10 @@ async function watchDesk() {
 function paintAdvanced(force = false) {
   const host = document.getElementById("advanced");
   if (!host || host.hidden) return;
+  if (document.body.dataset.panel !== "advanced" && ui.notice !== "advanced") {
+    host.hidden = true;
+    return;
+  }
   const field = host.querySelector("textarea");
   if (!force && field && document.activeElement === field) return;
   const saved = config.servers.join("\n");
@@ -396,14 +391,18 @@ function paintAdvanced(force = false) {
 }
 
 async function openAdvanced() {
-  if (document.body.dataset.panel === "advanced") return;
+  if (document.body.dataset.panel === "advanced" || ui.notice === "advanced") return;
+  const opener = ui;
   try {
     const result = await invoke<{ inline?: boolean }>("open_advanced");
     if (!result?.inline) return;
   } catch {
     // The bridge and a build without the command show the panel beside the device.
   }
+  if (ui !== opener) return;
+  ui = openInlineAdvanced(opener);
   showInlineAdvanced();
+  syncButtons();
 }
 
 function showInlineAdvanced() {
@@ -508,7 +507,7 @@ document.addEventListener("click", async (event) => {
   if (shellPick) {
     appearance = { ...appearance, shell: shellPick };
     installShell(deviceEl, appearance.shell);
-    ui = { ...ui, page: "settings", index: 0, drill: null, row: 0, log: null, logPage: 0, notice: null };
+    ui = jumpPage("settings");
     settingsError = "";
     void saveAppearance();
     render();
@@ -528,8 +527,9 @@ document.addEventListener("click", async (event) => {
   }
   const go = target.closest<HTMLElement>("[data-go]")?.dataset.go;
   if (go) {
-    const ids = idsFor(snap, { page: "settings", index: 0, drill: null, row: 0, log: null, logPage: 0, notice: null }, appearance);
-    ui = { page: "settings", index: Math.max(0, ids.indexOf(go)), drill: null, row: 0, log: null, logPage: 0, notice: null };
+    const settings = jumpPage("settings");
+    const ids = idsFor(snap, settings, appearance);
+    ui = { ...settings, index: Math.max(0, ids.indexOf(go)) };
     runControl("open");
     return;
   }
@@ -541,7 +541,7 @@ document.addEventListener("click", async (event) => {
   }
   const child = target.closest<HTMLElement>("[data-child]")?.dataset.child;
   if (child && ui.panel === "agent") {
-    ui = { ...ui, log: child, logPage: 0 };
+    ui = openLog(ui, child);
     return render();
   }
   const rowPick = target.closest<HTMLElement>(".ag-row")?.dataset.row;
@@ -557,7 +557,7 @@ document.addEventListener("click", async (event) => {
   }
   const sheet = target.closest<HTMLElement>("[data-sheet]")?.dataset.sheet;
   if (sheet && snap?.summary) {
-    ui = turnSheet(ui, Number(sheet) < 0 ? -1 : 1, splitBots(snap.summary, Date.now()).awake.length);
+    ui = turnSheet(ui, Number(sheet) < 0 ? -1 : 1, splitBots(snap.summary).awake.length);
     render();
     return;
   }
@@ -604,7 +604,8 @@ root.addEventListener("input", event => {
 document.addEventListener("keydown", (event) => {
   if ((event.target as HTMLElement).closest("[data-update]")) return;
   const typing = (event.target as HTMLElement).closest("textarea, input");
-  if (typing && !(typing.matches(".sf-input") && ["Enter", "Escape"].includes(event.key))) return;
+  if (typing && !(typing.matches(".sf-input") && ["Enter", "Escape"].includes(event.key))
+      && !(ui.notice === "advanced" && event.key === "Escape")) return;
   const control = controlFor(event);
   if (!control) return;
   event.preventDefault();
@@ -857,7 +858,7 @@ async function startAdvanced() {
   }
   configReady = true;
   try {
-    snap = await invoke<FeedSnapshot>("feed_snapshot");
+    snap = normalizeFeed(await invoke<FeedSnapshot>("feed_snapshot"));
   } catch {
     snap = undefined;
   }
@@ -911,7 +912,7 @@ async function start() {
   } catch {
     // Lemon Pop stays. A missing settings file must not blank the LCD.
   }
-  if (!snap) snap = await invoke<FeedSnapshot>("feed_snapshot");
+  if (!snap) snap = normalizeFeed(await invoke<FeedSnapshot>("feed_snapshot"));
   render();
   await fit();
   let minute = Math.floor(Date.now() / 60_000);
@@ -924,9 +925,9 @@ async function start() {
       return render();
     }
     // A quiet feed may send no delta when the ten-minute warning becomes due.
-    const refresh = root.querySelector<HTMLElement>("[data-refresh]")?.dataset.refresh;
+    const due = Array.from(root.querySelectorAll<HTMLElement>("[data-refresh]")).some(el => Date.now() >= Number(el.dataset.refresh));
     const now = Math.floor(Date.now() / 60_000);
-    if (now !== minute || (refresh && Date.now() >= Number(refresh))) render();
+    if (due || now !== minute) render();
     else tick();
     minute = now;
   }, 1000);

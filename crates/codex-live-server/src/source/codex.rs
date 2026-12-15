@@ -3,14 +3,14 @@
 use super::{absent, SessionSource, SnapshotRequest, SourceHealth, SourceSnapshot};
 use crate::db::{self, DbSnapshot, ThreadRow};
 use crate::naming::BotMap;
-use crate::phrase::describe;
 use crate::procfs::{self, ProcScan};
 use crate::redact::clean;
 use crate::rollout::{self, RolloutSummary};
 use crate::state::{current_activity, turn_state, LastEvent, StateInput, TurnState};
 use crate::time::iso_from_ms;
 use codex_live_types::{
-    Agent, Liveness, ProcessInfo, Provider, SessionOrigin, SourceStatus, TokenSource, Tokens,
+    Agent, GoalSource, Liveness, ProcessInfo, Provider, SessionOrigin, SourceStatus, TokenSource,
+    Tokens,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -280,6 +280,10 @@ pub fn assemble(
         }
     }
 
+    let assignments: HashMap<_, _> = cands
+        .iter()
+        .filter_map(|c| Some((c.row.id.as_str(), &c.rollout.as_ref()?.assignments)))
+        .collect();
     let mut agents: Vec<Agent> = cands
         .iter()
         .map(|c| {
@@ -289,9 +293,14 @@ pub fn assemble(
                 workspace,
                 bots,
                 children.remove(&c.row.id).unwrap_or_default(),
+                db.goals.get(&c.row.id),
+                c.parent_id
+                    .as_deref()
+                    .and_then(|parent| assignments.get(parent)?.get(&c.row.id)),
             )
         })
         .collect();
+    super::finish::inherit_projects(&mut agents);
     agents.sort_by(|a, b| {
         b.last_activity_ms
             .cmp(&a.last_activity_ms)
@@ -378,9 +387,11 @@ fn to_agent(
     workspace: &Path,
     bots: &BotMap,
     children: Vec<String>,
+    objective: Option<&String>,
+    assignment: Option<&String>,
 ) -> Agent {
     let row = c.row;
-    let names = bots.resolve(&row.cwd, workspace);
+    let names = bots.resolve_with_origin(&row.cwd, workspace, row.origin_key.as_deref());
     let quiet_secs = (req.now_ms - c.last_activity_ms).max(0) / 1000;
     let last_event = c.rollout.as_ref().map_or(LastEvent::None, |r| r.last_event);
     let state = turn_state(
@@ -413,12 +424,10 @@ fn to_agent(
     let depth = spawn
         .and_then(|s| s.depth)
         .unwrap_or(u32::from(c.parent_id.is_some()));
-    let observation = c
-        .rollout
-        .as_ref()
-        .map(|r| r.observation.clone())
-        .unwrap_or_default();
-    let (plain_activity, steps, attention) = describe(Provider::Codex, &observation, state);
+    let empty = crate::phrase::Observation::default();
+    let observation = c.rollout.as_ref().map_or(&empty, |r| &r.observation);
+    let (plain_activity, steps, attention, progress) =
+        observation.describe_session(Provider::Codex, state, last_event, c.live, row.created_ms);
 
     let agent_path = row
         .agent_path
@@ -437,6 +446,17 @@ fn to_agent(
             None,
         )
     };
+    let goal = objective
+        .cloned()
+        .map(|g| (g, GoalSource::CodexGoal))
+        .or_else(|| {
+            c.parent_id.as_ref()?;
+            assignment
+                .cloned()
+                .or_else(|| agent_path.as_deref().and_then(rollout::helper_task))
+                .map(|g| (g, GoalSource::HelperTask))
+        });
+    let (goal, goal_source) = goal.unzip();
     Agent {
         id: row.id.clone(),
         parent_id: c.parent_id.clone(),
@@ -444,6 +464,7 @@ fn to_agent(
         source: SessionOrigin::Cli,
         color: names.color,
         server: None,
+        origin_key: names.origin_key,
         bot: names.bot,
         nickname,
         state,
@@ -478,7 +499,10 @@ fn to_agent(
         display_label,
         agent_task,
         pr_url: None,
-        goal: None,
+        note: observation.note.clone(),
+        progress: Some(progress),
+        goal_source,
+        goal,
         agent_path,
         depth,
         children,

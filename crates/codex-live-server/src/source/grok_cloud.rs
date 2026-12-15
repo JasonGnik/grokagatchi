@@ -1035,6 +1035,7 @@ fn map_one(
         source: SessionOrigin::Cloud,
         color: None,
         server: None,
+        origin_key: None,
         bot: repo.clone().unwrap_or_else(|| "grokagatchi".to_string()),
         nickname: cloud_task_title(item.name.as_deref(), goal.as_deref()),
         worktree: repo,
@@ -1058,6 +1059,11 @@ fn map_one(
         agent_task: None,
         git_branch: run.and_then(|r| r.branch.clone()),
         pr_url: run.and_then(|r| r.pr_url.clone()),
+        note: None,
+        progress: super::cloud_progress(live, state, started_ms),
+        goal_source: goal
+            .as_ref()
+            .map(|_| codex_live_types::GoalSource::PullRequest),
         goal,
         agent_path: None,
         depth: 0,
@@ -1673,6 +1679,10 @@ mod tests {
         assert_eq!(
             done.goal.as_deref(),
             Some("Show the cloud run on the device")
+        );
+        assert_eq!(
+            done.goal_source,
+            Some(codex_live_types::GoalSource::PullRequest)
         );
         let err = by("grok:bc-error");
         assert_eq!(err.state, AgentState::Error);
