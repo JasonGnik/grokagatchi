@@ -298,7 +298,7 @@ function summaryLines(g: Glance, showBar = true) {
   const progress = terminal ? `<span class="end-mark">${esc(g.age || "Duration unknown")}</span>`
     : g.progress ? progressLine(g.progress, showBar)
     : '<span class="progress">No progress reported</span>';
-  return `<span class="copy ${g.kind}" data-refresh="${g.refreshAt}">
+  return `<span class="copy ${g.kind}">
     <span class="goal one">${esc(g.goal)}</span>
     <span class="action" data-k="now">${glyph(g.icon)}<span class="sentence one">${esc(g.text)}</span>
     ${g.kind === "finished" ? "" : `<span class="age">${g.short}</span>`}</span>
@@ -316,15 +316,16 @@ function pager(index: number, count: number): string {
   );
 }
 
-function homeRow(bot: BotView, run: Agent, input: ScreenInput, selected: boolean, showBar: boolean) {
-  const g = glance(run, input.now);
+function homeRow(bot: BotView, run: Agent, g: Glance, input: ScreenInput, selected: boolean, showBar: boolean) {
   const sprite = face(bot, input.appearance.characters);
   return `<button class="vtl ${tone(run)} ${g.kind}${selected ? " sel" : ""}" data-id="${esc(run.id)}" data-bot="${esc(bot.bot)}" title="${esc(bot.bot)}">
     <span class="t-pet">${character(sprite, 24, g.face, "", false)}${mark(run)}${tone(run) ? alertHtml(run, input.acked) : ""}</span>
     ${summaryLines(g, showBar)}</button>`;
 }
 
-function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
+type DeviceView = { mode: string; sections: Sections; refreshAt?: number };
+
+function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): DeviceView {
   const summary = snap.summary!;
   const { rows: awake, asleep, title } = homeBots(summary, input.now);
   if (!awake.length) {
@@ -353,11 +354,14 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode:
   const sheet = sheetOf(input.device.index, awake.length);
   const start = sheet * PAGE_SIZE;
   const sections: Sections = { head: header(sheet ? `PAGE ${sheet + 1} · ${awake.length - start} MORE` : title, snap, input.now) };
+  let refreshAt = Infinity;
   awake.slice(start, start + PAGE_SIZE).forEach(({ bot, run, showBar }, i) => {
-    sections[`tile-${run.id}`] = homeRow(bot, run, input, input.device.index === start + i, showBar);
+    const g = glance(run, input.now);
+    refreshAt = Math.min(refreshAt, g.refreshAt);
+    sections[`tile-${run.id}`] = homeRow(bot, run, g, input, input.device.index === start + i, showBar);
   });
   sections.foot = footer(hint, "main", awake.length > PAGE_SIZE ? pager(input.device.index, awake.length) : "");
-  return { mode: "v glance home", sections };
+  return { mode: "v glance home", sections, refreshAt };
 }
 
 function tokenLine(agent: Agent): string {
@@ -533,6 +537,7 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
   const nav = arrows(device.row, rows.length);
   const top = botHeader(selected, glance(selected, now), input, nav, "open");
   const blocks = rows.map(({ run, descendants }, index) => {
+    const g = glance(run, now);
     const limit = input.wide ? 13 : 6;
     const pos = descendants.findIndex(child => child.run.id === device.helper);
     const start = Math.max(0, pos - limit + 1);
@@ -541,7 +546,7 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
     return {
       height: 56 + (kids.length + Number(!!more)) * 17,
       html: `<div class="ag-row${index === device.row ? " sel" : ""}" data-row="${index}" data-id="${esc(run.id)}">
-        <button class="run-title">${summaryLines(glance(run, now))}</button>${kids.map(child => sidekick(child, input).html).join("")}${more}</div>`,
+        <button class="run-title" data-refresh="${g.refreshAt}">${summaryLines(g)}</button>${kids.map(child => sidekick(child, input).html).join("")}${more}</div>`,
     };
   });
   let start = 0, used = 0;
@@ -813,7 +818,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
   };
 }
 
-export function deviceView(snap: FeedSnapshot, input: ScreenInput): { mode: string; sections: Sections } {
+export function deviceView(snap: FeedSnapshot, input: ScreenInput): DeviceView {
   if (!PAGE_ORDER.includes(input.device.page)) input = { ...input, device: device() };
   const social = snap.demo ? undefined : input.social;
   if (social && (input.device.page === "friends" || social.received)) {

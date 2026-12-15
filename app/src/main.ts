@@ -80,26 +80,30 @@ async function answerUpdate(install: boolean) {
   }
 }
 
-let shown = { mode: "", keys: "" };
+let shownMode = "";
 let cache = new Map<string, string>();
 
 function patch(mode: string, sections: Record<string, string>) {
   if (update && sections.head) sections.head = updateHeader(update.version, installing);
-  const keys = Object.keys(sections).join("|");
-  if (mode !== shown.mode || keys !== shown.keys) {
+  const entries = Object.entries(sections);
+  if (mode !== shownMode || entries.length !== cache.size || entries.some(([key]) => !cache.has(key))) {
     root.className = `screen ${mode}`;
-    root.innerHTML = Object.entries(sections)
+    root.innerHTML = entries
       .map(([key, html]) => `<div data-sec="${key}" style="display:contents">${html}</div>`)
       .join("");
-    if (mode !== shown.mode) window.scrollTo(0, 0);
-    shown = { mode, keys };
-    cache = new Map(Object.entries(sections));
+    if (mode !== shownMode) window.scrollTo(0, 0);
+    shownMode = mode;
+    cache = new Map(entries);
     return;
   }
-  for (const [key, html] of Object.entries(sections)) {
+  for (let i = 0; i < entries.length; i++) {
+    const [key, html] = entries[i];
+    let node = root.children[i];
+    if (node.getAttribute("data-sec") !== key) {
+      const match = root.querySelector(`[data-sec="${CSS.escape(key)}"]`)!;
+      node = root.insertBefore(match, node);
+    }
     if (cache.get(key) === html) continue;
-    const node = root.querySelector(`[data-sec="${CSS.escape(key)}"]`);
-    if (!node) continue;
     node.innerHTML = html;
     cache.set(key, html);
   }
@@ -120,14 +124,14 @@ function screen(now = Date.now()): ScreenInput {
   };
 }
 
-let nextReset = Infinity;
+let nextRefresh = Infinity;
 
 function render() {
   syncPause();
   if (!snap?.demo && snap?.status === "live") testResult = "";
   const now = Date.now();
   const readings = snap?.summary ? limits(snap.summary, now) : [];
-  nextReset = Math.min(...readings.map(row => row.resetsAtMs ?? Infinity));
+  nextRefresh = Math.min(...readings.map(row => row.resetsAtMs ?? Infinity));
   paintCharm(snap, appearance.characters, now);
   paintAdvanced();
   if (!ticking() || !snap) return;
@@ -158,6 +162,7 @@ function render() {
   if (offline && !social?.received && ui.page !== "settings" && ui.page !== "friends") patch("v empty", offlineView(snap, stalled && snap.status !== "offline", config.mode === "local"));
   else {
     const view = deviceView(snap, screen(now));
+    nextRefresh = Math.min(nextRefresh, view.refreshAt ?? Infinity);
     patch(view.mode, view.sections);
     if (social?.mode.page === "add") {
       const field = root.querySelector<HTMLInputElement>(".sf-input");
@@ -911,7 +916,7 @@ async function start() {
   let minute = Math.floor(Date.now() / 60_000);
   window.setInterval(() => {
     // The charm also needs to expire on a quiet feed while the LCD is paused.
-    if (Date.now() >= nextReset) return render();
+    if (Date.now() >= nextRefresh) return render();
     if (!ticking()) return;
     if (config.mode === "demo") {
       snap = demoSnapshot(demoStart, Date.now());

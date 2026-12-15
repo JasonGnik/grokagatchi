@@ -193,6 +193,19 @@ test("large lists disclose omitted marks while keeping exact counts and the curr
   }
 });
 
+test("Home advances the refresh deadline without replacing unchanged tile markup", () => {
+  const home = time => {
+    const agent = { ...run("garden"), note: { text: "Checking the form", at_ms: time - 10000 } };
+    const feed = { summary: { ...snap.summary, agents: [agent] } };
+    return deviceView(feed, { now: time, device: device(), appearance: { characters: {} }, acked: new Set() });
+  };
+  const before = home(now);
+  const after = home(now + 3000);
+  assert.equal(before.refreshAt, now + 50000);
+  assert.equal(after.refreshAt, now + 53000);
+  assert.equal(after.sections["tile-garden"], before.sections["tile-garden"]);
+});
+
 test("the quiet feed refresh follows the note clock across a minute boundary", () => {
   const agent = { ...run("garden"), note: { text: "Checking the form", at_ms: now - 119999 } };
   const before = glance(agent, now);
