@@ -1,15 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.1.6
 
 ### Added
 
+- Bot and session screens show the goal, current activity and progress in plain English.
 - Friends and GitHub contributions are on in release builds.
 - Watch Local Codex starts a bundled read-only server for Codex and Claude Code, or reuses a healthy local server.
 - The desktop app offers signed updates and installs them with your approval.
 
+### Changed
+
+- Home shows a grid of tiles and leaves out logs and last results.
+- Sessions are grouped by project, with worktrees listed under the same repository. `bots.json` is optional.
+- BACK returns to the previous page or goes up one level if there’s no previous page.
+- Friends → Ranks shows pull requests and commits in aligned columns with headings.
+
 ### Fixed
 
+- The app bundles IBM Plex Mono to prevent text from overlapping on Macs.
+- Codex usage no longer shows stale totals after a reset.
 - Updated the installation guide with the macOS 15 Gatekeeper steps.
 
 ## 0.1.5
