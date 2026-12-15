@@ -30,6 +30,7 @@ url = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-nspanel = "2.1"
+security-framework = "3"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test", "unstable"] }

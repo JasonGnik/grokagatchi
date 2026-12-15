@@ -184,7 +184,8 @@ function updated(run: Agent) {
 }
 
 export function terminal(run: Agent) {
-  return run.progress?.kind === "finished" || run.progress?.kind === "stopped";
+  if (!run.progress) return run.state === "done" || run.state === "stopped";
+  return run.progress.kind === "finished" || run.progress.kind === "stopped";
 }
 
 function waitingForYou(run: Agent) {

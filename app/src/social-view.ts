@@ -27,9 +27,11 @@ function avatar(p: Friend) {
   return `<span class="sf-avatar" style="border-color:${colors[p.shell]}">${sprite(face(p), 22, status(p) !== "working")}</span>`;
 }
 
+const commitHint = "Estimated public commits from pushes or credited commits. Some pushes may be missing.";
+
 function stats(p: Friend, period: Social["period"]) {
   const score = p.score;
-  return `<span>${score[`prs_${period}`]} PRs merged</span><span>${score[`commits_${period}`]} commits pushed</span>`;
+  return `<span>${score[`prs_${period}`]} PRs merged</span><span title="${commitHint}">~${score[`commits_${period}`]} public commits</span>`;
 }
 
 function periodButton(s: Social) {
@@ -67,7 +69,7 @@ function ranks(s: Social, period: "today" | "week", offset: number) {
   const above = mine && rows[mine.rank - 2];
   const nudge = above ? `Merge ${above.value - mine.value + 1} to beat @${above.person.handle}` : "You're in first place";
   const visible = rows.slice(offset, offset + 5).map(({ person: p, rank, value }) => {
-    return btn(p.handle === s.me ? "more" : "visit-" + p.handle, `<span>${rank}</span>${sprite(face(p), 18)}${name(p.handle)}<span title="PRs merged">${value}</span><span title="commits pushed">${p.score[`commits_${period}`]}</span>`, "sf-rank" + (mine?.person === p ? " mine" : ""));
+    return btn(p.handle === s.me ? "more" : "visit-" + p.handle, `<span>${rank}</span>${sprite(face(p), 18)}${name(p.handle)}<span title="PRs merged">${value}</span><span title="${commitHint}">~${p.score[`commits_${period}`]}</span>`, "sf-rank" + (mine?.person === p ? " mine" : ""));
   }).join("");
   return `<div class="sf-rankhead"><span>${rows.length > 5 ? btn("more", "More ▸") : ""}</span><span>PRs</span><span>COMMITS</span></div>${visible}${mine ? btn("more", "#" + mine.rank + " · " + nudge, "sf-nudge one") : ""}`;
 }
@@ -93,13 +95,13 @@ export function socialView(s: Social, signingIn: boolean) {
       <span>${from ? characterLabel(face(from)) + " · " + shellLabel(from.shell) : ""}</span></div>`, "Any button dismisses", "for you");
   }
   if (!s.me && !signingIn) return screen("FRIENDS", `<div class="sf-center">
-    ${sprite("dyson", 32)}<span>Sign in to connect with friends.</span>
+    ${sprite("dyson", 32)}<span>${s.readFailed ? "macOS couldn’t read your saved<br>GitHub sign-in from Keychain." : "Sign in to connect with friends."}</span>
     <button class="sf-login" data-act="open">Sign in</button></div>`, "Enter: sign in");
   if (!s.me) return screen("SIGN IN", `<div class="sf-center">
     <div class="sf-line sf-identity">${sprite("dyson", 32)} <span class="sf-avatar">@?</span></div>
-    <span>Your public name will be<br>your GitHub handle.</span>
+    <span>Friends see your GitHub handle.<br>Email is used for sign-in.</span>
     <button class="sf-login" data-social="login" aria-label="Sign in with GitHub">${icon("github", 16)}<span class="one">Sign in with GitHub</span></button>
-    <strong>GITHUB REPO ACCESS</strong><span>Grants repo read/write access.<br>Only pet stats and counts are shared.</span></div>`, "Sign in to connect", "GitHub");
+    <strong>PUBLIC ACTIVITY</strong><span>Public PR and commit counts.<br>No repo permissions requested.</span></div>`, "Sign in to connect", "GitHub");
   if (s.stopping) return screen("FRIENDS", `<div class="sf-center">${icon("lock", 36)}<strong>Uploads paused</strong><span>Waiting for the server to hide<br>your last shared scorecard.</span>${btn("share", "Retry turning off", "sf-go")}</div>`, "Retry when connected", "@" + s.me);
   if (!s.data.sharing) return screen("FRIENDS", `<div class="sf-center">${icon("lock", 36)}<strong>Sharing is off</strong><span>Friends can't see your pets,<br>and you won't see theirs.<br>Your pets still work as usual.</span>${btn("share", "Turn sharing on", "sf-go")}</div>`, "Share to see friends", "@" + s.me);
   if (mode.page === "add") return screen("ADD FRIEND", `<div class="sf-center"><div class="sf-dialog" role="dialog" aria-label="Add a friend">

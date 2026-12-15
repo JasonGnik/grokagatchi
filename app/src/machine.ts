@@ -1,5 +1,5 @@
 // One table drives the three buttons, the keys, and the footer line.
-// BACK pops one screen or moves to the previous enabled page. HOME always opens Main.
+// BACK pops one screen or moves to the previous enabled page. HOME opens the highlighted Main tile or returns to Main.
 // NEXT PAGE cycles Main, Sleeping, Friends, and Settings, and turns a
 // multi-page grid or log first. Arrows move the selection. Enter, Space,
 // and a click open or change it. Esc and Backspace are BACK.
@@ -181,11 +181,14 @@ export function selectionHint(device: Device, ctx: ActionContext): string {
   if (device.helper) return `Enter: open ${ctx.rowName(device.helper)} log`;
   if (device.panel === "agent") return "Enter: log · NEXT: stats";
   if (device.panel === "stats") return "Enter: back · NEXT: log";
-  if (device.panel === "history") return "Enter: agent · NEXT: live";
+  if (device.panel === "history") return ctx.rows.length ? "Enter: agent · NEXT: live" : "NEXT: live";
   if (device.drill) return ctx.rows.length ? "Enter: agent · NEXT: history" : "NEXT: history";
+  if (device.page === "main") {
+    const id = ctx.ids[device.index];
+    return id && !device.notice ? `Click or Enter: ${ctx.nameOf(id) || "bot"}` : "";
+  }
   const verb = openVerb(device, ctx);
   if (!verb) return "";
-  if (device.page === "main") return `Enter: ${verb}`;
   if (verb.length > 23) return device.page === "settings" ? "Enter to change shell" : "Enter or click to open";
   return `Enter or click: ${verb}`;
 }
@@ -197,7 +200,7 @@ function openVerb(device: Device, ctx: ActionContext): string {
     const verb = ctx.settingsVerb.trim();
     return verb ? verb.charAt(0).toLowerCase() + verb.slice(1) : "";
   }
-  if (device.page === "main" || device.page === "sleeping") {
+  if (device.page === "sleeping") {
     const id = ctx.ids[device.index];
     if (!id) return "";
     return `open ${ctx.nameOf(id) || "bot"}`;
@@ -229,8 +232,15 @@ export function applyControl(device: Device, control: Control, ctx: ActionContex
   if (control === "bigger") return done(device, { size: 1 });
   if (control === "smaller") return done(device, { size: -1 });
   if (control === "reset-size") return done(device, { size: 0 });
-  if (control === "home") return done(jumpPage("main"));
+  if (control === "home") {
+    const onGrid = device.page === "main" && !device.drill && !device.log && !device.notice;
+    return onGrid ? openSelection(device, ctx) : done(jumpPage("main"));
+  }
   if (control === "back") return done(goBack(device));
+  // A shorter feed can leave the stored page past the end. Follow the page shown by logView.
+  if (device.log && device.logPage >= ctx.logPages) {
+    device = { ...device, logPage: wrap(device.logPage, ctx.logPages) };
+  }
   if (control === "page") return turn(device, ctx);
   if (control === "open") return openSelection(device, ctx);
   if (control === "left" || control === "right" || control === "up" || control === "down") return move(device, control, ctx);

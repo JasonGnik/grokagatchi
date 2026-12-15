@@ -6,6 +6,7 @@
 mod config;
 mod desktop;
 mod feed;
+mod friends;
 mod local_server;
 mod settings;
 mod updater;
@@ -323,8 +324,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-#[tauri::command]
-fn friends_authorize(project: String, challenge: String) -> Result<(), String> {
+fn friends_authorize_url(project: &str, challenge: &str) -> Result<url::Url, String> {
     let host = project
         .strip_prefix("https://")
         .and_then(|v| v.strip_suffix(".supabase.co"))
@@ -340,16 +340,34 @@ fn friends_authorize(project: String, challenge: String) -> Result<(), String> {
     {
         return Err("Invalid authorization parameters".into());
     }
+    let mut url =
+        url::Url::parse(&format!("{project}/auth/v1/authorize")).map_err(|_| "Invalid URL")?;
+    // Supabase adds user:email for GitHub identity. Public metrics need no extra scopes.
+    url.query_pairs_mut()
+        .append_pair("provider", "github")
+        .append_pair("redirect_to", "grokagatchi://auth/callback")
+        .append_pair("code_challenge_method", "s256")
+        .append_pair("code_challenge", challenge);
+    Ok(url)
+}
+
+#[test]
+fn friends_authorization_requests_only_provider_defaults() {
+    let challenge = "a".repeat(43);
+    let url = friends_authorize_url("https://example.supabase.co", &challenge).unwrap();
+    assert_eq!(
+        url.as_str(),
+        format!("https://example.supabase.co/auth/v1/authorize?provider=github&redirect_to=grokagatchi%3A%2F%2Fauth%2Fcallback&code_challenge_method=s256&code_challenge={challenge}")
+    );
+}
+
+#[tauri::command]
+fn friends_authorize(project: String, challenge: String) -> Result<(), String> {
+    let url = friends_authorize_url(&project, &challenge)?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = url;
     #[cfg(target_os = "macos")]
     {
-        let mut url =
-            url::Url::parse(&format!("{project}/auth/v1/authorize")).map_err(|_| "Invalid URL")?;
-        url.query_pairs_mut()
-            .append_pair("provider", "github")
-            .append_pair("scopes", "read:user repo")
-            .append_pair("redirect_to", "grokagatchi://auth/callback")
-            .append_pair("code_challenge_method", "s256")
-            .append_pair("code_challenge", &challenge);
         if std::process::Command::new("/usr/bin/open")
             .arg(url.as_str())
             .status()
@@ -399,6 +417,7 @@ pub fn run() {
             set_screen,
             prepare_resize,
             open_advanced,
+            friends::friends_session,
             friends_authorize
         ])
         .setup(|app| {

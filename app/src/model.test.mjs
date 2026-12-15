@@ -22,6 +22,133 @@ function run(state, bot = "Alpha Bot") {
 
 const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
 
+function activityViews(entries) {
+  const agent = run("working");
+  agent.recent_log = entries.map(([kind, text], i) => ({
+    kind, text, ts: new Date(now - (entries.length - i - 1) * 60000).toISOString(),
+  }));
+  const snap = { summary: { agents: [agent] } };
+  const detail = { ...device(), drill: agent.id, selected: agent.id, bot: agent.bot, panel: "agent" };
+  const body = device => deviceView(snap, { ...input, device }).sections.body;
+  const recent = body(detail).split(">RECENT</div>")[1];
+  const log = body(openLog(detail, agent.id));
+  return { recent, log };
+}
+
+test("RECENT and the activity log use short labels without command arguments", () => {
+  const commands = [
+    ["Ran git rev-list --all | xargs git show", "Checked git history"],
+    ["git -C /fixture log --oneline", "Checked git history"],
+    ["Ran git log --format=xxxxxxxxxx", "Checked git history"],
+    ["git show HEAD:fixture", "Checked git history"],
+    ["git status --short", "Checked changes"],
+    ["git diff --stat", "Checked changes"],
+    ["git branch fixture", "Used git"],
+    ["Ran rg tests", "Searched the code"],
+    ["Ran cat tests", "Read a file"],
+    ["Ran unknown tests", "Ran a command"],
+    ["Ran unit tests", "Ran tests"],
+    ["Checked a running command", "Checked progress"],
+    ["Ran shell: git status", "Checked changes"],
+    ["cargo test --no-run", "Ran a command"],
+    ["cargo run --bin test", "Ran a command"],
+    ["cargo test, 2 failed", "Ran tests"],
+    ["npm run --silent test", "Ran tests"],
+    ["node --require fixture --test", "Ran tests"],
+    ["python3 -B -m pytest", "Ran tests"],
+    ["git grep fixture", "Searched the code"],
+    ["grep -R fixture .", "Searched the code"],
+    ["Ran rg -n 'fixture' | head", "Searched the code"],
+    ["/bin/cat /fixture/data", "Read a file"],
+    ["sed -n '1,4p' fixture", "Read a file"],
+    ["head -20 fixture", "Read a file"],
+    ["sed -i 's/fixture/value/g' file", "Edited a file"],
+    ["apply_patch <<'PATCH'\nfixture\nPATCH", "Edited a file"],
+    ["cd app && npm test", "Ran tests"],
+    ["npm run test", "Ran tests"],
+    ["Ran cargo test -p fixture", "Ran tests"],
+    ["node --test fixture.test.mjs", "Ran tests"],
+    ["node scripts/test.js", "Ran tests"],
+    ["python3 -m pytest -q", "Ran tests"],
+    ["env MODE=fixture npm run build", "Built the app"],
+    ["bash -lc 'cargo build --release'", "Built the app"],
+    ["node scripts/build.mjs", "Built the app"],
+    ["cargo check", "Checked the code"],
+    ["npm run lint", "Checked the code"],
+    ["Ran python3 -", "Ran a script"],
+    ["python -c 'fixture'", "Ran a script"],
+    ["node -e 'fixture'", "Ran a script"],
+    ["curl -H 'Authorization: Bearer fixture' https://example.invalid", "Made a web request"],
+    ["Ran a command", "Ran a command"],
+    ["tests", "Ran tests"],
+    ["", "Ran a command"],
+    ["gitish --token=fixture", "Ran a command"],
+    ["unknown 'npm test' --password fixture", "Ran a command"],
+    [`Ran /${"long/path/".repeat(30)}fixture --data '<b>fixture</b>'`, "Ran a command"],
+  ];
+  const cases = [
+    ...commands.map(([text, label]) => ["run", text, label]),
+    ["read", "Read fixture", "Read a file"],
+    ["edit", "Edited fixture, other", "Edited a file"],
+    ["write", "/fixture/output", "Wrote a file"],
+    ["search", "Searched fixture", "Searched the code"],
+    ["lint", "fixture", "Checked the code"],
+    ["fix", "fixture", "Made a fix"],
+    ["retry", "fixture", "Tried again"],
+    ["spawn", "fixture", "Started a helper"],
+    ["open_pr", "fixture", "Requested review"],
+    ["deploy", "fixture", "Deployed changes"],
+    ["commit", "fixture", "Saved changes"],
+    ["plan", "fixture", "Updated the plan"],
+    ["finish", "Finished fixture", "Finished"],
+    ["aborted", "fixture", "Stopped"],
+    ["ask", "fixture", "Needs you"],
+    ["error", "Ran unknown fixture", "Something failed"],
+    ["error", "unknown --token fixture", "Something failed"],
+    ["tool", "read_file: fixture", "Read a file"],
+    ["tool", "exec_command: git log", "Checked git history"],
+    ["tool", "apply_patch: fixture", "Edited a file"],
+    ["tool", "unknown --token fixture", "Ran a command"],
+    ["message", "Ran python3 -", "Ran a script"],
+    ["message", "env API_KEY=fixture unknown", "Ran a command"],
+    ["message", "sh -lc 'unknown --key fixture'", "Ran a command"],
+    ["activity", "unknown --password fixture", "Ran a command"],
+    ["activity", "Ran unknown --token fixture", "Ran a command"],
+  ];
+  for (const [kind, text, label] of cases) {
+    const { recent, log } = activityViews([[kind, text]]);
+    const description = `${kind} ${text}`;
+    const labels = [...recent.matchAll(/<span class="one">([^<]*)<\/span>/g)].map(m => m[1]);
+    assert.deepEqual(labels, [label], description);
+    assert.ok(labels[0].length <= 24, description);
+    const privateText = /fixture|long\/path|--token|--password|Authorization/i;
+    assert.doesNotMatch(recent, privateText, description);
+    if (["run", "tool", "message", "activity"].includes(kind)) {
+      assert.ok(log.includes(`<span class="lg-tx one">${label}</span>`), description);
+      assert.doesNotMatch(log, privateText, description);
+    }
+  }
+});
+
+test("RECENT summarizes a write while the full log keeps its capped description", () => {
+  const description = "a short summary ".repeat(6).trim();
+  const { recent, log } = activityViews([["write", description]]);
+  assert.match(recent, /Wrote a file/);
+  assert.ok(log.includes("Wrote " + description.slice(0, 80).trim()));
+  assert.ok(!log.includes(description));
+});
+
+test("RECENT keeps the last three meaningful events, times and alert markers", () => {
+  const { recent, log } = activityViews([
+    ["run", "git log"], ["message", "Found 2 failing checks"], ["error", "Failed"],
+    ["ask", "Needs you"], ["run", "........"], ["edit", "xxxxxxxx"], ["unknown", "fixture"],
+  ]);
+  assert.deepEqual([...recent.matchAll(/<span class="time">([^<]*)<\/span>/g)].map(m => m[1]), ["5m", "4m", "3m"]);
+  assert.match(recent, /Found 2 failing checks[\s\S]*event err[\s\S]*glyph x[\s\S]*event ask/);
+  assert.doesNotMatch(recent, /Checked git history|fixture|Edited a file|Ran a command/);
+  assert.match(log, /lg-ic ask[\s\S]*lg-ic err[\s\S]*Found 2 failing checks[\s\S]*Checked git history/);
+});
+
 test("live sessions win over ended sessions regardless of input order", () => {
   const states = ["working", "thinking", "idle", "error", "stopped", "done"];
   for (const [i, winner] of states.entries()) {
@@ -86,9 +213,27 @@ test("local is explicit and independent of saved server URLs", async () => {
   assert.equal(connection({ mode: "servers", servers: [] }), "setup");
 });
 
+test("welcome explains where Codex or Claude Code sessions run", async () => {
+  const { setupView } = await vite.ssrLoadModule("/src/view.ts");
+  for (const computer of ["Mac", "PC"]) {
+    const { body } = setupView(1, "", computer);
+    const lines = body.split(/<[^>]+>/).map(line => line.trim()).filter(Boolean);
+    assert.deepEqual(lines, [
+      "Watch Codex or Claude Code sessions",
+      "Try Demo",
+      `Watch on this ${computer}`,
+      "Your agents run here",
+      "Watch on another machine",
+      "Grok Bot's computer runs your agents",
+    ]);
+    assert.ok(body.includes(`data-choice="1">Watch on this ${computer}`));
+    assert.match(body, /data-choice="2">Watch on another machine/);
+  }
+  assert.match(setupView(2, "Could not save connection", "Mac").body, /Could not save connection/);
+});
+
 test("local errors and update choices fit the existing screen roles", async () => {
-  const { offlineView, updateHeader, setupView } = await vite.ssrLoadModule("/src/view.ts");
-  assert.match(setupView(1, "").body, /built-in server/);
+  const { offlineView, updateHeader } = await vite.ssrLoadModule("/src/view.ts");
   const body = offlineView({ status: "offline", error: "Local server stopped" }, false, true).body;
   assert.match(body, /Local server stopped/);
   assert.doesNotMatch(body, /Tailscale/);
@@ -135,14 +280,16 @@ for (const enabled of [false, true]) {
       assert.equal(screen.device.page, page);
       const view = deviceView(snap, screen);
       assert.doesNotMatch(view.mode, /vlog/);
-      assert.doesNotMatch(Object.values(view.sections).join(""), /fixture check|>LOG</);
+      assert.doesNotMatch(Object.values(view.sections).join(""), /fixture check|Ran a command|>LOG</);
       press("page");
     }
     press("open"); // Sleeping bot
     press("open"); // Session
     press("open"); // Activity
     assert.equal(screen.device.log, agents[0].id);
-    assert.match(deviceView(snap, screen).sections.body, /fixture check/);
+    const activity = deviceView(snap, screen).sections.body;
+    assert.match(activity, /Ran a command/);
+    assert.doesNotMatch(activity, /fixture check/);
     press("back");
     assert.equal(screen.device.log, null);
     assert.equal(screen.device.panel, "agent");
@@ -171,6 +318,10 @@ for (const enabled of [false, true]) {
       assert.match(deviceView(snap, screen).sections.body, /Sign in/);
       press("open");
       assert.match(deviceView(snap, screen).sections.head, /SIGN IN/);
+      const disclosure = deviceView(snap, screen).sections.body;
+      assert.match(disclosure, /Email is used for sign-in/);
+      assert.match(disclosure, /Public PR and commit counts/);
+      assert.match(disclosure, /No repo permissions requested/);
       assert.equal(canGoBack(screen.device), true);
       press("back");
       assert.deepEqual(screen.device, opener);

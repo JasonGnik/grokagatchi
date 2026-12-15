@@ -77,6 +77,48 @@ test("Home pages and Enter use the same ordering and never open a log", () => {
   assert.match(html(), /No news. It may be stuck./);
 });
 
+test("HOME opens the highlighted tile like Enter and BACK restores the selection", () => {
+  const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
+  const press = key => { input.device = applyControl(input.device, key, controlContext(snap, input)).device; };
+  press("right");
+  const grid = input.device;
+  press("home");
+  assert.equal(input.device.drill, "tax");
+  const opened = input.device;
+  press("back");
+  assert.deepEqual(input.device, grid);
+  press("open");
+  assert.deepEqual(input.device, opened);
+  press("home");
+  assert.deepEqual(input.device, device());
+});
+
+test("HOME and Enter open the rendered selection across an elapsed-minute boundary", () => {
+  const agents = ["Alpha", "Beta"].map((bot, i) => ({
+    ...run("pet"), id: "tile-" + i, bot, started_at: new Date(now - (49 + i * 10) * 1000).toISOString(),
+  }));
+  const feed = { summary: { agents } };
+  const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
+  const view = deviceView(feed, input);
+  assert.match(firstRow(view), / sel"\s+data-id="tile-0"/);
+  assert.match(view.sections.foot, /Click or Enter: Alpha/);
+  const later = { ...input, now: now + 1000 };
+  assert.equal(controlContext(feed, later).ids[0], "tile-1");
+  for (const key of ["home", "open"]) {
+    const opened = applyControl(input.device, key, controlContext(feed, later, view.gridIds)).device;
+    assert.equal(opened.drill, "tile-0");
+    assert.equal(opened.bot, "Alpha");
+  }
+});
+
+test("the Home footer offers click and Enter for the highlighted tile", () => {
+  const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
+  const foot = () => deviceView(snap, input).sections.foot;
+  assert.ok(foot().includes(`>Click or Enter: ${run("recipe").bot}</p>`));
+  input.device = applyControl(input.device, "right", controlContext(snap, input)).device;
+  assert.ok(foot().includes(`>Click or Enter: ${run("tax").bot}</p>`));
+});
+
 test("nine tiles per sheet, with a live count for every bot", () => {
   const agents = Array.from({ length: 10 }, (_, i) => ({ ...run("pet"), id: "pet-" + i, bot: "Shop " + i }));
   const feed = { summary: { agents } };
@@ -96,11 +138,13 @@ test("recent outcomes alone leave Home empty and both bots in Sleeping", () => {
   const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
   const { sections } = deviceView(feed, input);
   assert.match(sections.scene, /No bots working right now/);
+  assert.match(sections.foot, /class="hint"><\/p>/);
   assert.match(sections.scene, /2 sleeping/);
   assert.doesNotMatch(sections.scene, /Last:|Gift Shop/);
   assert.doesNotMatch(Object.values(sections).join(""), /class="vtl|Finished:|Gift notes|Stopped|Save failed/);
   const ctx = controlContext(feed, input);
   assert.deepEqual(ctx.ids, []);
+  assert.deepEqual(applyControl(input.device, "home", ctx).device, input.device);
   input.device = applyControl(input.device, "page", ctx).device;
   assert.equal(input.device.page, "sleeping");
   assert.deepEqual(controlContext(feed, input).ids, ["gift", "sync"]);
@@ -226,6 +270,7 @@ test("empty Home omits the last bot, age and output", () => {
   assert.doesNotMatch(Object.values(sections).join(""), /Finished:|Gift notes|Private note|Save failed|Done 10 days ago/);
   const ctx = controlContext(feed, input);
   assert.deepEqual(ctx.ids, []);
+  assert.deepEqual(applyControl(input.device, "home", ctx).device, input.device);
   assert.equal(applyControl(input.device, "open", ctx).device.drill, null);
   assert.equal(applyControl(input.device, "page", ctx).device.page, "sleeping");
 });

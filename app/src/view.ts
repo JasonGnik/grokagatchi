@@ -1,3 +1,4 @@
+import { commandLabel, messageLabel, shortError } from "./activity";
 import { glance, plain, shortAge, type Glance } from "./glance";
 // The LCD. It renders a snapshot. It does not read provider events.
 // A missing field is left out. Nothing on this screen is invented to fill a gap.
@@ -105,8 +106,8 @@ function settingsVerb(id: string, appearance: LocalSettings): string {
 }
 
 /** The same context `reduce` reads. The footer is this list. */
-export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInput): ActionContext {
-  const ids = idsFor(snap, input.device, input.appearance, input.now);
+export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInput, gridIds?: string[]): ActionContext {
+  const ids = gridIds ?? idsFor(snap, input.device, input.appearance, input.now);
   const settings = settingsIds(snap);
   const selected = input.device.page === "settings" ? settings[input.device.index] ?? "__shell__" : "";
   const group = input.device.bot && snap?.summary ? bots(snap.summary).find(bot => bot.bot === input.device.bot) : null;
@@ -125,7 +126,7 @@ export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInpu
     maxOffset,
     rowName: id => {
       const agent = snap?.summary?.agents.find(agent => agent.id === id);
-      return agent ? displayName(agent) : "";
+      return agent ? helperName(agent, glance(agent, input.now)) : "";
     },
     helpers: sessions[input.device.row]?.descendants.map(child => child.run.id) ?? [],
     logPages: logPageCount(snap, input),
@@ -333,7 +334,7 @@ function minis(bot: BotView, now: number, limit: number, size: number) {
   return `<span class="minis">${runs.slice(0, limit).map(({ run }) => mini(run, size, now)).join("")}${more > 0 ? "+" + more : ""}</span>`;
 }
 
-type DeviceView = { mode: string; sections: Sections };
+type DeviceView = { mode: string; sections: Sections; gridIds?: string[] };
 
 function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): DeviceView {
   const summary = snap.summary!;
@@ -375,7 +376,7 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): DeviceV
       <span class="compact-count one">${liveCount(bot, count)}</span></button>`;
   });
   sections.foot = footer(hint, "main", awake.length > pageSize ? pager(input.device.index, awake.length) : "");
-  return { mode: `v ${bucket}`, sections };
+  return { mode: `v ${bucket}`, sections, gridIds: awake.map(bot => preview(bot).id) };
 }
 
 function tokenLine(agent: Agent): string {
@@ -429,67 +430,75 @@ function isFiller(text: string): boolean {
   return !words.some((word) => new Set(word.toLowerCase()).size > 1);
 }
 
-/** A kind with no entry is dropped. The raw kind is never printed. Filler text is dropped too. */
-function mapLine(kind: string, text: string): Omit<LogLine, "ts"> | null {
+/** RECENT shares the log's filtering and markers, but has room for only a short label. */
+function mapLine(kind: string, text: string, recent: boolean): Omit<LogLine, "ts"> | null {
   const raw = text.trim();
-  if (isFiller(raw)) return null;
-  if (kind === "message" || kind === "activity") return { cls: "", mark: "", text: raw.slice(0, 220) };
+  // Repeated characters in arguments (e.g. a redacted value) aren't filler.
+  if (isFiller(kind === "run" || kind === "tool" ? raw.split(/\s/, 1)[0] : raw)) return null;
   const body = raw.slice(0, 80);
+  const line = (text: string) => ({ cls: "", mark: "", text });
+  const action = (label: string, verb: string, bare = verb) =>
+    line(recent ? label : verbLine(verb, body, bare));
   switch (kind) {
+    case "message":
+    case "activity":
+      return line(messageLabel(raw));
     case "start":
-      return { cls: "", mark: "", text: body === "Started a run" ? body : "Starting up…" };
+      return line(body === "Started a run" ? body : "Starting up…");
     case "read":
-      return { cls: "", mark: "", text: verbLine("Read", body, "Read") };
+      if (raw === "Viewed an image") return line(raw);
+      return action("Read a file", "Read");
     case "edit":
-      return { cls: "", mark: "", text: verbLine("Edited", body, "Edited") };
+      return action("Edited a file", "Edited");
     case "write":
-      return { cls: "", mark: "", text: verbLine("Wrote", body, "Wrote") };
+      return action("Wrote a file", "Wrote");
+    case "tool":
     case "run":
-      return { cls: "", mark: "", text: verbLine("Ran", body, "Ran") };
+      return kind === "tool" && !raw ? null : line(commandLabel(raw));
     case "lint":
-      return { cls: "", mark: "", text: verbLine("Checked", body, "Checked lint") };
+      return action("Checked the code", "Checked", "Checked lint");
     case "fix":
-      return { cls: "", mark: "", text: verbLine("Fixed", body, "Fixed") };
+      return action("Made a fix", "Fixed");
     case "retry":
-      return { cls: "", mark: "", text: /^(retrying|needs you|edited)\b/i.test(body) ? body : verbLine("Retrying", body, "Retrying with fix") };
+      if (recent) return line(/^needs you\b/i.test(body) ? "Needs you" : "Tried again");
+      return line(/^(retrying|needs you|edited)\b/i.test(body) ? body : verbLine("Retrying", body, "Retrying with fix"));
     case "spawn":
-      return { cls: "", mark: "", text: verbLine("Spawned", body, "Spawned") };
+      return action("Started a helper", "Spawned");
     case "open_pr":
     case "pr":
-      return { cls: "", mark: "", text: verbLine("Opened", body, "Opened a pull request") };
+      return action("Requested review", "Opened", "Opened a pull request");
     case "search":
-      return { cls: "", mark: "", text: verbLine("Searched", body, "Searched") };
+      return action("Searched the code", "Searched");
     case "deploy":
-      return { cls: "", mark: "", text: verbLine("Deployed", body, "Deployed") };
+      return action("Deployed changes", "Deployed");
     case "commit":
-    case "tool":
-      return body ? { cls: "", mark: "", text: body } : null;
+      return body ? line(recent ? "Saved changes" : body) : null;
     case "plan":
-      return { cls: "", mark: "", text: verbLine("Planned", body, "Planned") };
+      return action("Updated the plan", "Planned");
     case "finish":
-      if (body === "Cancelled" || body.startsWith("Finished")) return { cls: "", mark: "", text: body };
-      return { cls: "", mark: "", text: "Finished" };
+      if (body === "Cancelled" || (!recent && body.startsWith("Finished"))) return line(body);
+      return line("Finished");
     case "aborted":
-      return { cls: "", mark: "", text: "Stopped" };
+      return line("Stopped");
     case "error":
-      return { cls: "err", mark: "!", text: body || "Something failed" };
+      return { cls: "err", mark: "!", text: recent ? shortError(raw) : body || "Something failed" };
     case "ask":
-      return { cls: "ask", mark: "?", text: /^needs you\b/i.test(body) ? body : body ? `Needs you: ${body}` : "Needs you" };
+      return { cls: "ask", mark: "?", text: recent || !body ? "Needs you" : /^needs you\b/i.test(body) ? body : `Needs you: ${body}` };
     default:
       return null;
   }
 }
 
-function logLayout(agent: Agent, wide: boolean) {
+function logLayout(agent: Agent, wide: boolean, mode: "recent" | "log" = "log") {
   const lines: LogLine[] = [];
   const doneSteps = agent.steps?.filter((step) => step.status === "done").length ?? 0;
   for (const entry of agent.recent_log ?? []) {
     if (doneSteps && entry.kind === "plan" && /^(finished|completed)\b/i.test(entry.text ?? "")) continue;
-    const line = mapLine(entry.kind, entry.text ?? "");
+    const line = mapLine(entry.kind, entry.text ?? "", mode === "recent");
     if (line) lines.push({ ...line, text: plain(line.text), ts: entry.ts });
   }
   const size = wide ? LOG_SCREEN : LOG_DEVICE;
-  return { lines: lines.reverse(), doneSteps, size, pages: Math.max(1, Math.ceil(lines.length / size)) };
+  return { lines: lines.reverse(), doneSteps, size, pages: wide ? 1 : Math.max(1, Math.ceil(lines.length / size)) };
 }
 
 function agoLabel(ts: string, now: number): string {
@@ -512,9 +521,13 @@ function listRows(bot: BotView, device: Device): Session[] {
   return bot.live.sessions;
 }
 
+function helperName(run: Agent, g: Glance) {
+  return run.nickname || g.helperTask || plain(displayName(run));
+}
+
 function sidekick({ run, depth }: LiveSubagent, input: ScreenInput, detail = false, allowWrap = true) {
   const g = glance(run, input.now);
-  const name = run.nickname || g.helperTask || plain(displayName(run));
+  const name = helperName(run, g);
   const { helperTask: task, helperActivity: activity } = g;
   const words = detail && !task
     ? `<span class="hn one">${esc(name)}</span><span class="hl2 one">${esc(activity)}</span>`
@@ -611,7 +624,7 @@ function detailLines({ run, descendants }: Session, input: ScreenInput) {
       ${g.warning ? `<div class="warning">${g.warning}</div>` : ""}
     </div>
     ${progress ? `<div class="block">${label(progress.kind === "steps" ? "TO-DO LIST" : "PROGRESS")}${progressLine(progress)}${halfway ? '<div class="half">About halfway</div>' : ""}</div>` : ""}`;
-  const log = logLayout(run, input.wide).lines.slice(0, Math.min(slots, 3)).reverse();
+  const log = logLayout(run, input.wide, "recent").lines.slice(0, Math.min(slots, 3)).reverse();
   for (const entry of log) {
     const at = Date.parse(entry.ts);
     line(`<div class="event ${entry.cls}"><span class="time">${Number.isFinite(at) ? shortAge(input.now - at) : ""}</span>
@@ -725,7 +738,8 @@ function logView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
     )
     .join("");
   const g = glance(agent, input.now);
-  const title = agent.nickname || agent.parent_id ? displayName(agent).toUpperCase() : g.task || agent.bot.toUpperCase();
+  const title = agent.parent_id ? helperName(agent, g).toUpperCase()
+    : agent.nickname?.toUpperCase() || g.task || agent.bot.toUpperCase();
   const body =
     `<div class="lg" data-refresh="${nextMinute}" data-act="back" data-agent="${esc(agent.id)}" style="--c:${sprite.color}">` +
     `<div class="lg-h"><span class="t-pet">${character(sprite, 20, g.face, "", false)}</span>` +
@@ -878,13 +892,17 @@ export function applyEdit(appearance: LocalSettings, snap: FeedSnapshot | undefi
   return { ...appearance, characters };
 }
 
-export function setupView(index: number, error: string): Sections {
-  const choices = ["Try Demo", "Watch Local Codex<small>(built-in server)</small>", "Connect Remote Server<small>Advanced…</small>"];
+export function setupView(index: number, error: string, computer: "Mac" | "PC" = "Mac"): Sections {
+  const choices = [
+    "Try Demo",
+    `Watch on this ${computer}<small>Your agents run here</small>`,
+    "Watch on another machine<small>Grok Bot's computer runs your agents</small>",
+  ];
   return {
     head: `<div class="v-hd"><span class="v-t">WELCOME!</span></div>`,
     body: `<div class="vemp chooser" data-k="setup">
-      ${choices.map((choice, i) => `<button class="adv${index === i ? " sel" : ""}" data-choice="${i}">${choice}</button>`).join("")}
-      <span class="setup-note">${esc(error || "Paste the server address your bot gave you")}</span></div>`,
+      <span class="setup-note">${esc(error || "Watch Codex or Claude Code sessions")}</span>
+      ${choices.map((choice, i) => `<button class="adv${index === i ? " sel" : ""}" data-choice="${i}">${choice}</button>`).join("")}</div>`,
     foot: '<div class="v-ft">NEXT to move · HOME to choose</div>',
   };
 }

@@ -31,13 +31,13 @@ Builds are unsigned. Only approve downloads you trust.
 
 ### B. Codex or Claude Code on this Mac or PC · no tunnel
 
-Install Grokagatchi 0.1.6 or newer and choose **Watch Local Codex**. The bundled server reads local Codex and Claude Code sessions automatically. No Terminal or CLI setup is needed.
+In v0.1.7, choose **Watch on this Mac** or **Watch on this PC** (Windows or Linux). In v0.1.6, choose **Watch Local Codex**. The bundled server reads local Codex and Claude Code sessions automatically. No Terminal or CLI setup is needed.
 
 **On 0.1.5 or older?** Download 0.1.6 from the release page and install it over the old app once. It has the built-in server; from then on the app offers signed updates. Choose **Yes** to install or **Later** to dismiss until the next launch.
 
 #### Advanced: run the server yourself
 
-Use this option on 0.1.5 or older, or to manage the server separately. Download the matching server and `SHA256SUMS` from the same release into Downloads. Run it as the user who runs Codex or Claude.
+Use this option on 0.1.5 or older, or to manage the server separately. Download the matching server and `SHA256SUMS` from the same release into Downloads. Run it as the user who runs Codex or Claude Code.
 
 **Mac or Linux** · In Terminal, replace the server filename with yours. Look for `OK` after the checksum check.
 
@@ -62,14 +62,14 @@ $env:CODEX_CLOUD = "off"
 .\codex-live-server-x86_64-pc-windows-msvc.exe
 ```
 
-Choose **Watch Local Codex**. The app reuses a healthy server at `http://127.0.0.1:8787`. Ctrl+C stops the manual server.
+Choose the local option above. The app reuses a healthy server at `http://127.0.0.1:8787`. Ctrl+C stops the manual server.
 
 - **Bot names** · Each project folder gives its bot a name. Optionally set `WORKSPACE` to [group projects by folder](#bot-names).
 - **Mac** · Without a process scan, the server uses recent session-file activity. A session counts as working while its files change and goes quiet about two minutes after they stop.
 
-### C. Codex on a remote Linux box
+### C. Watch on another machine
 
-Install the app on your laptop. On the box, run as the Codex user. The installer uses Tailscale by default. For a [local preview or private tunnel](docs/SETUP-FOR-AGENTS.md), add `--no-tunnel` to the installer command.
+Choose **Watch on another machine** (**Connect Remote Server** in v0.1.6) if your Codex or Claude Code sessions run on Grok Bot’s computer. Install the app on your laptop. On Grok Bot’s Linux computer, run the installer as the user who runs the agents. The installer uses Tailscale by default. For a [local preview or private tunnel](docs/SETUP-FOR-AGENTS.md), add `--no-tunnel` to the installer command.
 
 ```bash
 git clone https://github.com/JasonGnik/grokagatchi.git && cd grokagatchi
@@ -78,7 +78,7 @@ bash scripts/install-server.sh
 
 If your projects live outside `/workspace`, add `--workspace "$HOME/code"` with your project parent folder.
 
-For Tailscale, [install it on your laptop](https://tailscale.com/download), sign in and privately open the installer’s one-time `login_url` with that account. Run `bash scripts/status.sh` on the box. Once online, check `account=` matches the laptop. In **Connect Remote Server**, paste the HTTPS `tailnet_url` → **Test → Save**.
+For Tailscale, [install it on your laptop](https://tailscale.com/download), sign in and privately open the installer’s one-time `login_url` with that account. Run `bash scripts/status.sh` on the box. Once online, check `account=` matches the laptop. On the welcome screen, choose **Watch on another machine**. In **Advanced**, paste the HTTPS `tailnet_url` → **Test → Save**.
 
 Anyone on your tailnet can read the feed until you [restrict TCP 443](#private-access). Keep the loopback port private.
 
@@ -142,7 +142,7 @@ Tag the server `tag:grokagatchi` and put the laptop's user in `group:you`. Grant
 
 The desktop app is a frameless transparent window shaped like the shell. Lemon Pop is the default. Smoke and Pearl are the other two, and each one is the same LCD with a different shell drawing and color tokens. It opens on launch, stays above other windows, and on macOS it is an NSPanel on every Space, including over a full-screen app (`canJoinAllSpaces | stationary | fullScreenAuxiliary`, status window level). There is no Dock icon. Drag the shell. The nub or the keychain ring collapses it to a 72×92 charm; click the charm to open the shell. The tray icon still shows, hides, and quits, and it does not move the window. Launch at login is on until you turn it off in settings.
 
-BACK returns one level, HOME opens Main and NEXT advances through pages. [Enabling Friends](docs/FRIENDS-SETUP.md) adds a Log page between Sleeping and Friends. Click a bot to see its sessions, local activity times and run durations. Click a session or its subagent preview to see Agent Detail. NEXT opens Stats from Agent Detail and History from the live tree. The shell and screen support 60% to 200% scale.
+On Main, HOME opens the highlighted tile. From other screens, HOME returns to Main. BACK returns one level and NEXT advances through pages. [Enabling Friends](docs/FRIENDS-SETUP.md) adds the Friends page between Sleeping and Settings. Click a bot to see its sessions, local activity times and run durations. Click a session or its subagent preview to see Agent Detail. NEXT opens Stats from Agent Detail and History from the live tree. The shell and screen support 60% to 200% scale.
 
 A connection has nine seconds to deliver its first summary. The app keeps the last good screen with a reconnecting indicator through two misses and goes offline on the third. A valid feed update resets the count.
 
