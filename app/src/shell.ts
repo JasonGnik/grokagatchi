@@ -320,13 +320,21 @@ export function installShell(device: HTMLElement, id: string = DEFAULT_SHELL_ID)
       `<button type="button" class="grip se sogrip" data-corner="se" data-tauri-drag-region="false" aria-label="Resize">${GRIP}</button><div class="sztip" hidden></div>`,
     );
   }
-  const svg = host.querySelector(".egg");
-  if (svg) svg.innerHTML = shellSvg(skin);
+  paintSurface(host, document.body.dataset.surface === "screen");
   const charm = device.querySelector(".charm-egg");
   if (charm) charm.innerHTML = charmSvg(skin);
+}
+
+export function paintSurface(host: HTMLElement, screen: boolean) {
+  const svg = host.querySelector(".egg");
+  if (svg) svg.innerHTML = screen ? "" : shellSvg(resolveShell(host.dataset.shell));
   const slot = host.querySelector(".slot");
   if (slot) {
     slot.innerHTML = HITS.map((hit) => {
+      if (screen) {
+        if (hit.act === "collapse") return "";
+        return `<button type="button" class="hit" data-act="${hit.act}" data-tauri-drag-region="false" aria-label="${hit.label}">${hit.act === "page" ? "Next" : hit.label}</button>`;
+      }
       const size = hit.small ? 22 : 36;
       return `<button type="button" class="hit" data-act="${hit.act}" data-tauri-drag-region="false" aria-label="${hit.label}" style="left:${hit.x}px;top:${hit.y}px;width:${size}px;height:${size}px"></button>`;
     }).join("");

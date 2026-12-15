@@ -1,3 +1,4 @@
+import { homeBots, normalizeFeed } from "./glance";
 import "@fontsource/press-start-2p/400.css";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/600.css";
@@ -11,7 +12,7 @@ import { listen } from "@tauri-apps/api/event";
 import { applyChrome, type WindowState } from "./chrome";
 import { PAGE_ORDER, SCALE_MIN, SCALE_MAX, applyControl, canGoBack, controlFor, device as fresh, jumpPage, selectRow, stepScale, turnLog, turnSheet, type Control, type Device } from "./machine";
 import { demoSnapshot } from "./demo";
-import { connection, duration, limits, splitBots, type Config, type FeedSnapshot } from "./model";
+import { connection, duration, limits, type Config, type FeedSnapshot } from "./model";
 import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
 import { updateHeader, advancedHtml, notification, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
 
@@ -136,6 +137,7 @@ function render() {
     if (document.body.dataset.surface === "screen") void fit();
     return;
   }
+  if (ui.page === "main" && !ui.drill && snap.summary) ui.index = Math.min(ui.index, Math.max(0, idsFor(snap, ui, appearance).length - 1));
   if (ui.drill && snap.summary) {
     if (!snap.summary.agents.some(a => a.bot === ui.bot && !a.parent_id)) ui = fresh();
     else {
@@ -173,14 +175,6 @@ function render() {
 
 function tick() {
   const now = Date.now();
-  // A new timestamp alone must not replace the tile and restart its sprite.
-  for (const el of root.querySelectorAll<HTMLElement>("[data-activity-id]")) {
-    const id = el.dataset.activityId;
-    const run = snap?.summary?.agents.find(agent => agent.id === id);
-    if (!run) continue;
-    const label = duration(now - run.last_activity_ms).split(" ", 1)[0].replace(/m$/, " min") + " ago";
-    if (el.textContent !== label) el.textContent = label;
-  }
   for (const el of root.querySelectorAll<HTMLElement>("[data-until]")) {
     const left = Number(el.dataset.until) - now;
     el.textContent = left > 0 ? duration(left) : "now";
@@ -374,7 +368,7 @@ function armResult() {
 async function watchDesk() {
   await listen<FeedSnapshot>("feed", (event) => {
     if (config.mode === "demo") return;
-    snap = event.payload;
+    snap = normalizeFeed(event.payload);
     if (snap.status === "live") plainResult = "";
     render();
   });
@@ -557,7 +551,7 @@ document.addEventListener("click", async (event) => {
   }
   const sheet = target.closest<HTMLElement>("[data-sheet]")?.dataset.sheet;
   if (sheet && snap?.summary) {
-    ui = turnSheet(ui, Number(sheet) < 0 ? -1 : 1, splitBots(snap.summary, Date.now()).awake.length);
+    ui = turnSheet(ui, Number(sheet) < 0 ? -1 : 1, homeBots(snap.summary, Date.now()).rows.length);
     render();
     return;
   }
@@ -857,7 +851,7 @@ async function startAdvanced() {
   }
   configReady = true;
   try {
-    snap = await invoke<FeedSnapshot>("feed_snapshot");
+    snap = normalizeFeed(await invoke<FeedSnapshot>("feed_snapshot"));
   } catch {
     snap = undefined;
   }
@@ -911,7 +905,7 @@ async function start() {
   } catch {
     // Lemon Pop stays. A missing settings file must not blank the LCD.
   }
-  if (!snap) snap = await invoke<FeedSnapshot>("feed_snapshot");
+  if (!snap) snap = normalizeFeed(await invoke<FeedSnapshot>("feed_snapshot"));
   render();
   await fit();
   let minute = Math.floor(Date.now() / 60_000);
@@ -924,9 +918,9 @@ async function start() {
       return render();
     }
     // A quiet feed may send no delta when the ten-minute warning becomes due.
-    const refresh = root.querySelector<HTMLElement>("[data-refresh]")?.dataset.refresh;
+    const due = Array.from(root.querySelectorAll<HTMLElement>("[data-refresh]")).some(el => Date.now() >= Number(el.dataset.refresh));
     const now = Math.floor(Date.now() / 60_000);
-    if (now !== minute || (refresh && Date.now() >= Number(refresh))) render();
+    if (due || now !== minute) render();
     else tick();
     minute = now;
   }, 1000);

@@ -1,3 +1,5 @@
+import { paintSurface } from "./shell";
+
 // The widget record the shell reads. The Rust side owns the copy that is saved;
 // this only applies a snapshot to the document.
 
@@ -23,8 +25,9 @@ export function applyChrome(state: WindowState) {
   const scale = state.placement === "collapsed" ? 1 : screen ? state.screen_scale : state.scale;
   root.style.setProperty("--ui-scale", String(scale || 1));
   document.body.dataset.placement = state.placement;
-  document.body.dataset.surface = screen ? "screen" : "shell";
   const shell = document.getElementById("shell");
+  if (shell && screen !== (document.body.dataset.surface === "screen")) paintSurface(shell, screen);
+  document.body.dataset.surface = screen ? "screen" : "shell";
   const charm = document.getElementById("charm");
   if (shell) shell.hidden = state.placement !== "expanded";
   if (charm) charm.hidden = state.placement !== "collapsed";

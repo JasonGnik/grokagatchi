@@ -59,6 +59,7 @@ Doctor is read-only. It passes when all three pids are alive, their command line
 ```bash
 node .cursor/skills/verify-codex-live/verify.mjs drive feed
 node .cursor/skills/verify-codex-live/verify.mjs drive playground
+node .cursor/skills/verify-codex-live/verify.mjs drive glance
 node .cursor/skills/verify-codex-live/verify.mjs drive drill-in
 node .cursor/skills/verify-codex-live/verify.mjs drive offline
 node .cursor/skills/verify-codex-live/verify.mjs drive settings

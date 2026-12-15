@@ -38,6 +38,8 @@ Each feature file starts with an H1 and one paragraph of user-visible behavior, 
 
 ## Features
 
+- [Glance status](./glance.md) covers Home, the helper tree, session detail, age tiers, progress and motion.
+
 - [Feed](./feed.md) covers health, both committed sample shapes, SSE, keepalive, delta, the token split, privacy, the weekly window, cwd bot names, and provider / nickname / model / liveness.
 - [Playground](./playground.md) covers the five states, 12×12 sprites, sub-agent nicknames, the weekly limit, and a live `/events` update.
 - [Drill-in](./drill-in.md) covers the Home counts, live tree, History, Agent, redacted log and Stats breakdown.

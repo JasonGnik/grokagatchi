@@ -1,12 +1,12 @@
 # Active agents
 
-The main LCD shows bots that are awake. A sleeping or finished bot is on the nap zone, not on Main. The server's active filter is still `GET /summary?active=true`: a process that is alive, a session updated within 120 seconds, or a sub-agent of an active parent. The widget subscribes to the full 24-hour window and splits that list itself. The weekly energy stays in the header. When all sessions are asleep, the LCD says "No bots working right now".
+The main LCD shows bots that are awake. Recent finished and stopped results with tagged progress appear on Home. Older inactive bots appear in Sleeping. The server's active filter is still `GET /summary?active=true`: a process that is alive, a session updated within 120 seconds, or a sub-agent of an active parent. The widget subscribes to the full 24-hour window and splits that list itself. The weekly energy stays in the header. When all sessions are asleep, the LCD says "No bots working right now".
 
 ## Sub-features
 
 - `active-only` shows the live Api Server tree and hides stale bots such as Docs Bot.
 - `active-empty` shows the playground scene and "No bots working right now" when every agent is stale, and keeps the weekly limit.
-- `active-recent` starts with Data Tools hidden, and the nap zone brings back the sleepers, including an error alert.
+- `active-recent` starts with Data Tools hidden, and the nap zone brings back the sleepers, while the error alert stays on Main.
 
 ## How to get to it (user POV)
 
