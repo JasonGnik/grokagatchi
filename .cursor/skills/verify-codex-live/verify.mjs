@@ -1065,7 +1065,7 @@ async function checkOverview(ctx, screen) {
   const { page, evidence } = ctx;
   const next = () => page.locator(".hit[data-act=page]").click();
   try {
-    await page.locator(".hit[data-act=home]").click();
+    await returnToMain(page);
     await castOverview(ctx, 0);
     await page.locator('.vtl[data-id="session-0"]').waitFor({ timeout: 5000 });
     const tile = page.locator(".vtl");
@@ -1518,7 +1518,7 @@ async function checkConnect(ctx) {
     });
     if (!cleared.ok) throw new Error(`clear ${cleared.status}`);
     await ctx.page.reload({ waitUntil: "domcontentloaded" });
-    await ctx.page.locator("[data-k=setup]", { hasText: "Paste the server address your bot gave you" }).waitFor({ timeout: 15000 });
+    await ctx.page.locator("[data-k=setup]", { hasText: "Watch Codex or Claude Code sessions" }).waitFor({ timeout: 15000 });
     await advanced.goto(`${ctx.instance.popupUrl}?panel=advanced`, { waitUntil: "domcontentloaded" });
     await advanced.locator("#servers").waitFor({ timeout: 15000 });
     await advanced.locator("#servers").fill(url);
@@ -1564,11 +1564,13 @@ async function checkFirstRun({ page, instance }, demo) {
     await chooser.waitFor({ timeout: 5000 });
     await assertGeometry(page);
     if (!demo) {
-      for (const label of ["Try Demo", "Watch Local Codex", "Connect Remote Server"]) {
+      const mac = await page.evaluate(() => navigator.platform.startsWith("Mac"));
+      for (const label of ["Try Demo", mac ? "Watch on this Mac" : "Watch on this PC", "Watch on another machine"]) {
         if (!(await chooser.locator(".sel").innerText()).includes(label)) throw new Error(label);
         await page.locator(".hit[data-act=page]").click();
       }
-      if (await chooser.locator('[data-choice="1"] small').innerText() !== "(built-in server)") throw new Error("missing built-in server label");
+      if (await chooser.locator('[data-choice="1"] small').innerText() !== "Your agents run here") throw new Error("missing local explanation");
+      if (await chooser.locator('[data-choice="2"] small').innerText() !== "Grok Bot's computer runs your agents") throw new Error("missing remote explanation");
       await page.locator(".hit[data-act=home]").click();
       await page.locator(".demo-tag").waitFor({ timeout: 5000 });
       await page.locator(".demo-tag").click();
@@ -1636,10 +1638,10 @@ async function checkSetup(ctx) {
     });
     if (!cleared.ok) throw new Error(`clear ${cleared.status}`);
     await ctx.page.reload({ waitUntil: "domcontentloaded" });
-    await ctx.page.locator("[data-k=setup]", { hasText: "Paste the server address your bot gave you" }).waitFor({ timeout: 15000 });
+    await ctx.page.locator("[data-k=setup]", { hasText: "Watch Codex or Claude Code sessions" }).waitFor({ timeout: 15000 });
     const lcd = await ctx.page.locator(".lcd").innerText();
     if (/tail[0-9a-f]+|[a-z]+-live-box|ts\.net|https?:/i.test(lcd)) throw new Error(lcd);
-    await ctx.page.locator(".vemp button", { hasText: "Advanced" }).click();
+    await ctx.page.locator('[data-k=setup] button[data-choice="2"]', { hasText: "Watch on another machine" }).click();
     await ctx.page.locator("#advanced #servers").waitFor({ timeout: 15000 });
     const listed = await ctx.page.locator("#advanced #servers").inputValue();
     if (listed.trim()) throw new Error(`fresh list is not empty: ${listed}`);
@@ -2194,7 +2196,7 @@ async function checkDeviceButtons(ctx) {
   if (!(await ctx.page.locator(".hit[data-act=back]").isDisabled())) throw new Error("BACK is enabled on Main");
   const first = await ctx.page.locator(".vtl.sel").getAttribute("data-bot");
   const line = (await ctx.page.locator(".hint").innerText()).replace(/\s+/g, " ").trim();
-  if (line !== `Enter: open ${first}`) throw new Error(line);
+  if (line !== `Click or Enter: ${first}`) throw new Error(line);
   await ctx.page.keyboard.press("ArrowRight");
   const second = await ctx.page.locator(".vtl.sel").getAttribute("data-bot");
   if (!second || second === first) throw new Error("ArrowRight did not move the selection");
@@ -2945,7 +2947,8 @@ async function checkDeviceLayout(ctx) {
         if (sheet + 1 < pages) await ctx.page.locator(".hit[data-act=page]").click();
       }
       if (visited.size !== count || (count >= 4 && !visited.has("Mail Client"))) throw new Error([...visited].join());
-      await ctx.page.locator(".hit[data-act=home]").click();
+      if (count) await checkHomeTile(ctx.page);
+      else await ctx.page.locator(".hit[data-act=home]").click();
       if (count === 0 && !text.includes("No bots working right now")) throw new Error(text);
     }
     await cast(0, 12);
@@ -2975,12 +2978,26 @@ async function hintText(page) {
   return ((await node.innerText()) || "").replace(/\s+/g, " ").trim();
 }
 
+// HOME on a populated grid opens the selection. Elsewhere one press must suffice.
+async function returnToMain(page) {
+  if (!await page.locator(".vtl.sel").count()) await page.locator(".hit[data-act=home]").click();
+}
+
 async function reachMain(page) {
   for (let i = 0; i < 6; i++) {
     if (await page.locator("#app .vtl.sel, #app.empty .vemp").count() && !await page.locator(".bp,.lg").count()) return;
     await page.locator(".hit[data-act=home]").click();
   }
   throw new Error("main did not open");
+}
+
+async function checkHomeTile(page) {
+  const selected = await page.locator(".vtl.sel").getAttribute("data-bot");
+  await page.locator(".hit[data-act=home]").click();
+  if (!selected || await page.locator(".bp-h .pet-name").innerText() !== selected) throw new Error("HOME opened the wrong tile");
+  await page.locator(".hit[data-act=home]").click();
+  await page.locator(".vtl.sel").waitFor({ timeout: 3000 });
+  if ((await page.locator("#app").getAttribute("class") ?? "").includes("bot")) throw new Error("HOME left Main");
 }
 
 async function checkDeviceKeys(ctx) {
@@ -2990,7 +3007,7 @@ async function checkDeviceKeys(ctx) {
   await page.locator(".vtl").first().waitFor({ timeout: 15000 });
   if (!(await page.locator(".hit[data-act=back]").isDisabled())) throw new Error("BACK is enabled on Main");
   const first = await page.locator(".vtl.sel").getAttribute("data-bot");
-  if ((await hintText(page)) !== `Enter: open ${first}`) throw new Error(await hintText(page));
+  if ((await hintText(page)) !== `Click or Enter: ${first}`) throw new Error(await hintText(page));
   await page.keyboard.press("ArrowRight");
   const right = await page.locator(".vtl.sel").getAttribute("data-bot");
   if (!right || right === first) throw new Error("ArrowRight stayed on the left tile");
@@ -3100,8 +3117,8 @@ async function checkDeviceKeys(ctx) {
   await page.locator(".v-t", { hasText: "SETTINGS" }).waitFor({ timeout: 15000 });
   await page.locator(".hit[data-act=page]").click();
   await page.locator(".vtl").first().waitFor({ timeout: 15000 });
-  await page.locator(".hit[data-act=home]").click();
-  if ((await page.locator("#app").getAttribute("class") ?? "").includes("bot")) throw new Error("HOME left Main");
+  await page.keyboard.press("ArrowRight");
+  await checkHomeTile(page);
 
   async function cast(count) {
     const res = await fetch(`${ctx.instance.serverUrl}/cast`, {
@@ -3208,6 +3225,8 @@ async function checkDeviceLog(ctx) {
     if ((await page.locator(".lg-row").count()) !== 15) throw new Error(`screen log showed ${await page.locator(".lg-row").count()} rows`);
     if (await page.locator(".v-pg").count()) throw new Error("screen-only log has a pager");
     if (await hintText(page)) throw new Error("screen-only log showed a hint");
+    await page.keyboard.press("ArrowDown");
+    if (await page.locator(".lg-row").count() !== 15) throw new Error("screen-only log moved to a hidden page");
     if (await page.locator(".v-k, .bp-back, .nav-back").count()) throw new Error("an old key or back control is on screen");
   } finally {
     await resetWindow(ctx);
@@ -3262,7 +3281,7 @@ async function checkDeviceLog(ctx) {
       const marker = attention === "error" ? "err" : "ask";
       await page.locator(`.vtl.${marker}[data-bot="Time Tracker"]`).waitFor({ timeout: 15000 });
       if (await page.locator(".vtl").count() !== 1) throw new Error("expected one tile");
-      if ((await hintText(page)) !== "Enter: open Time Tracker") throw new Error(await hintText(page));
+      if ((await hintText(page)) !== "Click or Enter: Time Tracker") throw new Error(await hintText(page));
       if (await page.locator(".v-k, .bp-back, .nav-back").count()) throw new Error("an old control is on the grid");
       await page.locator("[data-bot='Time Tracker']").click();
       await page.locator(".bp").waitFor({ timeout: 15000 });
@@ -4013,7 +4032,7 @@ async function checkFixtureGeometry(ctx) {
 }
 
 async function checkGlance({ page, evidence, instance }, scenario) {
-  const home = () => page.locator(".hit[data-act=home]").click();
+  const home = () => returnToMain(page);
   const turn = () => page.locator(".hit[data-act=page]").click();
   const row = id => page.locator(`.vtl[data-id="${id}"]`);
   const shot = async name => {

@@ -22,7 +22,7 @@ Friends is a build-time opt-in for the macOS app. The default build keeps the ex
 ## Using Friends
 
 - Choose Sign in with GitHub or use BACK to skip. Tokens stay in memory. Sign in again after quitting. New accounts start with sharing off. Choose Turn sharing on to participate.
-- NEXT cycles Main → Sleeping → Log → Friends → Settings. HOME opens Main. BACK or Escape returns one level. Use the FRIENDS and RANKS tabs and click Today or This week to change the period. Click a friend to visit.
+- NEXT cycles Main → Sleeping → Friends → Settings. HOME opens the highlighted tile on Main and returns to Main from other screens. BACK or Escape returns one level. Use the FRIENDS and RANKS tabs and click Today or This week to change the period. Click a friend to visit.
 - Choose Add friend, type a GitHub username and click Send request or Cancel. Both accounts must share. The recipient can accept the request or add your handle in return.
 - In Visit, click a pet row for the next three pets. Choose Poke, pick a preset and click Send poke. Only one unread poke can wait per pair in each direction. Allow a minute between sends.
 - In Settings, click Sharing to toggle or Sign Out to stop sharing and end the session. Wait for confirmation before disabling the build flag. If the server is unreachable the app pauses uploads, hides the local list and retries. The previous server card may remain visible until the server confirms. Quitting alone leaves a last-known offline card. To remove Friends from a build, omit `VITE_FRIENDS_ENABLED` or set it to `false` and rebuild.

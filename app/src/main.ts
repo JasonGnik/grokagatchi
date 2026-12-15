@@ -134,7 +134,7 @@ function render() {
   paintAdvanced();
   if (!ticking() || !snap) return;
   if (configReady && connection(config) === "setup") {
-    patch("v empty", setupView(choice, settingsError));
+    patch("v empty", setupView(choice, settingsError, navigator.platform.startsWith("Mac") ? "Mac" : "PC"));
     syncButtons();
     if (document.body.dataset.surface === "screen") void fit();
     return;
@@ -249,11 +249,12 @@ function runControl(control: Control): void {
   if (social && !snap?.demo) {
     if (social.received) {
       social.dismiss();
-      if (control !== "home") return render();
+      return control === "home" ? goMain() : render();
     }
     if (control === "home" || control === "page") social.list();
     if (ui.page === "friends" && social.me && !ui.notice && social.control(control)) return render();
   }
+  if (control === "home" && snap?.status === "offline") return goMain();
   const step = applyControl(ui, control, controlContext(snap, screen()));
   ui = step.device;
   if (step.sharing) social?.toggle();
@@ -265,7 +266,7 @@ function runControl(control: Control): void {
   }
   if (step.size != null) void resizeBy(step.size);
   if (step.advanced) void openAdvanced();
-  if (control === "open") ack();
+  if (control === "open" || (control === "home" && ui.drill)) ack();
   settingsError = "";
   render();
 }

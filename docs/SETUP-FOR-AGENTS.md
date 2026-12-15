@@ -15,7 +15,7 @@ Choose one mode. The installer verifies the server against `SHA256SUMS`, starts 
 ## Hard rules
 
 - Keep the read-only feed on loopback. Never use Tailscale Funnel, bind `0.0.0.0`, open a public port or expose the feed through a public tunnel.
-- Do not run `codex login`. Do not log in to Claude, Gemini, or Grok. The sessions are already on disk.
+- Do not run `codex login`. Do not log in to any agent service. The sessions are already on disk.
 - Do not read or print credential files or auth material. That includes `auth.json`, `.credentials.json`, `oauth_creds.json`, `settings.json`, `.claude.json`, `google_accounts.json`, anything under `~/.codex` whose name looks like a secret, and `~/.grokagatchi/tailscale/tailscaled.state`. Do not cat log files from `~/.grokagatchi/log`.
 - Do not ask the human for a Tailscale auth key. The login URL is the one-time step.
 - Root is not required. Do not use sudo. systemd is not required.
@@ -86,7 +86,7 @@ Open it yourself. Do not forward it. It is a bearer link, and anyone who opens i
 
 Use the laptop account for both devices. Check the laptop menu matches `<account>` on `<tailnet>`. If they differ, tell me so we can share the node or sign in again.
 
-[Install Grokagatchi](https://github.com/JasonGnik/grokagatchi#quick-start). Choose **Connect Remote Server** or **Settings → Advanced**. Paste `<tailnet_url>` into Server URL → **Test → Save**.
+[Install Grokagatchi](https://github.com/JasonGnik/grokagatchi#quick-start). Choose **Watch on another machine** (**Connect Remote Server** in v0.1.6) for sessions running on Grok Bot’s computer. If you’ve already set up the app, open **Settings → Advanced**. Paste `<tailnet_url>` into Server URL → **Test → Save**.
 
 Anyone on your tailnet can open this feed. To limit it to yourself later, edit the tailnet policy so this machine is not in an allow-everyone grant, and grant only your user `tcp:443` on it: https://login.tailscale.com/admin/acls
 
