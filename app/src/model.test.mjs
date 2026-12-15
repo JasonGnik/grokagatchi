@@ -35,6 +35,21 @@ function activityViews(entries) {
   return { recent, log };
 }
 
+test("legacy and current spawn entries show subagents in RECENT and the full log", () => {
+  for (const text of ["Spawned a helper", "a helper", "Started a helper", "Spawned a subagent"]) {
+    const { recent, log } = activityViews([["spawn", text]]);
+    assert.match(recent, />Started a subagent</);
+    assert.match(log, />Started a subagent</);
+  }
+  for (const kind of ["spawn", "activity", "message"]) {
+    const { recent, log } = activityViews([[kind, "Spawned a helper"], [kind, "Started 4 helpers"]]);
+    assert.match(recent, />Started a subagent</);
+    assert.match(log, />Started a subagent</);
+    assert.match(recent, />Started 4 subagents</);
+    assert.match(log, />Started 4 subagents</);
+  }
+});
+
 test("RECENT and the activity log use short labels without command arguments", () => {
   const commands = [
     ["Ran git rev-list --all | xargs git show", "Checked git history"],
@@ -95,7 +110,7 @@ test("RECENT and the activity log use short labels without command arguments", (
     ["lint", "fixture", "Checked the code"],
     ["fix", "fixture", "Made a fix"],
     ["retry", "fixture", "Tried again"],
-    ["spawn", "fixture", "Started a helper"],
+    ["spawn", "fixture", "Started a subagent"],
     ["open_pr", "fixture", "Requested review"],
     ["deploy", "fixture", "Deployed changes"],
     ["commit", "fixture", "Saved changes"],

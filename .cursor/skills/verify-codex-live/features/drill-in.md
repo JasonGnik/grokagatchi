@@ -5,7 +5,7 @@ Home shows one tile per awake bot. Bot shows the live tree. Agent shows one sess
 ## Sub-features
 
 - `overview-home` checks the Home sprite and counts, absence of logs and tokens, and the project, action and minute boundary on Bot. It checks the next session after a poll and a full nine-bot grid.
-- `overview-tree` checks the unclipped “4 live” and “6 helpers” counts and four nested rows with a check for the finished helper, stable ID selection across a poll, and scrolling to the fourth session.
+- `overview-tree` checks the unclipped “4 live” and “6 subagents” counts and four nested rows with a check for the finished subagent, stable ID selection across a poll, and scrolling to the fourth session.
 - `overview-history` checks the “5 past” count, only the five past sessions and BACK to Bot.
 - `overview-agent` checks the project label, current action with elapsed time, busy count, all four sidekick sprites including a finished one, three visible entries in the timestamped scrollable log, Stats and return.
 - `drill-activity` checks the VT323 action line, minimum 16px type, ellipsis and absence of raw commands.
@@ -15,7 +15,7 @@ Home shows one tile per awake bot. Bot shows the live tree. Agent shows one sess
 
 ## How to get to it (user POV)
 
-Choose a pet. Use arrows or the wheel to move through sessions. NEXT opens History. Enter on a session opens Agent. Scroll for helpers, select a helper for its own log, press Enter for the full log or NEXT for Stats. BACK returns one level. HOME returns to the pets.
+Choose a pet. Use arrows or the wheel to move through sessions. NEXT opens History. Enter on a session opens Agent. Scroll for subagents, select a subagent for its own log, press Enter for the full log or NEXT for Stats. BACK returns one level. HOME returns to the pets.
 
 ## Driving it with verify-codex-live
 

@@ -29,6 +29,7 @@ fn task_summary(log: &[codex_live_types::LogEntry]) -> String {
                 | "Checked a running command"
                 | "Viewed an image"
                 | "Spawned a helper"
+                | "Spawned a subagent"
                 | "Edited"
                 | "Wrote"
                 | "Read"
@@ -431,6 +432,11 @@ mod tests {
             .into(),
         };
         assert_eq!(task_summary(&[line(LogKind::Message)]), "Coding task");
+        for text in ["Spawned a helper", "Spawned a subagent"] {
+            let mut spawn = line(LogKind::Spawn);
+            spawn.text = text.into();
+            assert_eq!(task_summary(&[spawn]), "Delegating work");
+        }
         assert_eq!(
             task_summary(&[
                 line(LogKind::Edit),

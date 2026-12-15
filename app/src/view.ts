@@ -439,6 +439,9 @@ function mapLine(kind: string, text: string, recent: boolean): Omit<LogLine, "ts
   const line = (text: string) => ({ cls: "", mark: "", text });
   const action = (label: string, verb: string, bare = verb) =>
     line(recent ? label : verbLine(verb, body, bare));
+  // Older feeds can send a complete spawn label instead of just the action detail.
+  if ((kind === "spawn" || kind === "message" || kind === "activity") &&
+      /^(?:Spawned|Started) (?:a|\d+) (?:helper|subagent)s?$/.test(raw)) return line(raw);
   switch (kind) {
     case "message":
     case "activity":
@@ -463,7 +466,7 @@ function mapLine(kind: string, text: string, recent: boolean): Omit<LogLine, "ts
       if (recent) return line(/^needs you\b/i.test(body) ? "Needs you" : "Tried again");
       return line(/^(retrying|needs you|edited)\b/i.test(body) ? body : verbLine("Retrying", body, "Retrying with fix"));
     case "spawn":
-      return action("Started a helper", "Spawned");
+      return action("Started a subagent", "Spawned");
     case "open_pr":
     case "pr":
       return action("Requested review", "Opened", "Opened a pull request");
@@ -560,7 +563,7 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
   const rows = listRows(bot, device);
   const selected = rows[device.row]?.run ?? preview(bot);
   const live = history ? "" : `<span class="live-count one">${bot.live.sessions.length} live</span>`;
-  const pill = history ? `${rows.length} past` : `${bot.live.subagents} helper${bot.live.subagents === 1 ? "" : "s"}`;
+  const pill = history ? `${rows.length} past` : `${bot.live.subagents} subagent${bot.live.subagents === 1 ? "" : "s"}`;
   const nav = arrows(device.row, rows.length);
   const top = botHeader(selected, glance(selected, now), input, nav, "open");
   const blocks = rows.map(({ run, descendants }, index) => {
@@ -633,7 +636,7 @@ function detailLines({ run, descendants }: Session, input: ScreenInput) {
   if (!log.length) line('<div class="time one">No details yet. Actions show up here.</div>');
   if (descendants.length) {
     const busy = descendants.filter(child => isBusy(child.run)).length;
-    line(`<div class="section-title">Helpers (${descendants.length})<span class="busy-count">${busy} busy</span></div>`);
+    line(`<div class="section-title">Subagents (${descendants.length})<span class="busy-count">${busy} busy</span></div>`);
     for (const child of descendants) lines.push(sidekick(child, input, true, slots > 1));
   }
 

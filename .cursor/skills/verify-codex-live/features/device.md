@@ -27,7 +27,7 @@ The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides th
 - `device-keys` checks Back, Home, Next page, the arrows, Enter, Space, Esc, and Backspace on Main, a bot page, a log, Sleeping, Friends, and Settings, plus the size keys. A paged grid turns before the cycle. The grid footer offers click and Enter for the highlighted tile. An empty Main has no footer hint.
 - `device-stall` leaves the word Connecting in place, and after about 10 seconds adds "Can't reach your server. Is Tailscale on?" with Settings and Advanced.
 - `device-reconnect` keeps the last screen up after a dropped feed and shows a reconnecting… tag, with no URL on the LCD. The feed comes back on its own.
-- `device-log` opens a log from the selected bot or helper. The hint names that log, and the log itself has no hint. Up and down move its pages and do not wrap. Next page on the last sheet leaves for Sleeping. The dots stay on Main. A raw kind stays off the LCD, filler text stays off, a line stops at 80 characters, and screen-only shows 15 lines with no pager. The error header has no mark prefix, and the icon slot uses a pixel badge. The header has one Back control. A bare error reads Error. A reported reason is shown in full. The token line keeps a space before the middle dot, and the step count sits 6px after the pips. Down does not wrap the last helper. A tight helper row shows the activity in full, keeps a 64px name, aligns the activity below it and places the icon and status word 6px inside the selection.
+- `device-log` opens a log from the selected bot or subagent. The hint names that log, and the log itself has no hint. Up and down move its pages and do not wrap. Next page on the last sheet leaves for Sleeping. The dots stay on Main. A raw kind stays off the LCD, filler text stays off, a line stops at 80 characters, and screen-only shows 15 lines with no pager. The error header has no mark prefix, and the icon slot uses a pixel badge. The header has one Back control. A bare error reads Error. A reported reason is shown in full. The token line keeps a space before the middle dot, and the step count sits 6px after the pips. Down does not wrap the last subagent. A tight subagent row shows the activity in full, keeps a 64px name, aligns the activity below it and places the icon and status word 6px inside the selection.
 
 ## How to get to it (user POV)
 
@@ -60,7 +60,7 @@ Preconditions:
 - **Keys.** `device-keys` walks Back, Home, Next page, the arrows, Enter, Space, Esc, and Backspace on every page, and the size keys. The footer names the selected action on one line.
 - **Cycle.** From Main, C shows SLEEPING, C shows the server box, and C returns to the grid. The LCD never shows a LOG heading.
 - **Clicks.** Clicking a tile opens its drill, and Back returns to Main. Arrows move along the list. Left and right do not move Sleeping. Enter opens. Next page is not fully transparent. A shell tile and a character row change the saved choice, and the character returns to where it started.
-- **Log.** Open the drafter and Web App logs. Check the helper name, ten rows per page, the second page, and the 15-row screen view. The stress cast checks a reported reason, a bare error, the six-pixel checklist gap and a long helper activity with both icon and word visible.
+- **Log.** Open the drafter and Web App logs. Check the subagent name, ten rows per page, the second page, and the 15-row screen view. The stress cast checks a reported reason, a bare error, the six-pixel checklist gap and a long subagent activity with both icon and word visible.
 - **Omit.** Night Owl's cot does not say asleep, Idle, Thinking, or show an invented phrase. A recent last activity reads idle now.
 - **Sprites.** `app/src/sprites.json` has the 13 keys in pool order. On this machine they match `design/sprites/sprites.json` and `design/tamagotchi/characters/sprites.json`.
 - **Still.** The Docs Bot sprite element is still connected after 1500ms. A working sprite's body animation is `bobw`.
@@ -72,4 +72,4 @@ Preconditions:
 - An empty string from the feed is hidden. Do not substitute "asleep", "Idle", or an em dash.
 - Working sprites bob. Waiting and the current step blink. Reduced motion disables each animation.
 - Shell ids are `lemon-pop`, `smoke`, and `bubble`. The Pearl label is the display name of `bubble`.
-- The footer is one line. A long hint ellipsizes. The needs-you and error badges sit on the pet. A helper name is 64px wide, then an 8px gap, and the status sits 6px inside the dashed selection.
+- The footer is one line. A long hint ellipsizes. The needs-you and error badges sit on the pet. A subagent name is 64px wide, then an 8px gap, and the status sits 6px inside the dashed selection.

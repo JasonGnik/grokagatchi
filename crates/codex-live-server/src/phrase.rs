@@ -608,7 +608,7 @@ fn map_tool(text: &str) -> Option<(LogKind, String)> {
             _ => return None,
         };
     let body = match kind {
-        LogKind::Spawn if detail.is_empty() => "a helper".to_string(),
+        LogKind::Spawn if detail.is_empty() => "a subagent".to_string(),
         LogKind::Run => short_command(detail),
         LogKind::Edit if tool == "apply_patch" => detail
             .split(", ")
@@ -876,7 +876,7 @@ mod tests {
         assert_eq!(log[1].kind, LogKind::Run);
         assert_eq!(log[1].text, "Ran cargo test -p jobs");
         assert_eq!(log[2].kind, LogKind::Spawn);
-        assert_eq!(log[2].text, "Spawned a helper");
+        assert_eq!(log[2].text, "Spawned a subagent");
         assert_eq!(log[3].kind, LogKind::Error);
         assert_eq!(log[4].kind, LogKind::Ask);
         let last = log.last().unwrap();

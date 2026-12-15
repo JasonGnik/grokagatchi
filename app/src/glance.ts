@@ -92,9 +92,9 @@ function ago(ms: number) {
 
 export function plain(text: string) {
   return text.replace(/\s+/g, " ")
-    .replace(/\bSpawning a subagent\b/gi, "Starting a helper")
+    .replace(/\b(Spawned|Spawning|Started|Starting) (a|\d+) helper(s?)\b/g, "$1 $2 subagent$3")
+    .replace(/\bSpawning a subagent\b/gi, "Starting a subagent")
     .replace(/\bSpawned\b/g, "Started")
-    .replace(/\bsubagents?\b/gi, word => word.endsWith("s") ? "helpers" : "helper")
     .replace(/\b(?:a PR|a pull request)\b/gi, "a change for review")
     .replace(/\b(?:cargo|npm|pnpm) test\b.*$/i, "tests")
     .replace(/\b(?:exec_command|apply_patch|exec|rollout|cargo|npm|pnpm|pytest|tool_result|session_start|spawn_agent|shell_command)\b.*$/i, "a task")
@@ -132,7 +132,7 @@ function status(run: Agent & { reason_plain?: string }, now: number, at: number,
         halfway: p.done / p.total >= 0.4 && p.done / p.total <= 0.6 };
       break;
     case "helpers":
-      progress = { kind: p.kind, label: p.done + " of " + p.total + " helpers done", segments: segments(p.done, p.total, 5) };
+      progress = { kind: p.kind, label: p.done + " of " + p.total + " subagents done", segments: segments(p.done, p.total, 5) };
       break;
     case undefined:
       if (Number.isFinite(start) && end >= start) {

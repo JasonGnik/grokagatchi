@@ -75,7 +75,7 @@
           "status": "done"
         },
         {
-          "label": "Model bot, agent, and helper rows without leaking prompts",
+          "label": "Model bot, agent, and subagent rows without leaking prompts",
           "status": "done"
         },
         {
@@ -159,7 +159,7 @@
           "status": "done"
         },
         {
-          "label": "Model bot, agent, and helper rows without leaking prompts",
+          "label": "Model bot, agent, and subagent rows without leaking prompts",
           "status": "done"
         },
         {
@@ -240,7 +240,7 @@
           "status": "done"
         },
         {
-          "label": "Model bot, agent, and helper rows without leaking prompts",
+          "label": "Model bot, agent, and subagent rows without leaking prompts",
           "status": "done"
         },
         {
@@ -321,7 +321,7 @@
           "status": "done"
         },
         {
-          "label": "Model bot, agent, and helper rows without leaking prompts",
+          "label": "Model bot, agent, and subagent rows without leaking prompts",
           "status": "done"
         },
         {

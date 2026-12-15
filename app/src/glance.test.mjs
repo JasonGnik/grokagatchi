@@ -55,10 +55,17 @@ test("progress never estimates and uses the actual end of stopped runs", () => {
     assert.equal(g.progress.label, done + " of 10");
   }
   assert.equal(glance(run("tax"), now).progress.label, "Running 1 hr 12 min");
-  assert.equal(glance(run("garden"), now).progress.label, "2 of 4 helpers done");
+  assert.equal(glance(run("garden"), now).progress.label, "2 of 4 subagents done");
   assert.equal(glance(run("gift"), now).age, "Done 12 min ago");
   assert.equal(glance(run("tester"), now).text, "Finished");
   assert.equal(glance(run("sync"), now + 3600000).age, "Ran 22 min");
+});
+
+test("helpers progress keeps the wire kind and displays the subagent count", () => {
+  const progress = { kind: "helpers", done: 3, total: 5 };
+  const g = glance({ ...project, progress }, now);
+  assert.equal(g.progress.kind, "helpers");
+  assert.equal(g.progress.label, "3 of 5 subagents done");
 });
 
 test("Home pages and Enter use the same ordering and never open a log", () => {
@@ -67,7 +74,7 @@ test("Home pages and Enter use the same ordering and never open a log", () => {
   const html = () => Object.values(deviceView(snap, input).sections).join("");
   assert.deepEqual(controlContext(snap, input).ids, ["recipe", "tax", "invoice", "garden", "trip", "pet"]);
   assert.match(html(), /2 ses · 2 sub/);
-  assert.doesNotMatch(html(), /About halfway|Button too small|Started 4 helpers|class="lg"|goal|sentence|progress|Gift Shop|Notes Sync/);
+  assert.doesNotMatch(html(), /About halfway|Button too small|Started 4 subagents|class="lg"|goal|sentence|progress|Gift Shop|Notes Sync/);
   press("down"); press("right"); press("right"); press("open"); press("open");
   assert.match(html(), /Found 3 broken buttons/);
   assert.match(html(), /About halfway/);
@@ -304,11 +311,11 @@ test("Recent scrolls through all helpers while keeping the session blocks in pla
     appearance: { characters: {} }, acked: new Set() };
   const body = () => deviceView(snap, input).sections.body;
   const first = body();
-  assert.match(first, /Found 2 failing checks.*Helpers \(4\).*Ada/s);
+  assert.match(first, /Found 2 failing checks.*Subagents \(4\).*Ada/s);
   assert.doesNotMatch(first, /Turing/);
   const steps = controlContext(snap, input).maxOffset;
   for (let i = 0; i < steps; i++) input.device = applyControl(input.device, "down", controlContext(snap, input)).device;
-  assert.match(body(), /Fix the login bug.*2 of 4 helpers done.*Turing/s);
+  assert.match(body(), /Fix the login bug.*2 of 4 subagents done.*Turing/s);
   for (let i = 0; i < steps; i++) input.device = applyControl(input.device, "up", controlContext(snap, input)).device;
   assert.equal(body(), first);
 });
