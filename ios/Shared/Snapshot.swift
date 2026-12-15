@@ -37,7 +37,7 @@ public struct Session: Identifiable {
     public let log: [(time: String, text: String)]
     public var usage = Usage()
     public var helpers: [Session] = []
-    let plain: String
+    let lastActivityMs: Int
 
     init(_ a: Agent, bot: String, depth: Int) {
         id = a.id
@@ -51,7 +51,7 @@ public struct Session: Identifiable {
         done = finished
         live = working || (a.liveness == .live && a.endedAt == nil && !finished && a.state != .stopped)
         status = a.attention == .needsYou ? "Needs you" : a.state.label
-        plain = firstText(a.plainActivity) ?? status
+        lastActivityMs = a.lastActivityMs
         now = firstText(a.plainActivity, a.currentActivity) ?? status
         steps = (a.steps ?? []).map { ($0.label, $0.status.label) }
         log = a.recentLog.reversed().map { (String($0.ts.dropFirst(11).prefix(8)), $0.text) }
@@ -59,26 +59,32 @@ public struct Session: Identifiable {
     }
 }
 
-public enum Mood: String, Codable { case working, idle, sleeping }
+public enum PetMood: String, Codable {
+    case working, idle, sleeping
+
+    public init(working: Int, hasLiveRoot: Bool) {
+        self = working > 0 ? .working : hasLiveRoot ? .idle : .sleeping
+    }
+}
 
 public struct Bot: Identifiable {
     public let id: String
     public var sessions: [Session] = []
     public var working: Int { sessions.filter(\.busy).count }
-    public var mood: Mood { working > 0 ? .working : sessions.contains(where: \.live) ? .idle : .sleeping }
+    public var mood: PetMood { PetMood(working: working, hasLiveRoot: sessions.contains(where: \.live)) }
 }
 
 public struct Glance: Codable, Equatable {
     public struct Tile: Codable, Equatable, Identifiable {
         public let id: String
         public let working: Int
-        public let mood: Mood
+        public let mood: PetMood
     }
     public let tiles: [Tile]
     public let helpers: Int
     public let tokens: UInt64
-    public let topID, now: String?
-    public internal(set) var checkedAt: Date
+    public let topID, topBot, now: String?
+    public let checkedAt: Date
     public var working: Int { tiles.reduce(0) { $0 + $1.working } }
 }
 
@@ -86,8 +92,7 @@ public struct Snapshot {
     public let bots: [Bot]
     public let usage: Usage
     public let weekly: [(provider: String, percent: Double)]
-    public private(set) var glance: Glance
-    mutating func confirm(at date: Date) { glance.checkedAt = date }
+    public let glance: Glance
     public var sessions: [Session] { bots.flatMap(\.sessions) }
 
     public func session(_ id: String) -> Session? {
@@ -139,9 +144,11 @@ public struct Snapshot {
         }
         bots = ordered
         usage = totals
-        let top = ordered.first(where: { $0.working > 0 })?.sessions.first(where: \.busy)
+        let top = ordered.flatMap(\.sessions).filter(\.busy).max {
+            ($0.lastActivityMs, $0.id) < ($1.lastActivityMs, $1.id)
+        }
         glance = Glance(tiles: ordered.map { .init(id: $0.id, working: $0.working, mood: $0.mood) },
-                        helpers: activeHelpers, tokens: totals.total, topID: top?.id, now: top?.plain, checkedAt: date)
+                        helpers: activeHelpers, tokens: totals.total, topID: top?.id, topBot: top?.bot, now: top?.now, checkedAt: date)
         func current(_ reset: Timestamp?) -> Bool {
             guard let reset else { return true }
             return Double(reset.epoch) > date.timeIntervalSince1970

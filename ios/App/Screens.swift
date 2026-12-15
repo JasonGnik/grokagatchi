@@ -27,6 +27,7 @@ struct Root: View {
                             destination(route)
                         }
                 }
+                .animation(.smooth, value: monitor.path)
             }
         }
         .animation(.easeInOut, value: monitor.feed == nil)
@@ -79,9 +80,10 @@ struct Home: View {
                 }
                 if let data = monitor.snapshot {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack {
+                        let header = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                        header {
                             Label(monitor.feed?.demo == true ? "DEMO" : "LAST CHECK", systemImage: "sparkles")
-                            Spacer()
+                            if !typeSize.isAccessibilitySize { Spacer() }
                             Text(data.glance.checkedAt, style: .time)
                         }.font(.caption.bold().monospaced())
                         Text("\(data.glance.working) working")
@@ -89,7 +91,10 @@ struct Home: View {
                             .contentTransition(.numericText())
                         Text("\(data.bots.count) bots  ·  \(data.glance.helpers) active helpers")
                             .font(.subheadline)
+                            .contentTransition(.numericText())
                     }
+                    .animation(.smooth, value: data.glance.tiles)
+                    .animation(.smooth, value: data.glance.helpers)
                     .padding(22).foregroundStyle(.white)
                     .background(LinearGradient(colors: [Color(red: 0.13, green: 0.12, blue: 0.31), .indigo],
                                                startPoint: .topLeading, endPoint: .bottomTrailing),
@@ -99,26 +104,12 @@ struct Home: View {
                     if data.bots.isEmpty {
                         ContentUnavailableView("All quiet", systemImage: "moon.stars", description: Text("No sessions in the feed yet."))
                     }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 250 : 145), spacing: 14)], spacing: 14) {
+                    let columns = typeSize.isAccessibilitySize
+                        ? [GridItem(.flexible())]
+                        : [GridItem(.adaptive(minimum: 145), spacing: 14)]
+                    LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(data.bots) { bot in
-                            NavigationLink(value: Route.bot(bot.id)) {
-                                VStack(spacing: 12) {
-                                    Pet(bot.id, mood: bot.mood, animated: true)
-                                        .frame(width: 78, height: 78)
-                                        .allowsHitTesting(false)
-                                    Text(bot.id).font(.headline).lineLimit(2)
-                                    Label("\(bot.working) working", systemImage: bot.working > 0 ? "bolt.fill" : "moon.fill")
-                                        .font(.caption.bold()).foregroundStyle(.primary)
-                                        .padding(.vertical, 6).padding(.horizontal, 10)
-                                        .background(bot.working > 0 ? Color.mint.opacity(0.22) : Color.gray.opacity(0.15), in: Capsule())
-                                }
-                                .padding(.vertical, 20).padding(.horizontal, 6)
-                                .frame(maxWidth: .infinity)
-                                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(bot.id), \(bot.working) working sessions")
-                            .accessibilityIdentifier("bot-\(bot.id)")
+                            BotTile(bot: bot)
                         }
                     }
                     .animation(.smooth, value: data.glance.tiles)
@@ -133,18 +124,54 @@ struct Home: View {
 }
 
 @MainActor
+struct BotTile: View {
+    let bot: Bot
+
+    var body: some View {
+        let resting = bot.mood == .sleeping
+        let status = resting ? "Resting" : bot.mood == .idle ? "Idle" : "\(bot.working) working"
+        VStack(spacing: 8) {
+            Pet(bot.id, mood: bot.mood, animated: true)
+                .frame(width: 78, height: 78)
+                .accessibilityIdentifier("pet-\(bot.id)")
+            NavigationLink(value: Route.bot(bot.id)) {
+                VStack(spacing: 10) {
+                    Text(bot.id).font(.headline)
+                    Label(status, systemImage: resting ? "moon.fill" : bot.mood == .idle ? "pause.fill" : "bolt.fill")
+                        .font(.caption.bold())
+                        .contentTransition(.numericText())
+                        .padding(.vertical, 6).padding(.horizontal, 10)
+                        .background(bot.working > 0 ? Color.mint.opacity(0.22) : Color.gray.opacity(0.15), in: Capsule())
+                }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 18)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(bot.id), \(status)")
+            .accessibilityIdentifier("bot-\(bot.id)")
+        }
+        .padding(.top, 20).padding(.horizontal, 6)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+    }
+}
+
+@MainActor
 struct SessionRow: View {
+    @Environment(\.dynamicTypeSize) var typeSize
     let session: Session
     var body: some View {
         NavigationLink(value: Route.session(session.id)) {
             VStack(alignment: .leading, spacing: 5) {
                 Label(session.name, systemImage: session.depth > 0 ? "arrow.turn.down.right" : "point.topleft.down.to.point.bottomright.curvepath")
                     .font(.headline)
-                Text(session.now).font(.subheadline).lineLimit(2)
+                Text(session.now).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 Text("\(session.provider) · \(session.status)").font(.caption.bold())
                     .foregroundStyle(session.busy ? Color.indigo : Color.secondary)
             }
-            .padding(.leading, CGFloat(min(4, session.depth)) * 10)
+            .padding(.leading, CGFloat(min(4, session.depth)) * (typeSize.isAccessibilitySize ? 6 : 10))
             .padding(.vertical, 4)
         }
         .accessibilityLabel("\(session.name), \(session.status), \(session.now)")
@@ -154,25 +181,34 @@ struct SessionRow: View {
 
 @MainActor
 struct BotScreen: View {
+    @Environment(\.dynamicTypeSize) var typeSize
     let bot: Bot
     var body: some View {
         List {
-            HStack(spacing: 24) {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+                : AnyLayout(HStackLayout(spacing: 24))
+            layout {
                 Pet(bot.id, mood: bot.mood, animated: true).frame(width: 72, height: 72)
                 VStack(alignment: .leading) {
                     Text("\(bot.working) working").font(.title2.bold())
                     Text("\(bot.sessions.count) sessions").foregroundStyle(.secondary)
                 }
             }.padding(.vertical, 10)
-            ForEach(bot.sessions) { session in
-                Section {
+            roots("Active", bot.sessions.filter(\.live))
+            roots("Finished", bot.sessions.filter { !$0.live })
+        }.navigationTitle(bot.id).navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder private func roots(_ title: String, _ sessions: [Session]) -> some View {
+        if !sessions.isEmpty {
+            Section(title) {
+                ForEach(sessions) { session in
                     SessionRow(session: session)
                     ForEach(session.helpers) { SessionRow(session: $0) }
-                } header: {
-                    Text(session.live ? "Active" : "History")
                 }
             }
-        }.navigationTitle(bot.id).navigationBarTitleDisplayMode(.inline)
+        }
     }
 }
 

@@ -22,8 +22,8 @@ final class KitTests: XCTestCase {
         f.agents[0].state = .thinking
         f.agents[1].parentId = nil
         let snapshot = Snapshot(f, at: Date())
-        XCTAssertEqual(snapshot.bots.map(\.id), ["Starpatch", "Moonkit"])
-        XCTAssertEqual(snapshot.bots.map(\.working), [2, 1])
+        XCTAssertEqual(snapshot.bots.map(\.id), ["Starpatch", "Moonkit", "Garden Planner"])
+        XCTAssertEqual(snapshot.bots.map(\.working), [2, 1, 0])
         XCTAssertEqual(snapshot.glance.helpers, 3)
         XCTAssertEqual(snapshot.session("demo-tree")?.helpers.map(\.name), ["Bitbug", "Quillbit"])
         XCTAssertEqual(snapshot.session("demo-Zipzap")?.depth, 1)
@@ -78,9 +78,10 @@ final class KitTests: XCTestCase {
         let host = "your-box.your-tailnet.ts.net"
         for scheme in ["https", "http"] {
             let url = "\(scheme)://\(host)"
+            XCTAssertEqual(try FeedClient("\(url)/nested/summary/").base.absoluteString, url)
             XCTAssertEqual(try FeedClient(" \(url)/// ").base.absoluteString, url)
         }
-        for bad in ["", "file:///code", "https://", host, "https://\(host)?query", "https://\(host)#path"] {
+        for bad in ["", "ftp://example.org", "file:///code", "https://", host, "https://\(host)?query", "https://\(host)#path"] {
             XCTAssertThrowsError(try FeedClient(bad))
         }
         let url = try XCTUnwrap(DeepLink.url(bot: nil, session: "a/b ?"))
@@ -88,13 +89,76 @@ final class KitTests: XCTestCase {
     }
 
     func testOfflineDemo() throws {
-        let a = try Demo.snapshot(tick: 3)
-        let b = try Demo.snapshot(tick: 3)
+        let date = Date(timeIntervalSince1970: 1_800_012_345)
+        let a = try Demo.snapshot(tick: 3, at: date)
+        let b = try Demo.snapshot(tick: 3, at: date)
+        XCTAssertEqual(a.glance.checkedAt, date)
         XCTAssertEqual(a.glance, b.glance)
         XCTAssertEqual(a.glance.now, "Checking map tiles")
         XCTAssertEqual(a.glance.tokens, 146940)
         XCTAssertEqual(a.session("demo-tree")?.log.count, 4)
-        XCTAssertEqual(a.bots.map(\.id), ["Starpatch", "Moonkit"])
+        XCTAssertEqual(a.bots.map(\.id), ["Starpatch", "Moonkit", "Garden Planner"])
+    }
+
+    func testDeepLinkParsing() throws {
+        let bot = try XCTUnwrap(URL(string: "grokagatchi://bot/Garden%20Planner"))
+        let session = try XCTUnwrap(URL(string: "grokagatchi://session/demo-tree"))
+        XCTAssertEqual(DeepLink(bot), .bot("Garden Planner"))
+        XCTAssertEqual(DeepLink(session), .session("demo-tree"))
+        let escaped = try XCTUnwrap(DeepLink.url(bot: nil, session: "a/b ?"))
+        XCTAssertEqual(DeepLink(escaped), .session("a/b ?"))
+        for bad in ["grokagatchi://session/", "grokagatchi://other/name", "https://bot/name"] {
+            XCTAssertNil(DeepLink(try XCTUnwrap(URL(string: bad))))
+        }
+    }
+
+    func testPetMood() throws {
+        var feed = try fixture()
+        let date = Date(timeIntervalSince1970: 100)
+        let snapshot = Snapshot(feed, at: date)
+        XCTAssertEqual(snapshot.glance.tiles.map(\.mood), [.working, .working, .sleeping])
+        let garden = try XCTUnwrap(snapshot.bots.first { $0.id == "Garden Planner" })
+        XCTAssertFalse(garden.sessions.isEmpty)
+        XCTAssertTrue(garden.sessions.allSatisfy(\.done))
+        feed.agents[0].state = .idle
+        feed.agents[3].state = .done
+        let star = Snapshot(feed, at: date).bots.first { $0.id == "Starpatch" }
+        XCTAssertEqual(star?.mood, .idle)
+    }
+
+    func testCompletionDeliveredOnceAcrossChecks() throws {
+        var feed = try fixture()
+        let working = Baseline(Snapshot(feed, at: Date(timeIntervalSince1970: 100)))
+        feed.agents[5].state = .done
+        let finished = Baseline(Snapshot(feed, at: Date(timeIntervalSince1970: 105)))
+        let repeated = Baseline(Snapshot(feed, at: Date(timeIntervalSince1970: 110)))
+        let messages = finished.completions(after: working)
+        XCTAssertEqual(messages.count, 2)
+        XCTAssertTrue(messages.contains("Moonkit finished working"))
+        XCTAssertTrue(repeated.completions(after: finished).isEmpty)
+    }
+
+    func testActivityUsesNewestWorkingRoot() throws {
+        var feed = try fixture()
+        let date = Date(timeIntervalSince1970: 100)
+        func content() -> GrokagatchiActivityAttributes.ContentState {
+            GrokagatchiActivityAttributes.ContentState(Snapshot(feed, at: date).glance)
+        }
+        XCTAssertEqual(content().session, "demo-tree")
+        feed.agents.reverse()
+        XCTAssertEqual(content().session, "demo-tree")
+        for i in feed.agents.indices {
+            switch feed.agents[i].id {
+            case "demo-readme": feed.agents[i].lastActivityMs += 1
+            case "demo-Bitbug", "demo-timeout": feed.agents[i].lastActivityMs = Int.max
+            default: break
+            }
+        }
+        let state = content()
+        XCTAssertEqual(state.session, "demo-readme")
+        XCTAssertEqual(state.bot, "Moonkit")
+        XCTAssertEqual(state.now, "Writing a guide")
+        XCTAssertEqual(state.checkedAt, date)
     }
 
     func testSpritePool() throws {

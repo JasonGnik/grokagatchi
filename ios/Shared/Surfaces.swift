@@ -16,7 +16,7 @@ public struct GrokagatchiActivityAttributes: ActivityAttributes {
         public init(_ glance: Glance) {
             working = glance.working
             helpers = glance.helpers
-            bot = String((glance.tiles.first?.id ?? "Grokagatchi").unicodeScalars.prefix(64))
+            bot = String((glance.topBot ?? glance.tiles.first?.id ?? "Grokagatchi").unicodeScalars.prefix(64))
             now = String((glance.now ?? "Resting").unicodeScalars.prefix(140))
             session = glance.topID.flatMap { $0.utf8.count <= 256 ? $0 : nil }
             tokens = glance.tokens

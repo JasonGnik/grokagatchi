@@ -32,12 +32,13 @@ private extension Color {
 
 public struct Pet: View {
     let name: String
-    let mood: Mood
+    let mood: PetMood
     let animated: Bool
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var jumped = false
+    @State private var reacting = false
 
-    public init(_ name: String, mood: Mood, animated: Bool = false) {
+    public init(_ name: String, mood: PetMood, animated: Bool = false) {
         self.name = name
         self.mood = mood
         self.animated = animated
@@ -45,7 +46,7 @@ public struct Pet: View {
 
     public var body: some View {
         Group {
-            if animated && !reduce {
+            if animated && !reduce && mood != .sleeping {
                 TimelineView(.periodic(from: .now, by: mood == .working ? 0.2 : 0.55)) { context in
                     pixels(Int(context.date.timeIntervalSince1970 / (mood == .working ? 0.2 : 0.55)))
                 }
@@ -56,12 +57,20 @@ public struct Pet: View {
         .aspectRatio(1, contentMode: .fit)
         .opacity(mood == .sleeping ? 0.58 : 1)
         .overlay(alignment: .topTrailing) {
-            if mood == .sleeping { Image(systemName: "zzz").font(.caption2) }
+            if reacting {
+                Image(systemName: "heart.fill").foregroundStyle(.pink)
+                    .font(.system(size: 21)).offset(x: 4, y: -8)
+            } else if mood == .sleeping {
+                Image(systemName: "zzz").font(.system(size: 16, weight: .bold))
+            }
         }
         .offset(y: jumped && !reduce ? -14 : 0)
+        .contentShape(Rectangle())
         .sensoryFeedback(.impact(weight: .light), trigger: jumped) { _, new in new }
         .onTapGesture {
-            guard animated else { return }
+            guard animated, !reacting else { return }
+            reacting = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { reacting = false }
             withAnimation(.spring(duration: 0.16)) { jumped = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
                 withAnimation(.bouncy) { jumped = false }
@@ -106,6 +115,6 @@ public struct Pet: View {
                 dot(5 + (tick % 2) * 2, 5, "K")
             }
         }
-        .offset(y: mood != .sleeping && tick % 4 == 2 ? -2 : 0)
+        .offset(y: mood == .working && tick % 2 == 1 ? -3 : 0)
     }
 }

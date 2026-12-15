@@ -19,8 +19,8 @@ final class Walkthrough: XCTestCase {
             wait(app.navigationBars.buttons.firstMatch).tap()
         }
 
-        func capture(_ name: String) {
-            Thread.sleep(forTimeInterval: 0.65)
+        func capture(_ name: String, delay: TimeInterval = 0.65) {
+            Thread.sleep(forTimeInterval: delay)
             let shot = XCUIScreen.main.screenshot()
             let attachment = XCTAttachment(screenshot: shot)
             attachment.name = name
@@ -48,6 +48,9 @@ final class Walkthrough: XCTestCase {
         let star = element("bot-Starpatch")
         XCTAssertFalse(app.staticTexts["Drawing star map"].exists)
         capture("02-home")
+        XCTAssertTrue(element("bot-Garden Planner").label.contains("Resting"))
+        element("pet-Starpatch").tap()
+        capture("11-pet-reaction", delay: 0.1)
         star.tap()
         let tree = element("session-demo-tree")
         _ = element("session-demo-Bitbug")
@@ -77,5 +80,25 @@ final class Walkthrough: XCTestCase {
         app.launch()
         _ = element("bot-Starpatch")
         capture("09-home-dark")
+        app.terminate()
+
+        app.launchArguments = ["-demo", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        let largeStar = element("bot-Starpatch")
+        capture("12-home-large-text")
+        largeStar.tap()
+        _ = element("session-demo-tree")
+        capture("13-bot-large-text")
+        app.terminate()
+
+        if #available(iOS 16.4, *) {
+            app.launchArguments = ["-demo"]
+            app.launch()
+            _ = element("bot-Starpatch")
+            app.open(try XCTUnwrap(URL(string: "grokagatchi://session/demo-tree")))
+            _ = element("now")
+            wait(app.navigationBars["feat/star-map"])
+            capture("14-session-link")
+        }
     }
 }

@@ -1,6 +1,13 @@
 # Grokagatchi for iPhone
 
-An iOS 17+ read-only companion for a Codex Live feed. Home shows pets and working counts. Tap a tile to see sessions and helpers, then tap a session for Now, steps, tokens and recent log. Tap a pet on the bot screen to make it jump. Tokens separates cached input, new tokens and reported totals. Weekly usage appears when the server provides it.
+An iOS 17+ read-only companion for a Codex Live feed. Home shows pets and working counts. Tap a bot name or badge to see sessions and helpers, then tap a session for Now, steps, tokens and recent log. Tap a pet on Home or the bot screen to make it jump. Tokens separates cached input, new tokens and reported totals. Weekly usage appears when the server provides it.
+
+## What works vs stubbed
+
+- The app reads the feed with GET, groups roots with their helpers, opens bot and session links, and shows token totals. Working pets walk, idle pets blink and sleeping pets rest. Reduce Motion keeps the sprites still and preserves tap feedback.
+- The offline demo simulates activity with fictional sessions and the current check time. Home keeps results and log text off the tiles. At accessibility text sizes the grid becomes one column.
+- The widget extension, local Live Activity and local finish alerts are implemented. Remote Live Activity updates are a protocol and design only. There is no push service or continuous background monitor.
+- CI captures the app gallery using the shared widget and activity views. It does not place a real widget on SpringBoard. Check placement manually with the widget picker on a signed installation. Screenshots 11–14 cover the pet reaction, large-text Home and bot screens, and a session deep link.
 
 ## Run on a simulator
 
@@ -15,7 +22,7 @@ open Grokagatchi.xcodeproj
 
 Choose Grokagatchi and an iPhone simulator. Run with ⌘R or test with ⌘U. Regenerate after changing the target layout. The generated project stays local.
 
-Choose **Try demo mode** for Starpatch, Moonkit and their helpers. Settings → Widget gallery previews the shared widget and activity layouts. For screenshots or review, add `-demo` to the Run scheme arguments or set `GG_DEMO=1`. This override skips onboarding and keeps the saved feed untouched. To populate real widgets with demo data, use the normal demo toggle with a working App Group. The UI test uses `-resetOnboarding -demoOnboarding` to clear saved setup on its test simulator and `-dark` to force dark appearance.
+Choose **Try demo mode** for Starpatch, Moonkit, their helpers and a sleeping Garden Planner. Settings → Widget gallery previews the shared widget and activity layouts. For screenshots or review, add `-demo` to the Run scheme arguments or set `GG_DEMO=1`. This override skips onboarding and keeps the saved feed untouched. To populate real widgets with demo data, use the normal demo toggle with a working App Group. The UI test uses `-resetOnboarding -demoOnboarding` to clear saved setup on its test simulator and `-dark` to force dark appearance.
 
 The iOS workflow generates the project, builds the app and embedded extension with ad hoc simulator signing, runs both test targets, and uploads screenshots and the result bundle. The gallery is a layout preview. Verify real Lock Screen placement, StandBy, Dynamic Island, interactive reload and background delivery on a compatible phone.
 
@@ -37,7 +44,7 @@ Membership is US $99 per year for TestFlight and App Store distribution. Registe
 ## Freshness and limits
 
 - Foreground polls run about every five seconds. The app cancels the loop when inactive. Pull down to refresh. Background app refresh is opportunistic and may never run. Notifications compare confirmed snapshots, so transitions between checks can be missed.
-- Widgets read the last shared glance, try one eight-second fetch and request a new timeline after 15 minutes. iOS throttles reloads, often to roughly 15–60 minute intervals with a budget around 40–70 per day. The refresh button requests another timeline. Check the displayed confirmation time.
+- Widgets read the last shared glance, try one eight-second fetch and request a new timeline after 15 minutes. iOS decides when to grant a reload and can delay it. The refresh button requests another timeline. Check the displayed confirmation time.
 - One local Live Activity updates on foreground and background checks. It goes stale after two minutes and ends when a check finds zero working sessions. Remote push is a [design only](docs/LIVE-ACTIVITY-PUSH.md).
 - No credentials, prices, write endpoints or streaming connection are required. Access follows the server and tailnet policy. Limit access to the intended devices.
 

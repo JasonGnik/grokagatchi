@@ -9,14 +9,11 @@ import WidgetKit
 enum Route: Hashable {
     case bot(String), session(String), tokens, settings, gallery
 
-    init?(_ link: URL) {
-        guard link.scheme == "grokagatchi",
-              let parts = URLComponents(url: link, resolvingAgainstBaseURL: false),
-              let id = String(parts.percentEncodedPath.dropFirst()).removingPercentEncoding, !id.isEmpty else { return nil }
-        switch link.host {
-        case "bot": self = .bot(id)
-        case "session": self = .session(id)
-        default: return nil
+    init?(_ url: URL) {
+        guard let link = DeepLink(url) else { return nil }
+        switch link {
+        case .bot(let name): self = .bot(name)
+        case .session(let id): self = .session(id)
         }
     }
 }

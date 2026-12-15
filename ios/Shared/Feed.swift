@@ -10,7 +10,7 @@ final class Resources {
 }
 
 public enum Demo {
-    public static func snapshot(tick: Int) throws -> Snapshot {
+    public static func snapshot(tick: Int, at date: Date = Date()) throws -> Snapshot {
         var feed: Summary = try Resources.load("summary.demo")
         let step = min(max(0, tick), 1_000_000_000)
         let lines = [
@@ -19,7 +19,6 @@ public enum Demo {
             ["Read README.md", "Edited setup.md", "Checked links", "Updated examples", "Built docs", "Checked headings"]
         ]
         let phrases = [["Drawing star map", "Checking map tiles"], ["Testing saves", "Checking backups"], ["Writing a guide", "Checking examples"]]
-        let date = Date(timeIntervalSince1970: Double(feed.updatedAtMs) / 1000 + Double(step * 5))
         let formatter = ISO8601DateFormatter()
         feed.agents = feed.agents.map { original in
             var a = original
@@ -44,13 +43,13 @@ public struct FeedClient {
     let timeout: TimeInterval
 
     public init(_ input: String, timeout: TimeInterval = 12) throws {
-        var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        while text.hasSuffix("/") { text.removeLast() }
-        guard let parts = URLComponents(string: text),
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var parts = URLComponents(string: text),
               ["https", "http"].contains(parts.scheme?.lowercased() ?? ""),
               let host = parts.host, !host.isEmpty, !host.contains(" "),
-              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-              let url = parts.url else { throw URLError(.badURL) }
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else { throw URLError(.badURL) }
+        parts.path = ""
+        guard let url = parts.url else { throw URLError(.badURL) }
         self.base = url
         self.timeout = timeout
     }
@@ -95,9 +94,7 @@ public struct Feed: Codable, Equatable {
     public func load(timeout: TimeInterval = 12) async throws -> Snapshot {
         if demo {
             let date = Date()
-            var result = try Demo.snapshot(tick: Int(date.timeIntervalSince(start) / 5))
-            result.confirm(at: date)
-            return result
+            return try Demo.snapshot(tick: Int(date.timeIntervalSince(start) / 5), at: date)
         }
         return try await FeedClient(address, timeout: timeout).snapshot()
     }
@@ -136,7 +133,20 @@ public struct SharedSnapshotStore {
     }
 }
 
-public enum DeepLink {
+public enum DeepLink: Equatable {
+    case bot(String), session(String)
+
+    public init?(_ link: URL) {
+        guard link.scheme == "grokagatchi",
+              let parts = URLComponents(url: link, resolvingAgainstBaseURL: false),
+              let id = String(parts.percentEncodedPath.dropFirst()).removingPercentEncoding, !id.isEmpty else { return nil }
+        switch link.host {
+        case "bot": self = .bot(id)
+        case "session": self = .session(id)
+        default: return nil
+        }
+    }
+
     public static func url(bot: String?, session: String? = nil) -> URL? {
         guard let value = session ?? bot,
               let encoded = value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }

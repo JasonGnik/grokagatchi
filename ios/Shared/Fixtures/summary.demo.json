@@ -487,10 +487,10 @@
     },
     {
       "id": "demo-timeout",
-      "bot": "Starpatch",
+      "bot": "Garden Planner",
       "provider": "codex",
-      "git_branch": "fix/timeout",
-      "cwd": "/code/starpatch",
+      "git_branch": "plan/spring-beds",
+      "cwd": "/code/garden-planner",
       "depth": 0,
       "children": [],
       "started_at": "2025-12-31T22:40:00Z",
@@ -503,11 +503,11 @@
       "plain_activity": "Finished",
       "steps": [
         {
-          "label": "Read files",
+          "label": "Review seedlings",
           "status": "done"
         },
         {
-          "label": "Test auto-save",
+          "label": "Plan spring beds",
           "status": "done"
         }
       ],
@@ -524,17 +524,17 @@
         {
           "ts": "2025-12-31T22:51:45Z",
           "kind": "stargaze",
-          "text": "Read save.ts"
+          "text": "Reviewed seedlings"
         },
         {
           "ts": "2025-12-31T22:51:50Z",
           "kind": "message",
-          "text": "Edited backup.ts"
+          "text": "Mapped sunny beds"
         },
         {
           "ts": "2025-12-31T22:51:55Z",
           "kind": "message",
-          "text": "Ran save tests"
+          "text": "Checked spacing"
         },
         {
           "ts": "2025-12-31T22:52:00Z",
@@ -549,13 +549,18 @@
   "bots": [
     {
       "bot": "Starpatch",
-      "agents": 7,
+      "agents": 6,
       "live": 5
     },
     {
       "bot": "Moonkit",
       "agents": 2,
       "live": 1
+    },
+    {
+      "bot": "Garden Planner",
+      "agents": 1,
+      "live": 0
     }
   ],
   "counts": {

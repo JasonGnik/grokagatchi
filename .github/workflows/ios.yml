@@ -75,7 +75,7 @@ jobs:
       - name: Recover attachments when runner cannot write host files
         if: always()
         run: |
-          if [[ -d "$RUNNER_TEMP/Tests.xcresult" && ! -f "$RUNNER_TEMP/shots/09-home-dark.png" ]]; then
+          if [[ -d "$RUNNER_TEMP/Tests.xcresult" && ( ! -f "$RUNNER_TEMP/shots/09-home-dark.png" || ! -f "$RUNNER_TEMP/shots/14-session-link.png" ) ]]; then
             xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Tests.xcresult" \
               --output-path "$RUNNER_TEMP/shots/attachments" || echo "::warning::See xcresult for screenshots"
           fi
