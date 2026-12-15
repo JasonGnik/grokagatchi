@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { FriendsApi, configured } from "./friends-api";
+import { FriendsApi, KeychainError, SessionExpired, configured } from "./friends-api";
 import { Handle, PokeKind, publication, type Period, type ScreenMode, type Snapshot } from "./friends";
 import type { FeedSnapshot } from "./model";
 import type { Control } from "./machine";
@@ -14,6 +14,8 @@ export class Social {
   private generation = 0;
   private nextPush = 0;
   private pending = false;
+  private restoring = true;
+  readFailed = false;
   period: Period = "today";
   stopping = false;
   private inbox: NonNullable<Snapshot["poke"]>[] = [];
@@ -34,13 +36,46 @@ export class Social {
       if (!this.pending || this.local().feed?.demo) return;
       this.pending = false;
       void this.action(async () => {
-        this.me = await this.api.finish(payload);
-        // A failed opt-out must survive a restart, even with a fresh PKCE session.
-        if (localStorage.getItem(this.stopKey)) await this.stop();
-        else await this.refresh();
+        await this.resume(await this.api.finish(payload));
       });
     });
+    void this.restore();
     window.setInterval(() => void this.sync(), 30000);
+  }
+
+  async restore() {
+    if (!this.restoring || this.pending) return;
+    await this.action(async () => {
+      const handle = await this.api.restore();
+      if (handle) await this.resume(handle);
+      this.restoring = false;
+    });
+  }
+
+  private async resume(handle: string) {
+    this.me = handle;
+    this.readFailed = false;
+    // Honor pending opt-outs before fetching a snapshot or resuming uploads.
+    if (localStorage.getItem(this.stopKey)) await this.stop();
+    else await this.refresh();
+  }
+
+  private failure(error: unknown) {
+    if (error instanceof KeychainError) {
+      this.restoring = false;
+      this.readFailed = true;
+      return "Sign in again";
+    }
+    if (error instanceof SessionExpired) {
+      this.generation++;
+      this.restoring = this.stopping = false;
+      this.me = "";
+      this.data = empty();
+      this.inbox = [];
+      this.list();
+      return "Session expired · sign in";
+    }
+    return "";
   }
 
   private async action(run: () => Promise<void>) {
@@ -50,11 +85,11 @@ export class Social {
     this.render();
     try {
       await run();
-      if (this.message === "Connecting…") this.message = "";
+      if (this.message === "Connecting…") this.message = this.api.saveFailed ? "Sign-in not saved" : "";
     } catch (error) {
       const reason = error instanceof Error ? error.message : "";
-      this.message = reason === "cooldown" ? "Wait 1m or until read"
-        : reason === "unavailable" ? "Handle unavailable" : "Sync failed · retry";
+      this.message = this.failure(error) || (reason === "cooldown" ? "Wait 1m or until read"
+        : reason === "unavailable" ? "Handle unavailable" : "Sync failed · retry");
     } finally {
       this.busy = false;
       this.render();
@@ -80,6 +115,7 @@ export class Social {
   private async sync() {
     if (this.local().feed?.demo || this.busy || this.syncing) return;
     if (this.stopping) return this.action(() => this.stop());
+    if (this.restoring) return this.restore();
     if (!this.data.sharing) return;
     this.syncing = true;
     const generation = this.generation;
@@ -94,8 +130,9 @@ export class Social {
         await this.api.publish(publication(feed, settings, counts, Date.now()));
         this.nextPush = Date.now() + 50000;
       }
-    } catch {
-      if (generation === this.generation && !this.busy) this.message = "Sync delayed";
+      if (this.api.saveFailed) this.message = "Sign-in not saved";
+    } catch (error) {
+      if (generation === this.generation && !this.busy) this.message = this.failure(error) || "Sync delayed";
     } finally {
       this.syncing = false;
       this.render();
@@ -115,17 +152,16 @@ export class Social {
     localStorage.setItem(this.stopKey, logout ? "logout" : "pending");
     this.render();
     await this.api.share(false);
+    if (logout) await this.api.logout();
     localStorage.removeItem(this.stopKey);
     this.stopping = false;
-    if (logout) {
-      this.me = "";
-      await this.api.logout();
-    }
+    if (logout) this.me = "";
   }
 
   toggle(signOut = false) {
     void this.action(async () => {
       if (!this.me) {
+        this.restoring = false;
         this.pending = true;
         await this.api.signInWithOAuth();
         this.message = "Finish in browser";

@@ -93,7 +93,7 @@ export function socialView(s: Social, signingIn: boolean) {
       <span>${from ? characterLabel(face(from)) + " · " + shellLabel(from.shell) : ""}</span></div>`, "Any button dismisses", "for you");
   }
   if (!s.me && !signingIn) return screen("FRIENDS", `<div class="sf-center">
-    ${sprite("dyson", 32)}<span>Sign in to connect with friends.</span>
+    ${sprite("dyson", 32)}<span>${s.readFailed ? "macOS couldn’t read your saved<br>GitHub sign-in from Keychain." : "Sign in to connect with friends."}</span>
     <button class="sf-login" data-act="open">Sign in</button></div>`, "Enter: sign in");
   if (!s.me) return screen("SIGN IN", `<div class="sf-center">
     <div class="sf-line sf-identity">${sprite("dyson", 32)} <span class="sf-avatar">@?</span></div>

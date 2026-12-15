@@ -253,3 +253,154 @@ test("logout during the scope check prevents subsequent activity reads", async t
   await assert.rejects(pending, /Signed out/);
   assert.deepEqual(githubCalls, ["https://api.github.com/rate_limit"]);
 });
+
+async function sessionHarness(t) {
+  const loadModule = await load(t, true);
+  const { FriendsApi } = await loadModule("friends-api");
+  const { Social } = await loadModule("social");
+  const storage = new Map();
+  const vault = { value: null, reads: 0, saves: 0, deletes: 0 };
+  globalThis.window = { setTimeout, __TAURI_INTERNALS__: {
+    async invoke(command, { project, operation }) {
+      assert.equal(project, "https://example.supabase.co");
+      if (command === "friends_authorize") return;
+      assert.equal(command, "friends_session");
+      if (operation === "read") {
+        vault.reads++;
+        if (vault.denied) throw new Error("denied");
+        return vault.value;
+      }
+      if (operation === "delete") {
+        vault.deletes++;
+        vault.value = null;
+      } else {
+        vault.saves++;
+        if (vault.locked) throw new Error("locked");
+        vault.value = operation.save;
+      }
+    },
+  } };
+  globalThis.localStorage = {
+    getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value),
+    removeItem: key => storage.delete(key),
+  };
+  t.after(() => { delete globalThis.window; delete globalThis.localStorage; });
+  const paths = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const path = url.split("/").at(-1);
+    paths.push(path);
+    if (path === "token?grant_type=pkce") return Response.json({
+      access_token: "mock", refresh_token: "first", provider_token: "provider", expires_in: 3600,
+    });
+    if (path === "token?grant_type=refresh_token") {
+      assert.ok(JSON.parse(init.body).refresh_token === "first");
+      if (vault.expired) return Response.json({ error_code: "refresh_token_not_found" }, { status: 400 });
+      return Response.json({ access_token: "renewed", refresh_token: "second", expires_in: 3600 });
+    }
+    if (path === "friend_register") {
+      if (vault.offline) throw new Error("offline");
+      return Response.json("friend");
+    }
+    if (path === "friend_snapshot") return Response.json({ sharing: true, people: [], requests: [], poke: null });
+    if (path === "friend_share") assert.deepEqual(JSON.parse(init.body), { enabled: false });
+    else assert.equal(path, "logout?scope=local");
+    return new Response(null, { status: 204 });
+  });
+  async function login() {
+    const api = new FriendsApi();
+    await api.signInWithOAuth();
+    await api.finish(crypto.randomUUID());
+    paths.length = 0;
+  }
+  return { vault, storage, paths, login, social: () => new Social(() => {}, () => ({})), loadModule };
+}
+
+test("a fresh Friends instance restores sharing and persists one rotated session", async t => {
+  const { vault, paths, login, social } = await sessionHarness(t);
+  await login();
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 3600000);
+  const restarted = social();
+  await restarted.restore();
+  assert.equal(restarted.me, "friend");
+  assert.equal(restarted.data.sharing, true);
+  assert.deepEqual(paths, ["token?grant_type=refresh_token", "friend_register", "friend_snapshot"]);
+  const saved = JSON.parse(vault.value);
+  assert.ok(saved.github === "provider" && saved.session.refresh_token === "second");
+  assert.equal(vault.saves, 2);
+  await social().restore();
+  assert.equal(vault.saves, 2);
+  assert.equal(vault.deletes, 0);
+});
+
+test("missing, unreadable and malformed Keychain items stay distinct from logout", async t => {
+  const { vault, paths, social, loadModule } = await sessionHarness(t);
+  const { socialView } = await loadModule("social-view");
+  const fresh = social();
+  await fresh.restore();
+  assert.equal(fresh.message, "");
+  vault.value = "malformed";
+  for (const denied of [true, false]) {
+    vault.denied = denied;
+    const restarted = social();
+    await restarted.restore();
+    const view = socialView(restarted, false);
+    assert.match(view.body, /macOS.*Keychain/);
+    assert.equal(view.hint, "Sign in again");
+  }
+  assert.equal(vault.reads, 3);
+  assert.equal(vault.saves + vault.deletes + paths.length, 0);
+});
+
+test("pending logout runs before any restored snapshot", async t => {
+  const { vault, storage, paths, login, social } = await sessionHarness(t);
+  await login();
+  storage.set("friends-stop:friend", "logout");
+  const restarted = social();
+  await restarted.restore();
+  assert.deepEqual(paths, ["friend_register", "friend_share", "logout?scope=local"]);
+  assert.equal(vault.deletes, 1);
+  assert.equal(storage.size, 0);
+  assert.equal(restarted.me, "");
+});
+
+test("rejected refresh preserves the item and prompts for sign-in", async t => {
+  const { vault, login, social } = await sessionHarness(t);
+  await login();
+  vault.expired = true;
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 3600000);
+  const restarted = social();
+  await restarted.restore();
+  assert.match(restarted.message, /expired/);
+  assert.equal(vault.saves, 1);
+  assert.equal(vault.deletes, 0);
+});
+
+test("temporary network loss retries restore without overwriting the saved session", async t => {
+  const { vault, login, social } = await sessionHarness(t);
+  await login();
+  vault.offline = true;
+  const restarted = social();
+  await restarted.restore();
+  assert.match(restarted.message, /retry/);
+  vault.offline = false;
+  await restarted.restore();
+  assert.equal(restarted.me, "friend");
+  assert.equal(vault.reads, 1);
+  assert.equal(vault.saves, 1);
+  assert.equal(vault.deletes, 0);
+});
+
+test("failed rotation write warns without losing the active session", async t => {
+  const { vault, login, social } = await sessionHarness(t);
+  await login();
+  vault.locked = true;
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 3600000);
+  const restarted = social();
+  await restarted.restore();
+  assert.equal(restarted.me, "friend");
+  assert.equal(restarted.message, "Sign-in not saved");
+  assert.equal(vault.deletes, 0);
+});

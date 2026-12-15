@@ -347,6 +347,7 @@ function applySaved(saved: Config) {
       snap = demoSnapshot(demoStart, demoStart);
     } else if (snap?.demo) {
       snap = { server: "", status: "connecting", error: null, retry_at_ms: null, summary: null };
+      void social?.restore();
     }
   }
   config = saved;
