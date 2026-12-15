@@ -803,7 +803,7 @@ async function checkHealth(ctx) {
     throw new Error(JSON.stringify(body));
   }
   if (ctx.instance.serverKind === "binary") {
-    if (body.version !== "0.1.6") throw new Error(`version ${body.version}`);
+    if (body.version !== "0.1.7") throw new Error(`version ${body.version}`);
     const clock = ctx.instance.sample === "stale" ? NOW_MS + 3_600_000 : NOW_MS;
     if (body.now_ms !== clock) throw new Error(`now_ms ${body.now_ms}`);
   } else if (body.version !== "mock") {
@@ -1875,10 +1875,10 @@ function checkInstallerSetup(ctx) {
   if ([...release.matchAll(/contents: write/g)].length !== 1) {
     throw new Error("release.yml grants contents: write more than once");
   }
-  const releaseJob = release.search(/\n {2}release:\n/);
+  const publishJob = release.search(/\n {2}publish:\n/);
   const writeAt = release.indexOf("contents: write");
-  if (releaseJob < 0 || writeAt < releaseJob) {
-    throw new Error("contents: write is not limited to the release job");
+  if (publishJob < 0 || writeAt < publishJob) {
+    throw new Error("contents: write is not limited to the publish job");
   }
   if (!release.includes("SHA256SUMS")) throw new Error("release.yml does not publish SHA256SUMS");
   const uses = [...release.matchAll(/^\s*- uses:\s*(\S+)/gm)].map((match) => match[1]);

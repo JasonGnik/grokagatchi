@@ -1,12 +1,16 @@
 # Changelog
 
-## 0.1.7 (unreleased)
+## 0.1.7
 
 ### Changed
 
+- macOS builds are signed with Developer ID and notarized by Apple, so the app opens without the Gatekeeper warning.
+- Friends sign-in stays saved in macOS Keychain across restarts and updates.
+- Friends no longer asks GitHub for repository access. Counts cover public activity only, and commit totals are marked as estimates.
 - The welcome screen distinguishes **Watch on this Mac** (**Watch on this PC** on Windows or Linux) from **Watch on another machine**.
 - On Main, HOME opens the highlighted tile. The footer names the tile you can open with a click or Enter.
 - RECENT summarizes commands in plain English.
+- HOME and Enter open the tile that is highlighted, even if the order changes between renders.
 
 ### Fixed
 
