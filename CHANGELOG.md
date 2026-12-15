@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- When a bot's session finishes, stops, errors, or needs you, the Grokagatchi calls for you. A full-screen banner shows the bot's character and what happened, and stays until you click it or press HOME. Collapsed, the charm bounces and pulses with a count. A short chirp plays and the window comes forward without taking keyboard focus. The macOS notification fires on the same event.
+
+### Fixed
+
+- Stopped sessions now alert. Before, only Finished, Error and Needs you did.
+- Subagents no longer alert on their own, and sessions that ended before the app opened, or while the Mac slept, no longer alert.
+
 ## 0.1.8
 
 ### Changed

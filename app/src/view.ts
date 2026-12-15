@@ -1,3 +1,4 @@
+import { ALERT, type AlertEvent } from "./alerts";
 import { commandLabel, messageLabel, reportedActivity, shortError } from "./activity";
 import { glance, modelLabel, plain, shortAge, type Glance } from "./glance";
 // The LCD. It renders a snapshot. It does not read provider events.
@@ -26,7 +27,7 @@ import type { Social } from "./social";
 import { socialView } from "./social-view";
 import { configured } from "./friends-api";
 import { character } from "./states";
-import { POOL, characterKey, characterLabel, cycleKey, defaultCharacter, spriteByKey, spriteFor, type Sprite } from "./sprites";
+import { POOL, characterKey, characterLabel, cycleKey, defaultCharacter, spriteByKey, spriteFor, spriteSvg, type Sprite } from "./sprites";
 import type { Agent, Provider } from "./types.gen";
 import codexIcon from "./assets/provider-icons/codex.svg?raw";
 import grokIcon from "./assets/provider-icons/grok.svg?raw";
@@ -36,11 +37,17 @@ import opencodeIcon from "./assets/provider-icons/opencode.svg?raw";
 
 export type Sections = Record<string, string>;
 
-const ALERT = {
-  finished: { kind: "fin", label: "Finished", color: "#b6ff3b" },
-  error: { kind: "err", label: "Error", color: "#ff3b3b" },
-  needs_you: { kind: "ask", label: "Needs you", color: "#ff2e88" },
-} as const;
+export function alertBanner(event: AlertEvent, count: number, characters: Record<string, string>) {
+  const { bot, label, kind } = event;
+  const { color, face } = ALERT[kind];
+  const sprite = spriteByKey(characterKey(bot, characters)) ?? spriteFor(bot);
+  return `<button type="button" class="alert-banner ${kind}" style="--ac:${color}" data-tauri-drag-region="false">
+    <span class="alert-pet">${spriteSvg(sprite, 60, face)}</span>
+    <span class="alert-name">${esc(bot)}</span>
+    <span class="alert-label">${label}</span>
+    <span class="alert-open">Open session ▸${count > 1 ? ` · +${count - 1} more` : ""}</span>
+  </button>`;
+}
 
 const INK = "#05040a";
 
@@ -51,7 +58,6 @@ export interface ScreenInput {
   servers: string[];
   social?: Social;
   settingsError: string;
-  acked: ReadonlySet<string>;
   now: number;
   /** More room for sessions and recent activity on the screen-only surface. */
   wide: boolean;
@@ -61,7 +67,7 @@ export interface ScreenInput {
 
 export function notification(agent: Agent) {
   const kind = alertKind(agent);
-  if (!kind || agent.attention !== kind) return null;
+  if (!kind || agent.parent_id) return null;
   return { key: `${agent.id}:${kind}`, word: ALERT[kind].label };
 }
 
@@ -146,17 +152,19 @@ function logPageCount(snap: FeedSnapshot | undefined, input: ScreenInput): numbe
   return logLayout(agent, input.wide).pages;
 }
 
-function alertHtml(agent: Agent, _acked: ReadonlySet<string>): string {
+function alertHtml(agent: Agent, input: ScreenInput): string {
   const kind = alertKind(agent);
-  const spec = kind ? ALERT[kind] : undefined;
-  if (!spec) return "";
+  if (!kind || agent.parent_id || input.appearance.notifications === false) return "";
+  const spec = ALERT[kind];
+  const badge = { error: "err", needs_you: "ask", finished: "fin", stopped: "stop" }[kind];
   const icon =
-    spec.kind === "err"
+    badge === "stop" ? `<svg width="8" height="8"><rect width="8" height="8" fill="${INK}"/></svg>` :
+    badge === "err"
       ? `<svg viewBox="0 0 2 7" width="3" height="10"><rect width="2" height="4" fill="${INK}"/><rect y="5" width="2" height="2" fill="${INK}"/></svg>`
-      : spec.kind === "ask"
+      : badge === "ask"
         ? `<svg viewBox="0 0 5 7" width="8" height="11">${[[1, 0], [2, 0], [3, 0], [0, 1], [4, 1], [4, 2], [3, 3], [2, 4], [2, 6]].map(([x, y]) => `<rect x="${x}" y="${y}" width="1" height="1" fill="${INK}"/>`).join("")}</svg>`
         : `<svg viewBox="0 0 7 6" width="11" height="9">${[[0, 3], [1, 3], [1, 4], [2, 4], [2, 5], [3, 4], [3, 3], [4, 3], [4, 2], [5, 2], [5, 1], [6, 1], [6, 0]].map(([x, y]) => `<rect x="${x}" y="${y}" width="1" height="1" fill="${INK}"/>`).join("")}</svg>`;
-  return `<span class="alert ${spec.kind}" role="img" aria-label="${spec.label}" style="--ac:${spec.color}">${icon}</span>`;
+  return `<span class="alert ${badge}" role="img" aria-label="${spec.label}" style="--ac:${spec.color}">${icon}</span>`;
 }
 
 function tone(agent: Agent): string {
@@ -378,7 +386,7 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): DeviceV
     const count = bucket === "one" ? "large" : bucket === "nine" ? "small" : "medium";
     sections[`tile-${lead.id}`] = `<button type="button" class="vtl${tone(lead) ? " " + tone(lead) : ""}${selected ? " sel" : ""}${span ? " span" : ""}"
       data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" title="${esc(bot.bot)}" style="--c:${sprite.color}">
-      <span class="t-pet">${character(sprite, size, glance(lead, input.now).face, "", false)}${alertHtml(lead, input.acked)}</span>
+      <span class="t-pet">${character(sprite, size, glance(lead, input.now).face, "", false)}${alertHtml(lead, input)}</span>
       <span class="t-nm one">${esc(bot.bot)}</span>
       ${bucket === "one" ? minis(bot, input.now, 7, 20) : ""}
       <span class="compact-count one">${liveCount(bot, count)}</span></button>`;
@@ -594,7 +602,7 @@ function arrows(index: number, count: number) {
 function botHeader(run: Agent, g: Glance, input: ScreenInput, nav: string, action: "open" | "page") {
   const sprite = spriteForAgent(run, input.appearance.characters);
   return `<div class="bp-h"><button class="bot-open run-title" data-act="${action}">
-    <span class="t-pet">${character(sprite, 18, g.face, "", false)}${tone(run) ? alertHtml(run, input.acked) : ""}</span>
+    <span class="t-pet">${character(sprite, 18, g.face, "", false)}${tone(run) ? alertHtml(run, input) : ""}</span>
     <span class="one pet-name" title="${esc(run.bot)}">${esc(run.parent_id ? helperName(run, g) : run.bot)}</span>${mark(run)}</button>${nav}<button class="return" data-act="back">◄ Back</button></div>`;
 }
 
@@ -798,7 +806,7 @@ function logStatus(agent: Agent, now: number): { text: string; cls: string } {
   if (agent.state === "stopped") return { text: `Stopped${dur}`, cls: "wait" };
   if (tone(agent) === "err") return { text: `${stepBit}Error${dur}`, cls: "err" };
   if (tone(agent) === "ask") return { text: `${stepBit}Needs you${dur}`, cls: "ask" };
-  if (agent.state === "done" || agent.attention === "finished") return { text: dur ? `Finished${dur}` : "Finished", cls: "done" };
+  if (agent.state === "done") return { text: dur ? `Finished${dur}` : "Finished", cls: "done" };
   if (step) return { text: `${stepBit}${step.label}${dur}`, cls: "" };
   const line = phrase(agent);
   if (line) return { text: `${line}${dur}`, cls: "" };
@@ -878,7 +886,7 @@ function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
       const state = alertKind(lead) === "finished" ? "done" : displayState(lead);
       const line = state === "stopped" ? "Stopped" :
         ago == null ? "" : ago < 1 ? (state === "done" ? "done just now" : "idle now") : state === "done" ? `done ${idleAgo(ago)}` : `idle ${idleAgo(ago).replace(/ ago$/, "")}`;
-      const badge = state === "done" ? alertHtml({ ...lead, attention: "finished" }, input.acked) : "";
+      const badge = alertHtml(lead, input);
       return (
         `<button type="button" class="vcot${start + i === index ? " sel" : ""}" data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" data-tauri-drag-region="false" style="--c:${sprite.color}">` +
         `<div class="vcs"><i class="vpil"></i>${character(sprite, 32, "done", "", false)}<i class="zz z1">z</i><i class="zz z2">z</i>${badge}</div>` +
@@ -953,7 +961,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
       head: header("SETTINGS", snap, input.now),
       body:
         `<div class="set-body">` +
-        `<div class="vsl"><span>SHELL</span></div><div class="vtiles${index === 0 ? " sel" : ""}">${tiles}</div>` +
+        `<div class="vsl"><span>SHELL</span><button type="button" data-act="notify" aria-pressed="${input.appearance.notifications !== false}">Alerts ${input.appearance.notifications === false ? "OFF" : "ON"}</button></div><div class="vtiles${index === 0 ? " sel" : ""}">${tiles}</div>` +
         `<div class="vsl"><span>CHARACTERS</span>${charPager}<em class="one">${POOL.length} to pick from</em></div><div class="vcrs">${rows}</div>` +
         `<div class="set-actions${social ? " social-actions" : ""}">${sharing}${social?.me ? '<button class="adv" data-social="logout">Sign Out</button>' : ""}<button type="button" class="adv${advancedOn ? " sel" : ""}" data-go="__advanced__" data-tauri-drag-region="false">Advanced…</button><button class="adv${ids[index] === "__demo__" ? " sel" : ""}" data-act="demo">${snap.demo ? "Exit Demo" : "Try Demo"}</button></div>` +
         `</div>`,

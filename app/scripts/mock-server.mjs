@@ -61,8 +61,12 @@ createServer((req, res) => {
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
       const payload = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+      if (payload.layout === "alerts" && (!opt.demo || !["working", "done", "stopped", "error", "needs_you", "idle"].includes(payload.state))) {
+        return res.writeHead(400).end();
+      }
       hold = true;
-      summary = payload.layout === "demo" ? demo(2) : payload.layout === "glance" ? glanceCast(Date.now(), payload.finishedOnly) : payload.layout === "overview" ? overviewSummary(payload.poll) : payload.layout === "stress"
+      summary = payload.layout === "alerts" ? demo(2, payload)
+        : payload.layout === "demo" ? demo(2) : payload.layout === "glance" ? glanceCast(Date.now(), payload.finishedOnly) : payload.layout === "overview" ? overviewSummary(payload.poll) : payload.layout === "stress"
         ? stressSummary(payload.attention === "error" ? "error" : "needs_you", payload.reason !== false, payload.activity)
         : castSummary(Number(payload.count));
       if (payload.indexed !== undefined) {
@@ -139,7 +143,7 @@ function applyActive(summary, windowMs = 120_000) {
 
 // ---- demo data: synthetic sample cast, shaped like a real Summary. Not real usage.
 
-function demo(step) {
+function demo(step, transition) {
   const now = Date.now();
   const iso = (ms) => new Date(ms).toISOString();
   const agents = [];
@@ -298,6 +302,17 @@ function demo(step) {
     recent_log: feed([[0, "start", ""]]),
   });
 
+  if (transition) {
+    const target = agents.find(a => a.id === (transition.child ? "demo-web-2" : "demo-web"));
+    const state = transition.state === "needs_you" ? "working" : transition.state;
+    const ended = state === "done" || state === "stopped";
+    Object.assign(target, {
+      state, status: state, ended_at: ended ? iso(now) : null, liveness: ended ? "recent" : "live",
+      pid: ended ? null : 4242, last_activity_at: iso(now), last_activity_ms: now,
+      attention: state === "done" ? "finished" : ["error", "needs_you"].includes(transition.state) ? transition.state : "none",
+      plain_activity: state, current_activity: state, progress: null, note: null,
+    });
+  }
   agents.sort((a, b) => b.last_activity_ms - a.last_activity_ms || a.id.localeCompare(b.id));
   const by = (s) => agents.filter((a) => a.state === s).length;
   const botsList = [...new Set(agents.map((a) => a.bot))].map((bot) => ({

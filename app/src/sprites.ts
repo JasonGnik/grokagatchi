@@ -194,7 +194,7 @@ function worried(s: Sprite): string {
   return `<g class="ew">${ew}</g><g class="sw">${sw}</g>`;
 }
 
-export function spriteSvg(s: Sprite, size: number, state: AgentState | "worried"): string {
+export function spriteSvg(s: Sprite, size: number, state: AgentState | "worried" | "happy"): string {
   let g = inner.get(s);
   if (g === undefined) {
     g =
@@ -204,6 +204,11 @@ export function spriteSvg(s: Sprite, size: number, state: AgentState | "worried"
       worried(s) +
       (s.clock ? HANDS : "");
     inner.set(s, g);
+  }
+  if (state === "happy") {
+    const smiles = s.eyes.map(([x, y]) =>
+      `<path class="pK" d="M${x - .5} ${y + 2}v-1h1v-1h1v1h1v1h-1v-1h-1v1z"/>`);
+    g += smiles.join("");
   }
   const cls = `spr st-${state}${s.hover ? " hover" : ""}${s.clock ? " clk" : ""}`;
   return (

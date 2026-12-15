@@ -11,7 +11,7 @@ The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides th
 - `device-steps` checks the legacy checklist count and label in the log and confirms that Home shows live counts without progress.
 - `device-time` shows how long the task has been running. A minute under one reads just now or idle now, and a missing last activity hides the line.
 - `device-stuck` shows the worried face when a bot has been quiet.
-- `device-alerts` bounces a needs-you alert. Next page and Home leave the badge up. A reload brings the notification back.
+- `device-alerts` bounces a needs-you alert. Next page and Home leave the badge up. Reloading stays quiet. A fresh request sends one notification.
 - `device-shells` cycles Lemon Pop, Smoke, and Pearl, and the choice survives a reload.
 - `device-pickers` cycles a bot's character through the pool of 13, and the choice survives a reload. The hint says next character. Settings has no Size row.
 - `device-rename` titles the window Grokagatchi, prints that wordmark, and offers QUIT GROKAGATCHI.
@@ -52,9 +52,9 @@ Preconditions:
 - **Steps.** The Web App session shows elapsed time. Its log shows the current step, Run the tests, and two completed steps.
 - **Time.** Web App reads Running 14 min. Night Owl reads idle now.
 - **Stuck.** Mail Client has worried eyes and a warning triangle. Api Server still reads WAITING FOR YOU at 31 minutes.
-- **Alerts.** A Needs you icon is visible. Next page and Home do not clear it. After a reload the icon is back and the bridge `notes` include a body containing "Needs you".
+- **Alerts.** A Needs you icon is visible. Next page and Home do not clear it. After a reload the icon is back without a new notification. A fresh request adds exactly one "Web App needs you" message to the bridge notes.
 - **Shells.** Settings starts on Lemon Pop. B selects Smoke, a reload keeps Smoke, and two more presses return to Lemon Pop. The bridge `settings.shell` matches.
-- **Pickers.** A selects the first bot and B changes its character label. A reload keeps the new label. Twelve more presses return to the first label. NOTIFY turns off and back on, and `settings.notifications` follows.
+- **Pickers.** A selects the first bot and B changes its character label. A reload keeps the new label. Twelve more presses return to the first label. Alerts turns off and back on, and `settings.notifications` follows.
 - **Rename.** The document title is Grokagatchi, the shell SVG text includes GROKAGATCHI, and the quit button reads QUIT GROKAGATCHI.
 - **Friends.** `app/src/machine.ts` lists `["main", "sleeping", "friends", "settings"]`. The shell `data-pages` is `main sleeping friends settings`, four dots are drawn, and the LCD says Friends are coming soon. Settings has no Connect GitHub row.
 - **Keys.** `device-keys` walks Back, Home, Next page, the arrows, Enter, Space, Esc, and Backspace on every page, and the size keys. The footer names the selected action on one line.

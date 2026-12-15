@@ -126,7 +126,20 @@ fn set_appearance(
     Ok(settings)
 }
 
-/// One native notification. The webview decides when an attention value is new.
+#[tauri::command]
+fn attend(app: AppHandle) -> Result<(), String> {
+    let window = app.get_webview_window("main").ok_or("no main window")?;
+    if window.is_minimized().unwrap_or(false) {
+        window.unminimize().map_err(|err| err.to_string())?;
+    }
+    if !window.is_visible().unwrap_or(false) {
+        desktop::show_window(&window)?;
+    }
+    window
+        .request_user_attention(Some(tauri::UserAttentionType::Informational))
+        .map_err(|err| err.to_string())
+}
+
 #[tauri::command]
 fn notify(app: AppHandle, title: String, body: String) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
@@ -408,6 +421,7 @@ pub fn run() {
             get_settings,
             set_appearance,
             notify,
+            attend,
             window_state,
             set_placement,
             set_launch_at_login,

@@ -752,7 +752,7 @@ async function runAll() {
     ["binary", "stale", ["active"]],
     ["binary", "mixed", ["providers"]],
     ["binary", "cloud", ["cloud"]],
-    ["mock", "demo", ["feed", "playground", "glance", "drill-in", "settings", "motion", "active", "widget", "device", "geometry"]],
+    ["mock", "demo", ["alerts", "feed", "playground", "glance", "drill-in", "settings", "motion", "active", "widget", "device", "geometry"]],
     ["mock", "fixture-messy-real-2026-12-06", ["geometry"], "fixtures/messy-real-2026-12-06.json"],
     ["mock", "merged", ["servers"]],
     ["mock", "down", ["offline"]],
@@ -1076,6 +1076,7 @@ async function checkOverview(ctx, screen) {
     await returnToMain(page);
     await castOverview(ctx, 0);
     await page.locator('.vtl[data-id="session-0"]').waitFor({ timeout: 5000 });
+    await acknowledgeCast(page);
     const tile = page.locator(".vtl");
     if (await tile.count() !== 1 || !await tile.locator(".t-pet svg.spr").isVisible()) throw new Error("missing bot sprite");
     const text = await tile.innerText();
@@ -1336,6 +1337,75 @@ async function checkActivityLines(ctx, agent) {
 
 // Hold all four children, including the rotating reviewer, while comparing
 // the rendered selection and sums with one specific feed snapshot.
+async function castAlert(instance, state, child = false) {
+  const res = await fetch(instance.serverUrl + "/cast", {
+    method: "POST", body: JSON.stringify({ layout: "alerts", state, child }),
+  });
+  if (!res.ok) throw new Error("alert cast failed");
+}
+
+async function acknowledgeCast(page) {
+  if (!await page.locator(".alert-banner").count()) return;
+  await page.locator(".hit[data-act=home]").click();
+  await reachMain(page);
+}
+
+async function checkAlerts(ctx) {
+  const { page, instance, evidence } = ctx;
+  const banner = page.locator(".alert-banner");
+  const web = page.locator('[data-bot="Web App"]');
+  const notes = async () => (await getJson(instance.bridgeUrl + "/health")).body.notes;
+  return withDemoCast(ctx, async agents => {
+    if (!agents.some(a => !a.parent_id && a.state === "done")) throw new Error("missing baseline finish");
+    const before = (await notes()).length;
+    const fits = (await windowHealth(instance)).fits.length;
+    await page.reload();
+    await waitFor("initial layout", async () => (await windowHealth(instance)).fits.length > fits);
+    await web.getByText(/3 sub/).waitFor();
+    if (await banner.count()) throw new Error("baseline banner");
+    await castAlert(instance, "done", true);
+    await web.getByText(/2 sub/).waitFor();
+    if (await banner.count()) throw new Error("subagent banner");
+    await castAlert(instance, "done");
+    await banner.waitFor();
+    const text = (await banner.locator(".alert-name, .alert-label").allInnerTexts()).join(" ");
+    if (text !== "WEB APP FINISHED" || (await banner.innerText()).includes("more") || await banner.count() !== 1) {
+      throw new Error("unexpected banner " + text);
+    }
+    await waitFor("native finish", async () => (await notes()).length > before);
+    const sent = (await notes()).slice(before);
+    if (sent.length !== 1 || sent[0].title !== "Grokagatchi" || sent[0].body !== "Web App finished") {
+      throw new Error("unexpected native alerts " + JSON.stringify(sent));
+    }
+    await capture(page, evidence, "alerts");
+    await fs.promises.writeFile(path.join(evidence, "alerts-banner.txt"), text + "\n");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const still = await banner.evaluate(el => el.getAnimations({ subtree: true }).length === 0);
+    if (!still || !await banner.isVisible()) throw new Error("reduced motion banner");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await banner.click();
+    await page.locator('.agent[data-agent="demo-web"]').waitFor();
+    if (await banner.count()) throw new Error("banner remained after opening");
+    await page.locator(".hit[data-act=home]").click();
+    await castAlert(instance, "working");
+    await web.waitFor();
+    await page.locator("[data-act=collapse]").first().click();
+    await page.locator("#charm").waitFor();
+    await castAlert(instance, "stopped");
+    const charm = page.locator("body.paused #charm.ping");
+    await charm.waitFor();
+    const running = await charm.evaluate(el => [getComputedStyle(el, "::before"), getComputedStyle(el.querySelector(".charm-egg"))]
+      .every(style => style.animationName !== "none" && style.animationPlayState === "running"));
+    if (!running || await charm.locator("[data-badge]").innerText() !== "1") throw new Error("missing charm ping");
+    await charm.screenshot({ path: path.join(evidence, "alerts-charm.png") });
+    await charm.click();
+    await banner.filter({ hasText: "Stopped" }).waitFor();
+    await page.locator(".hit[data-act=home]").click();
+    if (await banner.count()) throw new Error("HOME did not acknowledge");
+    return text + ", opened demo-web, stopped charm expanded";
+  });
+}
+
 async function withDemoCast(ctx, check) {
   const url = ctx.instance.serverUrl + "/cast";
   const response = await fetch(url, { method: "POST", body: JSON.stringify({ layout: "demo" }) });
@@ -2475,12 +2545,21 @@ async function checkDeviceAlerts(ctx) {
   if (!(await ctx.page.locator("#app .alert[aria-label='Needs you']").count())) {
     throw new Error("the needs-you badge was cleared");
   }
+  const fits = (await windowHealth(ctx.instance)).fits.length;
   await ctx.page.reload({ waitUntil: "domcontentloaded" });
   await ctx.page.locator("#app .alert[aria-label='Needs you']").first().waitFor({ timeout: 15000 });
-  const notes = (await getJson(`${ctx.instance.bridgeUrl}/health`)).body.notes ?? [];
-  if (notes.length <= before.length) throw new Error(`notes ${JSON.stringify(notes)}`);
-  if (!notes.some((note) => String(note.body).includes("Needs you"))) throw new Error(JSON.stringify(notes));
-  return `${notes.length} notification${notes.length === 1 ? "" : "s"}`;
+  await waitFor("reloaded layout", async () => (await windowHealth(ctx.instance)).fits.length > fits);
+  const readNotes = async () => (await getJson(ctx.instance.bridgeUrl + "/health")).body.notes;
+  if ((await readNotes()).length !== before.length) throw new Error("reload replayed notifications");
+  return withDemoCast(ctx, async () => {
+    await castAlert(ctx.instance, "needs_you");
+    await ctx.page.locator(".alert-banner.needs_you").waitFor();
+    await waitFor("native request", async () => (await readNotes()).length > before.length);
+    const notes = (await readNotes()).slice(before.length);
+    if (notes.length !== 1 || notes[0].body !== "Web App needs you") throw new Error(JSON.stringify(notes));
+    await acknowledgeCast(ctx.page);
+    return "silent reload, one new needs-you notification";
+  });
 }
 
 async function checkDeviceShells(ctx) {
@@ -3140,6 +3219,7 @@ async function checkDeviceLayout(ctx) {
     await cast(0, 0);
     if (!(await empty.innerText()).includes("No bots working right now")) throw new Error("empty index showed a window hint");
     await cast(4);
+    await acknowledgeCast(ctx.page);
     await ctx.page.locator(".hit[data-act=page]").click();
     if ((await ctx.page.locator(".lcd").innerText()).includes("Mail Client")) throw new Error("error bot is on Sleeping");
     await ctx.page.locator(".hit[data-act=page]").click();
@@ -3468,6 +3548,7 @@ async function checkDeviceLog(ctx) {
       if (!res.ok) throw new Error(`stress cast ${res.status}`);
       const marker = attention === "error" ? "err" : "ask";
       await page.locator(`.vtl.${marker}[data-bot="Time Tracker"]`).waitFor({ timeout: 15000 });
+      await acknowledgeCast(page);
       if (await page.locator(".vtl").count() !== 1) throw new Error("expected one tile");
       if ((await hintText(page)) !== "Click or Enter: Time Tracker") throw new Error(await hintText(page));
       if (await page.locator(".v-k, .bp-back, .nav-back").count()) throw new Error("an old control is on the grid");
@@ -4281,6 +4362,7 @@ async function checkGlance({ page, evidence, instance }, scenario) {
     const response = await fetch(instance.serverUrl + "/cast", { method: "POST", body: JSON.stringify({ layout: "glance" }) });
     if (!response.ok) throw new Error("glance cast failed");
     await row("recipe").waitFor({ timeout: 5000 });
+    await acknowledgeCast(page);
     if (scenario === "home") {
       const tiles = await page.locator("#app.nine .vtl").evaluateAll(nodes => nodes.map(n => n.dataset.id));
       if (tiles.join() !== "recipe,tax,invoice,garden,trip,pet") throw new Error(tiles.join());
@@ -4430,6 +4512,7 @@ const staleSample = (instance) => instance.serverKind === "binary" && instance.s
 const mockGeometry = (instance) => instance.serverKind === "mock" && (instance.sample === "demo" || Boolean(instance.fixture));
 
 const CHECKS = [
+  { feature: "alerts", id: "alerts-session", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkAlerts },
   { feature: "glance", id: "glance-home", when: "--server mock --sample demo", applies: demo, browser: "page", run: ctx => checkGlance(ctx, "home") },
   { feature: "glance", id: "glance-tree", when: "--server mock --sample demo", applies: demo, browser: "page", run: ctx => checkGlance(ctx, "tree") },
   { feature: "glance", id: "glance-detail", when: "--server mock --sample demo", applies: demo, browser: "page", run: ctx => checkGlance(ctx, "detail") },
