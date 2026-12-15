@@ -3,11 +3,18 @@ import { z } from "zod";
 import { centralWindows, FRIENDS_ENABLED, Handle, Metrics, PokeKind, Publication, Snapshot } from "./friends";
 
 const Session = z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1), expires_in: z.int().positive() });
+const Saved = z.object({ session: Session, expires: z.int().positive(), github: z.string().min(1).optional() });
 const project = import.meta.env.VITE_SUPABASE_URL ?? "";
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "";
 export const configured = FRIENDS_ENABLED && /^https:\/\/[a-z0-9]+\.supabase\.co$/.test(project) && /^sb_publishable_[\w-]+$/.test(key);
 
 class AccessDenied extends Error {}
+export class KeychainError extends Error {}
+export class SessionExpired extends Error {}
+
+function keychain(operation: "read" | "delete" | { save: string }) {
+  return invoke<string | null>("friends_session", { project, operation });
+}
 
 async function request(url: string, init: RequestInit = {}) {
   const controller = new AbortController();
@@ -15,6 +22,10 @@ async function request(url: string, init: RequestInit = {}) {
   try {
     const response = await fetch(url, { credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: controller.signal, ...init });
     const body: unknown = response.status === 204 ? null : await response.json();
+    if (url.endsWith("/auth/v1/token?grant_type=refresh_token") && !response.ok) {
+      const rejected = z.object({ error_code: z.enum(["refresh_token_not_found", "refresh_token_already_used", "session_not_found", "session_expired"]) });
+      if (rejected.safeParse(body).success) throw new SessionExpired();
+    }
     if (response.status === 401 || response.status === 403) throw new AccessDenied();
     if (!response.ok || (url.startsWith("https://api.github.com/") && response.status !== 200)) {
       const failure = z.object({ message: z.enum(["cooldown", "unavailable"]) }).safeParse(body);
@@ -26,18 +37,52 @@ async function request(url: string, init: RequestInit = {}) {
   }
 }
 
+// Check the grant before requesting activity. Older versions requested repository
+// access. Never use a broader or unverifiable token, even for aggregate queries.
+async function publicMetricsToken(token: string): Promise<string | undefined> {
+  try {
+    const response = await fetch("https://api.github.com/rate_limit", {
+      headers: { Authorization: "Bearer " + token },
+      credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
+      cache: "no-store", signal: AbortSignal.timeout(5000),
+    });
+    if (response.status === 200 && response.headers.get("X-OAuth-Scopes") === "user:email") return token;
+  } catch {
+    // A failed probe must not prevent Supabase sign-in or public search.
+  }
+}
+
 function encode(bytes: Uint8Array) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-// PKCE in the system browser. No callback listener, persistent tokens or browser storage.
+// PKCE in the system browser. Only the completed session goes into Keychain.
 export class FriendsApi {
   private verifier = "";
   private session?: z.infer<typeof Session>;
   private expires = 0;
   private renewing?: Promise<void>;
-  private github?: string;
+  private github?: { providerToken?: string };
   private counts?: { day: string; until: number; value: Metrics };
+
+  saveFailed = false;
+
+  async restore() {
+    if (!configured) return;
+    if (!this.session) {
+      try {
+        const value = await keychain("read");
+        if (value === null) return;
+        const saved = Saved.parse(JSON.parse(value));
+        this.session = saved.session;
+        this.github = { providerToken: saved.github };
+        this.expires = saved.expires;
+      } catch {
+        throw new KeychainError();
+      }
+    }
+    return Handle.parse(await this.rpc("friend_register"));
+  }
 
   async signInWithOAuth() {
     if (!configured) throw new Error("Missing configuration");
@@ -52,11 +97,19 @@ export class FriendsApi {
     });
     const session = Session.parse(result);
     if (grant === "pkce") {
-      this.github = z.object({ provider_token: z.string().min(1).nullish() }).parse(result).provider_token ?? undefined;
+      const { provider_token } = z.object({ provider_token: z.string().nullish() }).parse(result);
+      this.github = { providerToken: provider_token || undefined };
       this.counts = undefined;
     }
     this.session = session;
-    this.expires = Date.now() + this.session.expires_in * 1000;
+    this.expires = Date.now() + session.expires_in * 1000;
+    try {
+      const saved: z.infer<typeof Saved> = { session, expires: this.expires, github: this.github?.providerToken };
+      await keychain({ save: JSON.stringify(saved) });
+      this.saveFailed = false;
+    } catch {
+      this.saveFailed = true;
+    }
   }
 
   async finish(code: string) {
@@ -88,8 +141,20 @@ export class FriendsApi {
   publish(data: Publication) { return this.rpc("friend_publish", Publication.parse(data)); }
 
   async logout() {
-    try { await this.post("/auth/v1/logout?scope=local", {}); }
-    finally { this.session = undefined; this.github = undefined; this.counts = undefined; this.verifier = ""; }
+    // Sharing has already been disabled. Keep the logout pending if deletion fails.
+    await keychain("delete");
+    const session = this.session;
+    this.session = undefined;
+    this.github = undefined;
+    this.counts = undefined;
+    this.verifier = "";
+    this.saveFailed = false;
+    if (session) {
+      // Best effort. Never rotate and re-save credentials during sign-out.
+      await request(project + "/auth/v1/logout?scope=local", {
+        method: "POST", headers: { apikey: key, Authorization: "Bearer " + session.access_token },
+      }).catch(() => {});
+    }
   }
 
   async metrics(handle: string): Promise<Metrics> {
@@ -98,25 +163,37 @@ export class FriendsApi {
     const { today, week } = centralWindows(now);
     if (this.counts?.day === today && now < this.counts.until) return this.counts.value;
     const login = Handle.parse(handle);
-    const token = this.github;
-    let value: Metrics;
+    const grant = this.github;
+    let token = grant?.providerToken ? await publicMetricsToken(grant.providerToken) : undefined;
+    if (!this.session || grant !== this.github) throw new Error("Signed out");
+    let credited: Metrics;
     try {
-      value = token ? await contributions(token, login, today, week) : await publicCounts(login, today, week);
+      credited = token ? await contributions(token, login, today, week) : await publicCounts(login, today, week);
     } catch (error) {
       if (!token || !(error instanceof AccessDenied)) throw error;
-      value = await publicCounts(login, today, week);
+      token = undefined;
+      credited = await publicCounts(login, today, week);
     }
-    if (token === this.github) this.counts = { day: today, until: now + 300000, value };
+    if (grant !== this.github) throw new Error("Signed out");
+    // Pushes and credited commits overlap. Use the larger estimate for each window.
+    const pushed = await pushedCommits(token, login, today, week).catch(() => ({ today: 0, week: 0 }));
+    const value = Metrics.parse({
+      ...credited,
+      commits_today: Math.max(credited.commits_today, pushed.today),
+      commits_week: Math.max(credited.commits_week, pushed.week),
+    });
+    if (grant === this.github) this.counts = { day: today, until: now + 300000, value };
     return value;
   }
 }
 
-const merged = (login: string, start: string) => `is:pr is:merged author:${login} merged:>=${start}`;
+const merged = (login: string, start: string) => `is:pr is:public is:merged author:${login} merged:>=${start}`;
 
 const commitCount = z.int().nonnegative();
 const eventPage = z.array(z.object({
   id: z.string().optional(),
   type: z.string(),
+  public: z.boolean().optional(),
   created_at: z.iso.datetime({ offset: true }).transform(Date.parse),
   payload: z.unknown().optional(),
   repo: z.unknown().optional(),
@@ -134,19 +211,19 @@ const comparison = z.object({
 });
 type Push = { today: boolean; count: number };
 
-async function pushedCommits(token: string, login: string, today: string, week: string) {
+async function pushedCommits(token: string | undefined, login: string, today: string, week: string) {
   const start = Date.parse(week);
   const midnight = Date.parse(today);
   const now = Date.now();
-  const headers = { Authorization: "Bearer " + token };
+  const headers = token ? { Authorization: "Bearer " + token } : undefined;
   const seen = new Set<string>();
   const pushes: Push[] = [];
   const pending: { today: boolean; path: string }[] = [];
   for (let page = 1; page <= 3; page++) {
-    const url = `https://api.github.com/users/${login}/events?per_page=100` + (page === 1 ? "" : `&page=${page}`);
+    const url = `https://api.github.com/users/${login}/events/public?per_page=100` + (page === 1 ? "" : `&page=${page}`);
     const events = eventPage.parse(await request(url, { headers }));
     for (const event of events) {
-      if (event.type !== "PushEvent" || event.created_at < start || event.created_at > now) continue;
+      if (event.public !== true || event.type !== "PushEvent" || event.created_at < start || event.created_at > now) continue;
       if (event.id && seen.has(event.id)) continue;
       if (event.id) seen.add(event.id);
       const payload = pushPayload.safeParse(event.payload);
@@ -205,18 +282,17 @@ async function contributions(token: string, login: string, today: string, week: 
     method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),
   });
-  const denied = z.object({ errors: z.array(z.object({ type: z.literal("FORBIDDEN") })).nonempty() });
+  const denied = z.object({ errors: z.array(z.object({ type: z.enum(["FORBIDDEN", "INSUFFICIENT_SCOPES"]) })).nonempty() });
   if (denied.safeParse(response).success) throw new AccessDenied();
   const commits = z.object({ totalCommitContributions: commitCount });
   const prs = z.object({ issueCount: z.int() });
   const { data } = z.object({ errors: z.never().optional(), data: z.object({
     viewer: z.object({ day: commits, week: commits }), dayPR: prs, weekPR: prs,
   }) }).parse(response);
-  const pushed = await pushedCommits(token, login, today, week).catch(() => ({ today: 0, week: 0 }));
-  const commitsToday = Math.min(99999, Math.max(pushed.today, data.viewer.day.totalCommitContributions));
+  const commitsToday = Math.min(99999, data.viewer.day.totalCommitContributions);
   return Metrics.parse({
     commits_today: commitsToday,
-    commits_week: Math.min(99999, Math.max(commitsToday, pushed.week, data.viewer.week.totalCommitContributions)),
+    commits_week: Math.min(99999, Math.max(commitsToday, data.viewer.week.totalCommitContributions)),
     prs_today: data.dayPR.issueCount, prs_week: data.weekPR.issueCount,
   });
 }

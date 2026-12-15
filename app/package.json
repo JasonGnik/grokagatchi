@@ -6,7 +6,7 @@
   "scripts": {
     "sidecar": "node scripts/prepare-sidecar.mjs",
     "dev": "vite",
-    "test": "node --test src/*.test.mjs",
+    "test": "node --test src/*.test.mjs scripts/friends.test.mjs",
     "build": "tsc --noEmit && vite build",
     "gen:types": "node scripts/gen-types.mjs",
     "mock": "node scripts/mock-server.mjs",

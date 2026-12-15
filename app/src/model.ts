@@ -195,7 +195,7 @@ export function splitBots(s: Summary, now = Date.now()) {
   let working = 0;
   for (const bot of bots(s)) {
     const lead = preview(bot);
-    const busy = isBusy(lead);
+    const busy = bot.live.sessions.some(({ run }) => isBusy(run));
     if (busy) working++;
     (busy || awakeRank(lead) < 2 ? awake : asleep).push(bot);
   }
@@ -265,7 +265,7 @@ export function totals(s: Summary) {
 }
 
 export function displayName(a: Agent): string {
-  return a.nickname ?? a.agent_path?.split("/").pop() ?? a.worktree ?? a.id.slice(0, 8);
+  return a.nickname || a.agent_path?.split("/").pop() || a.worktree || a.id.slice(0, 8);
 }
 
 // ---- formatting

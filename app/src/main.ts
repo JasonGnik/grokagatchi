@@ -121,6 +121,8 @@ function screen(now = Date.now()): ScreenInput {
   };
 }
 
+// Elapsed minutes can change the sort order between painting and input.
+let renderedGridIds: string[] | undefined;
 let nextReset = Infinity;
 
 function render() {
@@ -133,8 +135,9 @@ function render() {
   if (ui.notice === "github" && social?.me) ui = goBack(ui);
   paintAdvanced();
   if (!ticking() || !snap) return;
+  renderedGridIds = undefined;
   if (configReady && connection(config) === "setup") {
-    patch("v empty", setupView(choice, settingsError));
+    patch("v empty", setupView(choice, settingsError, navigator.platform.startsWith("Mac") ? "Mac" : "PC"));
     syncButtons();
     if (document.body.dataset.surface === "screen") void fit();
     return;
@@ -161,6 +164,7 @@ function render() {
   else {
     const view = deviceView(snap, screen(now));
     patch(view.mode, view.sections);
+    renderedGridIds = view.gridIds;
     if (social?.mode.page === "add") {
       const field = root.querySelector<HTMLInputElement>(".sf-input");
       if (field && field !== document.activeElement) {
@@ -249,12 +253,13 @@ function runControl(control: Control): void {
   if (social && !snap?.demo) {
     if (social.received) {
       social.dismiss();
-      if (control !== "home") return render();
+      return control === "home" ? goMain() : render();
     }
     if (control === "home" || control === "page") social.list();
     if (ui.page === "friends" && social.me && !ui.notice && social.control(control)) return render();
   }
-  const step = applyControl(ui, control, controlContext(snap, screen()));
+  if (control === "home" && snap?.status === "offline") return goMain();
+  const step = applyControl(ui, control, controlContext(snap, screen(), renderedGridIds));
   ui = step.device;
   if (step.sharing) social?.toggle();
   if (step.edit && ui.page === "settings" && !ui.notice) {
@@ -265,7 +270,7 @@ function runControl(control: Control): void {
   }
   if (step.size != null) void resizeBy(step.size);
   if (step.advanced) void openAdvanced();
-  if (control === "open") ack();
+  if (control === "open" || (control === "home" && ui.drill)) ack();
   settingsError = "";
   render();
 }
@@ -346,6 +351,7 @@ function applySaved(saved: Config) {
       snap = demoSnapshot(demoStart, demoStart);
     } else if (snap?.demo) {
       snap = { server: "", status: "connecting", error: null, retry_at_ms: null, summary: null };
+      void social?.restore();
     }
   }
   config = saved;

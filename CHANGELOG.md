@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.7 (unreleased)
+
+### Changed
+
+- The welcome screen distinguishes **Watch on this Mac** (**Watch on this PC** on Windows or Linux) from **Watch on another machine**.
+- On Main, HOME opens the highlighted tile. The footer names the tile you can open with a click or Enter.
+- RECENT summarizes commands in plain English.
+
+### Fixed
+
+- Screen-only logs stay on the newest 15 entries. NEXT leaves the log even when older entries exist.
+
 ## 0.1.6
 
 ### Added
