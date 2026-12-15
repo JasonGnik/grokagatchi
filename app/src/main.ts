@@ -11,9 +11,9 @@ import { listen } from "@tauri-apps/api/event";
 import { applyChrome, type WindowState } from "./chrome";
 import { SCALE_MIN, SCALE_MAX, applyControl, canGoBack, controlFor, device as fresh, jumpPage, selectRow, stepScale, turnLog, turnSheet, type Control, type Device } from "./machine";
 import { demoSnapshot } from "./demo";
-import { connection, LOCAL_SERVER, duration, splitBots, type Config, type FeedSnapshot } from "./model";
+import { connection, duration, splitBots, type Config, type FeedSnapshot } from "./model";
 import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
-import { advancedHtml, notification, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
+import { updateHeader, advancedHtml, notification, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
 
 const deviceEl = document.getElementById("device")!;
 if (new URLSearchParams(location.search).get("panel") === "advanced") {
@@ -57,10 +57,33 @@ function syncPause() {
   document.body.classList.toggle("paused", !ticking());
 }
 
+type Update = { version: string };
+let update: Update | null = null;
+let installing = false;
+
+async function answerUpdate(install: boolean) {
+  if (!update || installing) return;
+  if (!install) {
+    update = null;
+    render();
+    await invoke("dismiss_update").catch(() => undefined);
+    return;
+  }
+  installing = true;
+  render();
+  try {
+    await invoke("install_update");
+  } catch {
+    installing = false;
+    render();
+  }
+}
+
 let shown = { mode: "", keys: "" };
 let cache = new Map<string, string>();
 
 function patch(mode: string, sections: Record<string, string>) {
+  if (update && sections.head) sections.head = updateHeader(update.version, installing);
   const keys = Object.keys(sections).join("|");
   if (mode !== shown.mode || keys !== shown.keys) {
     root.className = `screen ${mode}`;
@@ -128,7 +151,7 @@ function render() {
   }
   noteConnection(snap);
   const offline = snap.status === "offline" || !snap.summary;
-  if (offline && !social?.received && ui.page !== "settings" && ui.page !== "friends") patch("v empty", offlineView(snap, stalled && snap.status !== "offline"));
+  if (offline && !social?.received && ui.page !== "settings" && ui.page !== "friends") patch("v empty", offlineView(snap, stalled && snap.status !== "offline", config.mode === "local"));
   else {
     const view = deviceView(snap, screen());
     patch(view.mode, view.sections);
@@ -209,7 +232,7 @@ async function choose(index: number) {
   if (index === 2) return openAdvanced();
   try {
     const saved = index === 1
-      ? await invoke<Config>("set_servers", { servers: [LOCAL_SERVER] })
+      ? await invoke<Config>("set_mode", { mode: "local" })
       : await invoke<Config>("set_mode", { mode: config.mode === "demo" ? "servers" : "demo" });
     applySaved(saved);
     goMain();
@@ -303,6 +326,11 @@ async function resizeBy(dir: 1 | -1 | 0) {
 
 function advancedStatus(): string {
   if (config.mode === "demo") return "Demo · save a server to connect";
+  if (config.mode === "local") {
+    if (snap?.status === "live") return "✓ Local server connected";
+    if (snap?.status === "offline") return snap.error || "Local server offline";
+    return "Connecting to local server";
+  }
   if (snap?.status === "live") {
     plainResult = "";
     const ms = snap.summary?.updated_at_ms;
@@ -403,6 +431,8 @@ function goMain() {
 
 document.addEventListener("click", async (event) => {
   const target = event.target as HTMLElement;
+  const answer = target.closest<HTMLElement>("[data-update]")?.dataset.update;
+  if (answer) return answerUpdate(answer === "yes");
   if (target.closest("#charm")) return;
   if (social && !snap?.demo) {
     if (social.received && target.closest("#app")) return runControl("back");
@@ -569,6 +599,7 @@ root.addEventListener("input", event => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if ((event.target as HTMLElement).closest("[data-update]")) return;
   const typing = (event.target as HTMLElement).closest("textarea, input");
   if (typing && !(typing.matches(".sf-input") && ["Enter", "Escape"].includes(event.key))) return;
   const control = controlFor(event);
@@ -837,6 +868,11 @@ async function start() {
     return;
   }
   document.title = "Grokagatchi";
+  await listen<Update>("update-available", ({ payload }) => {
+    update = payload;
+    render();
+  });
+  update = await invoke<Update | null>("update_status").catch(() => null);
   await watchDesk();
   applySaved(await invoke<Config>("get_config"));
   if (social) {

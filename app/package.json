@@ -4,6 +4,7 @@
   "version": "0.1.5",
   "type": "module",
   "scripts": {
+    "sidecar": "node scripts/prepare-sidecar.mjs",
     "dev": "vite",
     "test": "node --test src/*.test.mjs",
     "build": "tsc --noEmit && vite build",

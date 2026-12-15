@@ -58,8 +58,17 @@ jobs:
       - name: Install frontend dependencies
         working-directory: app
         run: npm ci
+      - name: Test sidecar staging and updater manifest
+        run: node --test app/scripts/prepare-sidecar.test.mjs scripts/latest-json.test.mjs
+      - name: Prepare bundled server
+        working-directory: app
+        run: npm run sidecar -- --target aarch64-apple-darwin
       - name: Build unsigned Apple Silicon dmg
         working-directory: app
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_FRIENDS_ENABLED: ${{ vars.VITE_FRIENDS_ENABLED }}
         run: npm run tauri build -- --target aarch64-apple-darwin --bundles dmg
       - uses: actions/upload-artifact@v4
         with:

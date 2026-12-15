@@ -27,16 +27,15 @@ export interface FeedSnapshot {
 /** Mirrors `config::Config` in src-tauri/src/config.rs. */
 export interface Config {
   servers: string[];
-  mode?: "demo" | "servers";
+  mode?: "demo" | "servers" | "local";
 }
 
-export const LOCAL_SERVER = "http://127.0.0.1:8787";
 export type ConnectionMode = "setup" | "demo" | "local" | "remote";
 
 export function connection(config: Config): ConnectionMode {
   if (config.mode === "demo") return "demo";
-  if (!config.servers.length) return "setup";
-  return config.servers.length === 1 && config.servers[0] === LOCAL_SERVER ? "local" : "remote";
+  if (config.mode === "local") return "local";
+  return config.servers.length ? "remote" : "setup";
 }
 
 export function shortBranch(label: string): string {

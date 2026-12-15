@@ -3,6 +3,14 @@ use codex_live_server::config::{Config, Overrides};
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let config = Config::load();
+    if config.exit_on_stdin_eof {
+        std::thread::Builder::new()
+            .name("parent-pipe".into())
+            .spawn(|| {
+                let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+                std::process::exit(0);
+            })?;
+    }
     let sources = config.sources();
     let state = AppState::new(config.clone(), sources);
 

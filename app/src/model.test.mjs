@@ -76,3 +76,22 @@ test("unknown states fall back to idle or done", () => {
     assert.equal(busiest(snap, {}, now).state, "idle");
   }
 });
+
+test("local is explicit and independent of saved server URLs", async () => {
+  const { connection } = await vite.ssrLoadModule("/src/model.ts");
+  const servers = ["http://127.0.0.1:8787"];
+  assert.equal(connection({ mode: "servers", servers }), "remote");
+  assert.equal(connection({ mode: "demo", servers }), "demo");
+  assert.equal(connection({ mode: "local", servers: [] }), "local");
+  assert.equal(connection({ mode: "servers", servers: [] }), "setup");
+});
+
+test("local errors and update choices fit the existing screen roles", async () => {
+  const { offlineView, updateHeader, setupView } = await vite.ssrLoadModule("/src/view.ts");
+  assert.match(setupView(1, "").body, /built-in server/);
+  const body = offlineView({ status: "offline", error: "Local server stopped" }, false, true).body;
+  assert.match(body, /Local server stopped/);
+  assert.doesNotMatch(body, /Tailscale/);
+  assert.match(updateHeader("1.2.3", false), /1\.2\.3.*Yes.*Later/);
+  assert.doesNotMatch(updateHeader("1.2.3", true), /button/);
+});

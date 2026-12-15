@@ -3,17 +3,19 @@
 A tiny Tamagotchi-style desktop pet for watching Codex (desktop app or CLI) and Claude Code (CLI or the Claude desktop app’s Code tab) sessions in real time.<br>
 Click a pet to see its agents, the subagents they spawn, and what each one is doing.
 
-**Demo needs only the app.** To watch your own sessions, run the read-only server too.
+Try Demo offline or watch your own sessions through a read-only feed.
 
 <p align="center"><img src="docs/media/grokagatchi-demo.gif" width="400" alt="Grokagatchi Demo moving from two working pets to the Api Server tree and a session’s live log"></p>
 
 ## Quick Start
 
+Release downloads enable Friends and GitHub sign-in, while source builds keep them off unless you set the [`VITE_` variables](docs/FRIENDS-SETUP.md) in `app/.env`.
+
 ### A. Try Demo · zero setup
 
 Install just the app from [v0.1.5](https://github.com/JasonGnik/grokagatchi/releases/tag/v0.1.5) and choose **Try Demo**. Two pets and three sessions work offline. Click **DEMO** to return to setup or your saved feed.
 
-| Platform | Desktop app (choose one) | Server for local sessions |
+| Platform | Desktop app (choose one) | Standalone server |
 | --- | --- | --- |
 | Mac · Apple Silicon | `Grokagatchi_0.1.5_aarch64.dmg` | `codex-live-server-aarch64-apple-darwin` |
 | Mac · Intel | `Grokagatchi_0.1.5_x64.dmg` | `codex-live-server-x86_64-apple-darwin` |
@@ -23,13 +25,19 @@ Install just the app from [v0.1.5](https://github.com/JasonGnik/grokagatchi/rele
 
 Builds are unsigned. Only approve downloads you trust.
 
-- **Mac** · Check  → About This Mac. Open the DMG and drag Grokagatchi into Applications. If Gatekeeper blocks it, right-click **Grokagatchi in Applications** → **Open** → **Open**. If needed, clear the app’s quarantine flag with `xattr -dr com.apple.quarantine /Applications/Grokagatchi.app`.
+- **Mac** · Check  → About This Mac. Open the DMG and drag Grokagatchi into Applications. Open the app once. If macOS 15 blocks it, go to **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/Grokagatchi.app`.
 - **Windows** · Run the MSI or setup EXE. For SmartScreen, choose **More info → Run anyway**.
 - **Linux** · Run `chmod +x Grokagatchi_0.1.5_amd64.AppImage` and open it, or install the DEB with your package manager.
 
 ### B. Codex or Claude Code on this Mac or PC · no tunnel
 
-Install the app above. Download the matching server and `SHA256SUMS` from the same release into Downloads. Run it as the user who runs Codex or Claude. The server reads `~/.codex` and `~/.claude`, where the desktop apps also save sessions. **No CLI install needed.**
+Starting with the next release, install Grokagatchi and choose **Watch Local Codex**. The bundled server reads local Codex and Claude Code sessions automatically. No Terminal or CLI setup is needed.
+
+**On 0.1.5?** Update manually once when the next release arrives. After that, the app offers signed updates. Choose **Yes** to install or **Later** to dismiss until the next launch.
+
+#### Advanced: run the server yourself
+
+Use this option on 0.1.5 or to manage the server separately. Download the matching server and `SHA256SUMS` from the same release into Downloads. Run it as the user who runs Codex or Claude.
 
 **Mac or Linux** · In Terminal, replace the server filename with yours. Look for `OK` after the checksum check.
 
@@ -54,7 +62,7 @@ $env:CODEX_CLOUD = "off"
 .\codex-live-server-x86_64-pc-windows-msvc.exe
 ```
 
-Leave the terminal open and choose **Watch Local Codex** in Grokagatchi. It watches Claude Code too. Start a task in the Codex app or Claude Code and your pet shows it. The feed runs at `http://127.0.0.1:8787`. Ctrl+C stops it.
+Choose **Watch Local Codex**. The app reuses a healthy server at `http://127.0.0.1:8787`. Ctrl+C stops the manual server.
 
 - **Bot names** · Each project folder gives its bot a name. Optionally set `WORKSPACE` to [group projects by folder](#bot-names).
 - **Mac** · Without a process scan, the server uses recent session-file activity. A session counts as working while its files change and goes quiet about two minutes after they stop.
@@ -76,7 +84,7 @@ Anyone on your tailnet can read the feed until you [restrict TCP 443](#private-a
 
 ## Troubleshooting
 
-**Port in use?** Restart with a free port and set the same local URL in the app. On Mac or Linux, reuse the filename above.
+**Manual server port in use?** Restart with a free port and set the same local URL in the app. On Mac or Linux, reuse the filename above.
 
 ```bash
 CODEX_CLOUD=off "./$server" --bind 127.0.0.1:18787
@@ -185,7 +193,7 @@ UPDATE_SCHEMA=1 cargo test -p codex-live-types
 UPDATE_SAMPLES=1 cargo test -p codex-live-server --test fixtures
 ```
 
-Start either the local server or the mock from the repo root, then run the desktop app in another terminal.
+For a bundled build, run `npm run sidecar` in `app/` before `npm run tauri build`. For development you can also start the server or mock separately.
 
 ```bash
 cargo run -p codex-live-server
