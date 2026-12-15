@@ -3,11 +3,18 @@ import { z } from "zod";
 import { centralWindows, FRIENDS_ENABLED, Handle, Metrics, PokeKind, Publication, Snapshot } from "./friends";
 
 const Session = z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1), expires_in: z.int().positive() });
+const Saved = z.object({ session: Session, expires: z.int().positive(), github: z.string().min(1).optional() });
 const project = import.meta.env.VITE_SUPABASE_URL ?? "";
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "";
 export const configured = FRIENDS_ENABLED && /^https:\/\/[a-z0-9]+\.supabase\.co$/.test(project) && /^sb_publishable_[\w-]+$/.test(key);
 
 class AccessDenied extends Error {}
+export class KeychainError extends Error {}
+export class SessionExpired extends Error {}
+
+function keychain(operation: "read" | "delete" | { save: string }) {
+  return invoke<string | null>("friends_session", { project, operation });
+}
 
 async function request(url: string, init: RequestInit = {}) {
   const controller = new AbortController();
@@ -15,6 +22,10 @@ async function request(url: string, init: RequestInit = {}) {
   try {
     const response = await fetch(url, { credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal: controller.signal, ...init });
     const body: unknown = response.status === 204 ? null : await response.json();
+    if (url.endsWith("/auth/v1/token?grant_type=refresh_token") && !response.ok) {
+      const rejected = z.object({ error_code: z.enum(["refresh_token_not_found", "refresh_token_already_used", "session_not_found", "session_expired"]) });
+      if (rejected.safeParse(body).success) throw new SessionExpired();
+    }
     if (response.status === 401 || response.status === 403) throw new AccessDenied();
     if (!response.ok || (url.startsWith("https://api.github.com/") && response.status !== 200)) {
       const failure = z.object({ message: z.enum(["cooldown", "unavailable"]) }).safeParse(body);
@@ -30,7 +41,7 @@ function encode(bytes: Uint8Array) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-// PKCE in the system browser. No callback listener, persistent tokens or browser storage.
+// PKCE in the system browser. Only the completed session goes into Keychain.
 export class FriendsApi {
   private verifier = "";
   private session?: z.infer<typeof Session>;
@@ -38,6 +49,25 @@ export class FriendsApi {
   private renewing?: Promise<void>;
   private github?: string;
   private counts?: { day: string; until: number; value: Metrics };
+
+  saveFailed = false;
+
+  async restore() {
+    if (!configured) return;
+    if (!this.session) {
+      try {
+        const value = await keychain("read");
+        if (value === null) return;
+        const saved = Saved.parse(JSON.parse(value));
+        this.session = saved.session;
+        this.github = saved.github;
+        this.expires = saved.expires;
+      } catch {
+        throw new KeychainError();
+      }
+    }
+    return Handle.parse(await this.rpc("friend_register"));
+  }
 
   async signInWithOAuth() {
     if (!configured) throw new Error("Missing configuration");
@@ -56,7 +86,13 @@ export class FriendsApi {
       this.counts = undefined;
     }
     this.session = session;
-    this.expires = Date.now() + this.session.expires_in * 1000;
+    this.expires = Date.now() + session.expires_in * 1000;
+    try {
+      await keychain({ save: JSON.stringify({ session, expires: this.expires, github: this.github }) });
+      this.saveFailed = false;
+    } catch {
+      this.saveFailed = true;
+    }
   }
 
   async finish(code: string) {
@@ -88,8 +124,20 @@ export class FriendsApi {
   publish(data: Publication) { return this.rpc("friend_publish", Publication.parse(data)); }
 
   async logout() {
-    try { await this.post("/auth/v1/logout?scope=local", {}); }
-    finally { this.session = undefined; this.github = undefined; this.counts = undefined; this.verifier = ""; }
+    // Sharing has already been disabled. Keep the logout pending if deletion fails.
+    await keychain("delete");
+    const session = this.session;
+    this.session = undefined;
+    this.github = undefined;
+    this.counts = undefined;
+    this.verifier = "";
+    this.saveFailed = false;
+    if (session) {
+      // Best effort. Never rotate and re-save credentials during sign-out.
+      await request(project + "/auth/v1/logout?scope=local", {
+        method: "POST", headers: { apikey: key, Authorization: "Bearer " + session.access_token },
+      }).catch(() => {});
+    }
   }
 
   async metrics(handle: string): Promise<Metrics> {

@@ -6,6 +6,7 @@
 mod config;
 mod desktop;
 mod feed;
+mod friends;
 mod local_server;
 mod settings;
 mod updater;
@@ -399,6 +400,7 @@ pub fn run() {
             set_screen,
             prepare_resize,
             open_advanced,
+            friends::friends_session,
             friends_authorize
         ])
         .setup(|app| {
