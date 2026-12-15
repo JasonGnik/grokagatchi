@@ -28,8 +28,8 @@ export function screens(now) {
 // Runs in an isolated Vite document so a feed tick cannot replace a fixture.
 export async function renderScreen({ sample, skin, now }) {
   const { installShell } = await import("/src/shell.ts");
-  const { deviceView } = await import("/src/view.ts");
-  const { jumpPage } = await import("/src/machine.ts");
+  const { controlContext, deviceView } = await import("/src/view.ts");
+  const { applyControl, jumpPage } = await import("/src/machine.ts");
   const { page, agents, selector, count } = sample;
   installShell(document.querySelector("#device"), skin);
   const device = jumpPage(page === "login" ? "friends" : ["bot", "detail"].includes(page) ? "main" : page);
@@ -42,6 +42,9 @@ export async function renderScreen({ sample, skin, now }) {
     device, now, scale: 0.6, wide: false, acked: new Set(), appearance: { shell: skin, characters: {} },
     social: page === "login" ? { mode: { page: "list" }, data: { people: [] } } : undefined,
   };
+  if (page === "login") {
+    input.device = applyControl(device, "open", controlContext(snap, input)).device;
+  }
   const { mode, sections } = deviceView(snap, input);
   const app = document.querySelector("#app");
   app.className = "screen " + mode;
@@ -51,6 +54,11 @@ export async function renderScreen({ sample, skin, now }) {
   if (app.querySelectorAll(selector).length !== expected || (!count && !app.querySelector(".vemp"))) {
     throw new Error("Unexpected fixture " + page + count);
   }
+  if (page === "login") {
+    for (const part of [".sf-identity svg", ".sf-avatar", ".sf-login[data-social=login] svg + span"]) {
+      if (!app.querySelector(part)) throw new Error("Missing login element " + part);
+    }
+  }
   app.getBoundingClientRect();
   await document.fonts.ready;
 }
@@ -59,6 +67,7 @@ export async function renderScreen({ sample, skin, now }) {
 // reflects the actual space reserved for a clipped label.
 export async function inspectLcd(fonts) {
   const lcd = document.querySelector(".lcd");
+  if (!lcd) return ["Missing .lcd"];
   const bounds = lcd.getBoundingClientRect();
   const errors = [];
   const visible = el => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && el.getClientRects().length;
@@ -131,18 +140,25 @@ export async function inspectLcd(fonts) {
     boxes.push(el);
   }
   const wake = lcd.querySelector(".wake");
-  if (wake && !visible(wake)) errors.push("Missing wake hint");
-  for (const tile of lcd.querySelectorAll(".vcot")) {
-    if (tile.getBoundingClientRect().bottom >= wake.getBoundingClientRect().top) errors.push("No gap above wake hint");
+  const tiles = lcd.querySelectorAll(".vcot");
+  if (wake ? !visible(wake) : tiles.length) errors.push("Missing wake hint");
+  if (wake) {
+    for (const tile of tiles) {
+      if (tile.getBoundingClientRect().bottom >= wake.getBoundingClientRect().top) errors.push("No gap above wake hint");
+    }
   }
-  const login = lcd.querySelector(".sf-login");
-  if (login) {
-    const handle = lcd.querySelector(".sf-avatar").getBoundingClientRect();
-    const pet = lcd.querySelector(".sf-line svg").getBoundingClientRect();
-    if (handle.left <= pet.right) errors.push("Sign in handle touches sprite");
-    const icon = login.querySelector("svg").getBoundingClientRect();
-    const text = login.querySelector("span")?.getBoundingClientRect();
-    if (!text || Math.abs(icon.top + icon.bottom - text.top - text.bottom) > 1) errors.push("Sign in icon off center");
+  if (lcd.querySelector(".sf-login") || lcd.querySelector(".sf-identity")) {
+    function requiredBox(selector) {
+      const el = lcd.querySelector(selector);
+      if (!el) errors.push("Missing login element " + selector);
+      return el?.getBoundingClientRect();
+    }
+    const handle = requiredBox(".sf-avatar");
+    const pet = requiredBox(".sf-identity svg");
+    if (handle && pet && handle.left <= pet.right) errors.push("Sign in handle touches sprite");
+    const icon = requiredBox(".sf-login[data-social=login] svg");
+    const text = requiredBox(".sf-login[data-social=login] svg + span");
+    if (icon && text && Math.abs(icon.top + icon.bottom - text.top - text.bottom) > 1) errors.push("Sign in icon off center");
   }
   return errors;
 }

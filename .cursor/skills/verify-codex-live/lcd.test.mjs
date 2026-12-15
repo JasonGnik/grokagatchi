@@ -106,3 +106,13 @@ test("sweep closes its own context even when opening the probe fails", async () 
   await assert.rejects(sweep({ page }, "fonts-bundled"), /probe failed/);
   assert.equal(closed, true);
 });
+
+test("a Friends teaser reports missing Sign in elements without crashing", async t => {
+  const { a } = fakeLcd(t);
+  const lcd = document.querySelector(".lcd");
+  lcd.querySelector = selector => selector === ".sf-login" ? a : null;
+  const errors = await inspectLcd(false);
+  for (const selector of [".sf-avatar", ".sf-identity svg", ".sf-login[data-social=login] svg", ".sf-login[data-social=login] svg + span"]) {
+    assert.ok(errors.includes("Missing login element " + selector));
+  }
+});
