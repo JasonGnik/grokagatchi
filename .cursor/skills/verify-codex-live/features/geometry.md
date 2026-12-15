@@ -4,6 +4,9 @@ The popup must fit the actual feed a person sees. Fixture geometry drives real s
 
 ## Sub-features
 
+- `fonts-bundled` verifies bundled faces and browser loading for every visible LCD font and both IBM Plex Mono weights.
+- `text-overlap` compares text and sprite boxes at 240×300 and scale 0.6 on Bubble and Lemon Pop.
+- `fallback-font` repeats that sweep with wider monospace text and extra letter spacing.
 - `geometry-fixture` captures a demo or fixture-backed mock popup and runs the automatic geometry gate at 70%, 100%, 200%, and screen-only.
 
 ## How to get to it (user POV)
@@ -18,6 +21,7 @@ Preconditions:
 - `node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample demo`, or `node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --fixture fixtures/messy-real-2026-12-06.json`
 - `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports bridge status `live`.
 
+- **Small window.** The demo geometry drive renders synthetic Home grids with 0, 1, 5 and 8 bots, Sleeping with 1, 5 and 8, Friends, Settings, Sign in, a bot and a session. Button labels must stay on one line. Text must stay inside the LCD and clear other text and sprites.
 - **Fixture geometry.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive geometry`. Evidence gains `<sample>-geometry-70.png`, `<sample>-geometry-100.png`, `<sample>-geometry-200.png`, and `<sample>-geometry-screen.png` plus matching text snapshots. The drive fails if visible text is outside its container or LCD, visible text boxes intersect, text clips without an ellipsis, or Back/Home/Next sits outside the egg shell or on the LCD frame.
 
 ## Gotchas

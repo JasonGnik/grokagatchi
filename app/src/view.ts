@@ -1,11 +1,11 @@
-import { glance, homeBots, plain, shortAge, type Glance } from "./glance";
+import { glance, plain, shortAge, type Glance } from "./glance";
 // The LCD. It renders a snapshot. It does not read provider events.
 // A missing field is left out. Nothing on this screen is invented to fill a gap.
 import type { Device } from "./machine";
 import { device, PAGE_ORDER, selectionHint, type ActionContext } from "./machine";
-import { PAGE_SIZE, pageCount, sheetOf } from "./layout";
+import { gridFor, pageCount, sheetOf } from "./layout";
 import {
-  bots, isLiveSession,
+  bots, splitBots, isLiveSession,
   preview, displayState, alertKind, isBusy, type Session, type LiveSubagent,
   ctWhen,
   displayName,
@@ -86,9 +86,8 @@ export function settingsIds(snap: FeedSnapshot | undefined): string[] {
 export function idsFor(snap: FeedSnapshot | undefined, device: Device, _appearance: LocalSettings, now = Date.now()): string[] {
   if (device.page === "settings") return settingsIds(snap);
   if (!snap?.summary || device.page === "friends") return [];
-  const { rows, asleep } = homeBots(snap.summary, now);
-  if (device.drill || device.page === "main") return rows.map(({ run }) => run.id);
-  return asleep.map((bot) => preview(bot).id);
+  const { awake, asleep } = splitBots(snap.summary, now);
+  return (device.drill || device.page === "main" ? awake : asleep).map(bot => preview(bot).id);
 }
 
 function agentName(snap: FeedSnapshot | undefined, id: string): string {
@@ -120,7 +119,7 @@ export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInpu
     isLive: id => snap?.summary?.agents.some(a => a.id === id && isLiveSession(a)) ?? false,
     nameOf: (id) => agentName(snap, id),
     settingsVerb: settingsVerb(selected, input.appearance),
-    paged: ids.length > PAGE_SIZE,
+    paged: pageCount(ids.length) > 1,
     rows,
     maxOffset,
     rowName: id => {
@@ -275,15 +274,12 @@ function mark(run: Agent) {
   return `<span class="company" role="img" aria-label="${meta.label}">${meta.icon}</span>`;
 }
 
-function progressLine(p: NonNullable<Glance["progress"]>, showBar = true) {
+function progressLine(p: NonNullable<Glance["progress"]>) {
   let image: string;
   switch (p.kind) {
     case "elapsed": image = glyph("clock"); break;
     case "steps":
     case "helpers": {
-      if (!showBar && p.kind === "steps") {
-        return `<span class="progress steps">${glyph("check")}<span class="one">${esc(p.label)} steps done</span></span>`;
-      }
       const marks = p.segments.map(segment => segment === "more" ? '<span>…</span>' : `<i class="${segment}"></i>`);
       image = `<span class="${p.kind === "steps" ? "pips" : "faces"}" aria-hidden="true">${marks.join("")}</span>`;
       break;
@@ -293,10 +289,10 @@ function progressLine(p: NonNullable<Glance["progress"]>, showBar = true) {
   return `<span class="progress ${p.kind}">${image}<span class="one step-count">${esc(p.label)}</span></span>`;
 }
 
-function summaryLines(g: Glance, showBar = true) {
+function summaryLines(g: Glance) {
   const terminal = g.kind === "finished" || g.kind === "stopped";
   const progress = terminal ? `<span class="end-mark">${esc(g.age || "Duration unknown")}</span>`
-    : g.progress ? progressLine(g.progress, showBar)
+    : g.progress ? progressLine(g.progress)
     : '<span class="progress">No progress reported</span>';
   return `<span class="copy ${g.kind}">
     <span class="goal one">${esc(g.goal)}</span>
@@ -316,24 +312,34 @@ function pager(index: number, count: number): string {
   );
 }
 
-function homeRow(bot: BotView, run: Agent, g: Glance, input: ScreenInput, selected: boolean, showBar: boolean) {
-  const sprite = face(bot, input.appearance.characters);
-  return `<button class="vtl ${tone(run)} ${g.kind}${selected ? " sel" : ""}" data-id="${esc(run.id)}" data-bot="${esc(bot.bot)}" title="${esc(bot.bot)}">
-    <span class="t-pet">${character(sprite, 24, g.face, "", false)}${mark(run)}${tone(run) ? alertHtml(run, input.acked) : ""}</span>
-    ${summaryLines(g, showBar)}</button>`;
+function liveCount(bot: BotView, size: "small" | "medium" | "large") {
+  const n = bot.live.sessions.length, m = bot.live.subagents;
+  if (size === "small" || (size === "medium" && n >= 10 && m >= 10)) {
+    return `${n} ses · ${m} sub`;
+  }
+  if (size === "medium") return `${n} session${n === 1 ? "" : "s"} · ${m} sub${m === 1 ? "" : "s"}`;
+  return `${n} session${n === 1 ? "" : "s"} · ${m} subagent${m === 1 ? "" : "s"}`;
 }
 
-type DeviceView = { mode: string; sections: Sections; refreshAt?: number };
+function mini(run: Agent, size: number, now: number) {
+  const sprite = spriteByKey(defaultCharacter(run.id))!;
+  return character(sprite, size, glance(run, now).face, "", false);
+}
+
+function minis(bot: BotView, now: number, limit: number, size: number) {
+  const runs = bot.live.sessions;
+  const more = runs.length - limit;
+  return `<span class="minis">${runs.slice(0, limit).map(({ run }) => mini(run, size, now)).join("")}${more > 0 ? "+" + more : ""}</span>`;
+}
+
+type DeviceView = { mode: string; sections: Sections };
 
 function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): DeviceView {
   const summary = snap.summary!;
-  const { rows: awake, asleep, title } = homeBots(summary, input.now);
+  const { awake, asleep, working } = splitBots(summary, input.now);
   if (!awake.length) {
     const indexed = summary.counts.threads_total;
     const outsideWindow = !summary.agents.length && indexed > 0;
-    const last = asleep[0];
-    const ago = last ? onTask(preview(last).last_activity_at, input.now) : null;
-    const lastLabel = last ? `Last: ${esc(last.bot)}${ago != null ? `, ${idleAgo(ago)}` : ""}` : "";
     const pets = asleep
       .slice(0, 5)
       .map((bot) => character(face(bot, input.appearance.characters), 24, "done", "", false))
@@ -345,23 +351,30 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): DeviceV
         scene:
           `<div class="vemp">${pets ? `<div class="slp">${pets}<i class="zz z1">z</i><i class="zz z2">z</i></div>` : ""}` +
           `<div class="t1">${outsideWindow ? "No recent sessions" : "No bots working right now"}</div>` +
-          `<div class="t2">${outsideWindow ? `${indexed} indexed` : `${asleep.length} sleeping`}</div>` +
-          `${last ? `<div class="t2">${lastLabel}</div>` : ""}</div>`,
+          `<div class="t2">${outsideWindow ? `${indexed} indexed` : `${asleep.length} sleeping`}</div></div>`,
         foot: footer(hint, "main"),
       },
     };
   }
-  const sheet = sheetOf(input.device.index, awake.length);
-  const start = sheet * PAGE_SIZE;
-  const sections: Sections = { head: header(sheet ? `PAGE ${sheet + 1} · ${awake.length - start} MORE` : title, snap, input.now) };
-  let refreshAt = Infinity;
-  awake.slice(start, start + PAGE_SIZE).forEach(({ bot, run, showBar }, i) => {
-    const g = glance(run, input.now);
-    refreshAt = Math.min(refreshAt, g.refreshAt);
-    sections[`tile-${run.id}`] = homeRow(bot, run, g, input, input.device.index === start + i, showBar);
+  const { bucket, pageSize } = gridFor(awake.length);
+  const start = sheetOf(input.device.index, awake.length) * pageSize;
+  const sections: Sections = { head: header(`WORKING · ${working} bot${working === 1 ? "" : "s"}`, snap, input.now) };
+  const size = { empty: 0, one: 72, pair: 56, stack: 32, quad: 32, nine: 22 }[bucket];
+  awake.slice(start, start + pageSize).forEach((bot, i) => {
+    const lead = preview(bot);
+    const sprite = face(bot, input.appearance.characters);
+    const selected = input.device.index === start + i;
+    const span = bucket === "stack" && i === 2;
+    const count = bucket === "one" ? "large" : bucket === "nine" ? "small" : "medium";
+    sections[`tile-${lead.id}`] = `<button type="button" class="vtl${tone(lead) ? " " + tone(lead) : ""}${selected ? " sel" : ""}${span ? " span" : ""}"
+      data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" title="${esc(bot.bot)}" style="--c:${sprite.color}">
+      <span class="t-pet">${character(sprite, size, glance(lead, input.now).face, "", false)}${alertHtml(lead, input.acked)}</span>
+      <span class="t-nm one">${esc(bot.bot)}</span>
+      ${bucket === "one" ? minis(bot, input.now, 7, 20) : ""}
+      <span class="compact-count one">${liveCount(bot, count)}</span></button>`;
   });
-  sections.foot = footer(hint, "main", awake.length > PAGE_SIZE ? pager(input.device.index, awake.length) : "");
-  return { mode: "v glance home", sections, refreshAt };
+  sections.foot = footer(hint, "main", awake.length > pageSize ? pager(input.device.index, awake.length) : "");
+  return { mode: `v ${bucket}`, sections };
 }
 
 function tokenLine(agent: Agent): string {
@@ -603,7 +616,7 @@ function detailLines({ run, descendants }: Session, input: ScreenInput) {
     line(`<div class="event ${entry.cls}"><span class="time">${Number.isFinite(at) ? shortAge(input.now - at) : ""}</span>
       ${entry.cls === "err" ? glyph("x") : ""}<span class="one">${esc(entry.text)}</span></div>`);
   }
-  if (!log.length) line('<div class="time">No details yet. Actions show up here.</div>');
+  if (!log.length) line('<div class="time one">No details yet. Actions show up here.</div>');
   if (descendants.length) {
     const busy = descendants.filter(child => isBusy(child.run)).length;
     line(`<div class="section-title">Helpers (${descendants.length})<span class="busy-count">${busy} busy</span></div>`);
@@ -724,9 +737,10 @@ function logView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
 }
 
 function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
-  const { asleep } = homeBots(snap.summary!, input.now);
+  const { asleep } = splitBots(snap.summary!, input.now);
   const index = asleep.length ? input.device.index % asleep.length : 0;
-  const cots = asleep
+  const start = Math.floor(index / 8) * 8;
+  const cots = asleep.slice(start, start + 8)
     .map((bot, i) => {
       const lead = preview(bot);
       const sprite = face(bot, input.appearance.characters);
@@ -736,9 +750,9 @@ function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
         ago == null ? "" : ago < 1 ? (state === "done" ? "done just now" : "idle now") : state === "done" ? `done ${idleAgo(ago)}` : `idle ${idleAgo(ago).replace(/ ago$/, "")}`;
       const badge = state === "done" ? alertHtml({ ...lead, attention: "finished" }, input.acked) : "";
       return (
-        `<button type="button" class="vcot${i === index ? " sel" : ""}" data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" data-tauri-drag-region="false" style="--c:${sprite.color}">` +
+        `<button type="button" class="vcot${start + i === index ? " sel" : ""}" data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" data-tauri-drag-region="false" style="--c:${sprite.color}">` +
         `<div class="vcs"><i class="vpil"></i>${character(sprite, 32, "done", "", false)}<i class="zz z1">z</i><i class="zz z2">z</i>${badge}</div>` +
-        `<div class="vblk"></div><div class="vcn one">${esc(bot.bot)}</div>${line ? `<div class="vci">${esc(line)}</div>` : ""}</button>`
+        `<div class="vblk"></div><div class="vcn one">${esc(bot.bot)}</div>${line ? `<div class="vci one">${esc(line)}</div>` : ""}</button>`
       );
     })
     .join("");
@@ -748,7 +762,7 @@ function sleepingView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
       head: header(`SLEEPING ${asleep.length}`, snap, input.now),
       body:
         `<div class="cots">${cots || `<div class="t2">Nobody is sleeping.</div>`}</div>` +
-        `<div class="wake">Wakes on a new task, error or needs-you</div>`,
+        `<div class="wake"><div class="one">Wakes on a new task, error or needs-you</div></div>`,
       foot: footer(hint, "sleeping"),
     },
   };
@@ -773,7 +787,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
   const tiles = ["lemon-pop", "smoke", "bubble"]
     .map(
       (id) =>
-        `<button type="button" class="vtile${id === shell ? " on" : ""}" data-shell-pick="${id}" data-tauri-drag-region="false">${miniEgg(id)}<span>${esc(shellLabel(id))}</span></button>`,
+        `<button type="button" class="vtile${id === shell ? " on" : ""}" data-shell-pick="${id}" data-tauri-drag-region="false">${miniEgg(id)}<span class="one">${esc(shellLabel(id))}</span></button>`,
     )
     .join("");
   const names = ids.filter((id) => !id.startsWith("__"));
@@ -784,7 +798,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
   const visible = names.slice(pageStart, pageStart + SETTINGS_CHARS_PER_PAGE);
   const charPager =
     names.length > SETTINGS_CHARS_PER_PAGE
-      ? `<span class="set-pg">${charPage > 0 ? "◂" : ""} ${charPage + 1}/${charPages} ${charPage + 1 < charPages ? "▸" : ""}</span>`
+      ? `<span class="set-pg one">${charPage > 0 ? "◂" : ""} ${charPage + 1}/${charPages} ${charPage + 1 < charPages ? "▸" : ""}</span>`
       : "";
   const rows = visible
     .map((bot) => {
@@ -795,7 +809,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
       return (
         `<button type="button" class="vcr${on ? " sel" : ""}" data-pick="${esc(bot)}" data-tauri-drag-region="false" style="--c:${sprite.color}">` +
         `${character(sprite, 14, "idle", "", false)}<span class="vcb one">${esc(bot)}</span>` +
-        `<span class="vcv">${on ? `<span class="ar">◂</span>` : ""}<span class="cvn">${esc(characterLabel(key))}</span>${on ? `<span class="ar">▸</span>` : ""}<span class="vix">${at + 1}/13</span></span></button>`
+        `<span class="vcv">${on ? `<span class="ar">◂</span>` : ""}<span class="cvn one">${esc(characterLabel(key))}</span>${on ? `<span class="ar">▸</span>` : ""}<span class="vix one">${at + 1}/13</span></span></button>`
       );
     })
     .join("");
@@ -810,7 +824,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
       body:
         `<div class="set-body">` +
         `<div class="vsl"><span>SHELL</span></div><div class="vtiles${index === 0 ? " sel" : ""}">${tiles}</div>` +
-        `<div class="vsl"><span>CHARACTERS</span>${charPager}<em>${POOL.length} to pick from</em></div><div class="vcrs">${rows}</div>` +
+        `<div class="vsl"><span>CHARACTERS</span>${charPager}<em class="one">${POOL.length} to pick from</em></div><div class="vcrs">${rows}</div>` +
         `<div class="set-actions${social ? " social-actions" : ""}">${sharing}${social?.me ? '<button class="adv" data-social="logout">Sign Out</button>' : ""}<button type="button" class="adv${advancedOn ? " sel" : ""}" data-go="__advanced__" data-tauri-drag-region="false">Advanced…</button><button class="adv${ids[index] === "__demo__" ? " sel" : ""}" data-act="demo">${snap.demo ? "Exit Demo" : "Try Demo"}</button></div>` +
         `</div>`,
       foot: footer(hint, "settings"),

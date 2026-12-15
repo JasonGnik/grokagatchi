@@ -123,6 +123,7 @@ pub(super) fn inherit_projects(agents: &mut [Agent]) {
     while let Some(i) = pending.pop() {
         for id in &agents[i].children {
             if let Some(child) = indices.remove(id) {
+                agents[child].origin_key = agents[i].origin_key.clone();
                 agents[child].bot = agents[i].bot.clone();
                 agents[child].color = agents[i].color.clone();
                 pending.push(child);
@@ -198,6 +199,7 @@ fn to_agent(
         source: SessionOrigin::Cli,
         color: names.color,
         server: None,
+        origin_key: names.origin_key,
         bot: names.bot,
         nickname: row.nickname,
         state,

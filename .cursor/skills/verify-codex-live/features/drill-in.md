@@ -1,10 +1,10 @@
 # Drill-in
 
-Home summarizes one session per bot. Bot shows the live tree. Agent shows one session with its sidekicks and recent actions. History and Stats are secondary screens.
+Home shows one tile per awake bot. Bot shows the live tree. Agent shows one session with its sidekicks and recent actions. History and Stats are secondary screens.
 
 ## Sub-features
 
-- `overview-home` checks the Home sprite, latest project and action, the minute boundary, absence of logs and tokens, and the identities and counts on Bot. It checks the next session after a poll and the three pages of nine bots too.
+- `overview-home` checks the Home sprite and counts, absence of logs and tokens, and the project, action and minute boundary on Bot. It checks the next session after a poll and a full nine-bot grid.
 - `overview-tree` checks the unclipped “4 live” and “6 helpers” counts and four nested rows with a check for the finished helper, stable ID selection across a poll, and scrolling to the fourth session.
 - `overview-history` checks the “5 past” count, only the five past sessions and BACK to Bot.
 - `overview-agent` checks the project label, current action with elapsed time, busy count, all four sidekick sprites including a finished one, three visible entries in the timestamped scrollable log, Stats and return.

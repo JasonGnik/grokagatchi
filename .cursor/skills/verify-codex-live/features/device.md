@@ -1,14 +1,14 @@
 # Grokagatchi device
 
-The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides the page, the selection, and the one footer line. The three buttons are Back (left), Home (middle), and Next page (right). Back goes up one level and is disabled on Main. Home always opens Main. Next page cycles Main, Sleeping, Friends, and Settings, and turns a multi-page list or log first. Friends stays locked until GitHub is connected. Connect GitHub opens the sentence "Friends are coming soon. You'll sign in with GitHub here." On Bot, Next toggles History. Enter opens Agent. From Agent, Next opens Stats and Enter opens the full activity log. Back retraces the drill-in. Home shows four 52px rows per page. Waiting comes first, followed by the freshest status sentences. Arrows move along the rows. Enter, Space, or a click opens or changes the selection. Esc and Backspace are Back. Cmd or Ctrl Plus, Minus, and 0 resize. The shell stays transparent, motion follows the system setting, and a minimized charm pauses animation.
+The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides the page, the selection, and the one footer line. The three buttons are Back (left), Home (middle), and Next page (right). Back goes up one level and is disabled on Main. Home always opens Main. Next page cycles Main, Sleeping, Friends, and Settings, and turns a multi-page list or log first. Friends stays locked until GitHub is connected. Connect GitHub opens the sentence "Friends are coming soon. You'll sign in with GitHub here." On Bot, Next toggles History. Enter opens Agent. From Agent, Next opens Stats and Enter opens the full activity log. Back retraces the drill-in. Home shows up to nine tiles per page. Arrows move across the grid. Enter, Space, or a click opens or changes the selection. Esc and Backspace are Back. Cmd or Ctrl Plus, Minus, and 0 resize. The shell stays transparent, motion follows the system setting, and a minimized charm pauses animation.
 
 ## Sub-features
 
-- `device-buttons` prints BACK, HOME, and NEXT on the caps, moves along the rows with the arrow keys, opens with Enter, and returns to Main with Home. Back is disabled on Main.
+- `device-buttons` prints BACK, HOME, and NEXT on the caps, moves across the grid with the arrow keys, opens with Enter, and returns to Main with Home. Back is disabled on Main.
 - `device-labels` keeps BACK, HOME, and NEXT on the buttons in Press Start 2P at 8px or larger, inside the cap and inside the egg at 100% and at 200%.
 - `device-nap` keeps the inactive Data Tools bot off Main, keeps an error bot on Main, and lists the sleepers without that error.
 - `device-activity` shows the plain-English phrase and hides the raw command on the row.
-- `device-steps` checks the legacy checklist count and label in the log and confirms that Home uses elapsed time without tagged progress.
+- `device-steps` checks the legacy checklist count and label in the log and confirms that Home shows live counts without progress.
 - `device-time` shows how long the task has been running. A minute under one reads just now or idle now, and a missing last activity hides the line.
 - `device-stuck` shows the worried face when a bot has been quiet.
 - `device-alerts` bounces a needs-you alert. Next page and Home leave the badge up. A reload brings the notification back.
@@ -18,11 +18,11 @@ The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides th
 - `device-friends` shows Friends locked with the coming-soon sentence. Settings has no Connect GitHub row.
 - `device-omit` hides a phrase, a step line, an alert, and a time when those fields are empty.
 - `device-sprites` uses the six original sprites and the seven new ones, in that pool order.
-- `device-still` leaves an unchanged row in place and keeps the working idle loop.
+- `device-still` leaves an unchanged tile in place and keeps the working idle loop.
 - `device-pause` pauses animation while the window is the charm, and resumes it when the shell opens.
 - `device-cycle` walks Main, Sleeping, Friends, and Settings with Next page, and never shows a log page or a hostname.
 - `device-click` opens a bot from its tile, a sleeper from its cot, and a shell or character from Settings. Arrows move along the list. Left and right do not move the sleeping list. Enter opens. Next page is not fully transparent.
-- `device-layout` checks the 1, 2, 3, 4, 9, and 12 bot lists, the page control, empty Main with and without indexed threads (“No recent sessions” and “12 indexed” only with threads), a hidden scrollbar, no hostname, no raw event, and that an error bot is not on Sleeping.
+- `device-layout` checks the 1, 2, 3, 4, 9, and 12 bot grids, the page control, empty Main with and without indexed threads (“No recent sessions” and “12 indexed” only with threads), a hidden scrollbar, no hostname, no raw event, and that an error bot is not on Sleeping.
 - `device-keys` checks Back, Home, Next page, the arrows, Enter, Space, Esc, and Backspace on Main, a bot page, a log, Sleeping, Friends, and Settings, plus the size keys. A paged grid turns before the cycle. An empty Main has no footer hint.
 - `device-stall` leaves the word Connecting in place, and after about 10 seconds adds "Can't reach your server. Is Tailscale on?" with Settings and Advanced.
 - `device-reconnect` keeps the last screen up after a dropped feed and shows a reconnecting… tag, with no URL on the LCD. The feed comes back on its own.
@@ -33,8 +33,8 @@ The popup is the Grokagatchi shell. One table in `app/src/machine.ts` decides th
 - Open Grokagatchi. The Lemon Pop shell is already on the desktop.
 - Arrow keys move between tiles. Enter or a click opens the selection. Back goes up one level and is disabled on Main. Home opens Main. Next page cycles Main, Sleeping, Friends, and Settings, and turns a long list first. Esc and Backspace are Back.
 - Sleeping is its own page. Idle and finished bots are there. An error or a needs-you bot stays on Main.
-- A row shows a sentence such as "Running tests" with its age and a single progress indicator. A missing field is left off.
-- A bot that has been quiet wears the worried face. A waiting bot has a solid pink row and a question mark. An error bot has an exclamation mark.
+- A session row on Bot shows a sentence such as "Running tests" with its age and a single progress indicator. A missing field is left off.
+- A bot that has been quiet wears the worried face. A waiting bot has a pink badge and a question mark. An error bot has an exclamation mark.
 - On Settings, Left and Right change the shell or the character. Advanced is the last row. The server URL is only in the Advanced window.
 - Minimize with the nub or the keychain ring. The charm stops moving until you open the shell.
 
@@ -45,10 +45,10 @@ Preconditions:
 - `node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample demo`
 - `node .cursor/skills/verify-codex-live/verify.mjs doctor` reports bridge status `live`.
 
-- **Buttons.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive device`. The caps read BACK, HOME, and NEXT. ArrowRight changes the selected name. Enter opens the drill. Next page shows SLEEPING. Home returns to the rows. Back is disabled on Main. The words sit on the caps in Press Start 2P, at least 8px, and stay inside the egg at 100% and at 200%.
+- **Buttons.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive device`. The caps read BACK, HOME, and NEXT. ArrowRight changes the selected name. Enter opens the drill. Next page shows SLEEPING. Home returns to the grid. Back is disabled on Main. The words sit on the caps in Press Start 2P, at least 8px, and stay inside the egg at 100% and at 200%.
 - **Nap.** Mail Client stays on Main with an error alert. NEXT opens Sleeping where Data Tools appears.
-- **Activity.** The Web App row's phrase includes "Running tests" and does not include the cargo command.
-- **Steps.** Web App shows elapsed time. Its log shows the current step, Run the tests, and two completed steps.
+- **Activity.** On the bot screen, the Web App session's phrase includes "Running tests" and does not include the cargo command.
+- **Steps.** The Web App session shows elapsed time. Its log shows the current step, Run the tests, and two completed steps.
 - **Time.** Web App reads Running 14 min. Night Owl reads idle now.
 - **Stuck.** Mail Client has worried eyes and a warning triangle. Api Server still reads WAITING FOR YOU at 31 minutes.
 - **Alerts.** A Needs you icon is visible. Next page and Home do not clear it. After a reload the icon is back and the bridge `notes` include a body containing "Needs you".
@@ -57,7 +57,7 @@ Preconditions:
 - **Rename.** The document title is Grokagatchi, the shell SVG text includes GROKAGATCHI, and the quit button reads QUIT GROKAGATCHI.
 - **Friends.** `app/src/machine.ts` lists `["main", "sleeping", "friends", "settings"]`. The shell `data-pages` is `main sleeping friends settings`, four dots are drawn, and the LCD says Friends are coming soon. Settings has no Connect GitHub row.
 - **Keys.** `device-keys` walks Back, Home, Next page, the arrows, Enter, Space, Esc, and Backspace on every page, and the size keys. The footer names the selected action on one line.
-- **Cycle.** From Main, C shows SLEEPING, C shows the server box, and C returns to the rows. The LCD never shows a LOG heading.
+- **Cycle.** From Main, C shows SLEEPING, C shows the server box, and C returns to the grid. The LCD never shows a LOG heading.
 - **Clicks.** Clicking a tile opens its drill, and Back returns to Main. Arrows move along the list. Left and right do not move Sleeping. Enter opens. Next page is not fully transparent. A shell tile and a character row change the saved choice, and the character returns to where it started.
 - **Log.** Open the drafter and Web App logs. Check the helper name, ten rows per page, the second page, and the 15-row screen view. The stress cast checks a reported reason, a bare error, the six-pixel checklist gap and a long helper activity with both icon and word visible.
 - **Omit.** Night Owl's cot does not say asleep, Idle, Thinking, or show an invented phrase. A recent last activity reads idle now.

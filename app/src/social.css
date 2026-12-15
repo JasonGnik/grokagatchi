@@ -30,7 +30,10 @@
 #app .sf-center { height: 100%; }
 #app .sf-center strong { font-size: 16px; line-height: 18px; }
 #app .sf-center .sf-go { border: 1px solid; padding: 2px 6px; }
-#app .sf-center .sf-login { background: #f4f1e8; color: #07080c; padding: 5px 18px; font-size: 16px; }
+#app .sf-center:has(.sf-login) { gap: 4px; }
+#app .sf-center .sf-identity { display: grid; grid-template-columns: 32px 32px; gap: 12px; }
+#app .sf-identity > svg, #app .sf-login > svg { position: static; display: block; flex: none; }
+#app .sf-center .sf-login { max-width: 100%; white-space: nowrap; line-height: 20px; background: #f4f1e8; color: #07080c; padding: 4px 10px; font-size: 16px; }
 #app .sf-slots { border: 1px dashed; padding: 4px; }
 #app .sf-dialog { border: 2px solid #ffe84a; background: #0d1018; width: 95%; padding: 10px; }
 #app .sf-input { width: 100%; border: 1px solid #414756; background: #07080c; font: inherit; caret-color: #ffe84a; padding: 4px; color: white; }

@@ -2,6 +2,7 @@
 // Drive Codex Live the way a person does: start a server, request the feed, render the popup.
 // One instance at a time. `node verify.mjs run` covers every feature-map id.
 
+import { sweep } from "./lcd.mjs";
 import { formatCount } from "../../../app/src/count.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -857,7 +858,8 @@ async function checkDelta(ctx) {
     const page = opened.page;
     const cell = page.locator("[data-bot='Api Server']");
     await cell.waitFor({ timeout: 15000 });
-    const before = await cell.innerText();
+    await cell.click();
+    const before = await page.locator(".ag-row.sel .sentence").innerText();
     if (!/Thinking/i.test(before)) throw new Error(`cell shows ${before}`);
     const dir = path.join(ctx.instance.scratch, "sessions");
     const files = fs.readdirSync(dir).filter((name) => name.includes(target.id) && name.endsWith(".jsonl"));
@@ -886,11 +888,7 @@ async function checkDelta(ctx) {
     const leaked = privacyFindings(frame.data);
     if (leaked.length) throw new Error(leaked.join("; "));
     await fs.promises.writeFile(path.join(ctx.evidence, "delta.json"), `${JSON.stringify(delta, null, 2)}\n`);
-    await page.waitForFunction(() => {
-      const node = document.querySelector("[data-bot='Api Server']");
-      return /Running|Testing/i.test(node?.textContent ?? "");
-    }, null, { timeout: 10000 });
-    await cell.click();
+    await page.locator(".ag-row.sel .sentence", { hasText: /Running|Testing/i }).waitFor({ timeout: 10000 });
     await page.keyboard.press("Enter");
     await page.locator(".agent").waitFor();
     const now = (await page.locator(".bp").innerText()).replace(/\s+/g, " ");
@@ -1004,16 +1002,16 @@ async function checkSprites(ctx) {
   return `${info.length} sprites, each viewBox 0 0 12 12`;
 }
 
-const HOME_TITLE = /^(?:WORKING|\d+ BOTS? · \d+ NEEDS? YOU)/;
+const HOME_TITLE = /^WORKING/;
 
-async function openHomeRow(page, bot) {
+async function findHomeTile(page, bot) {
   const target = page.locator(`.vtl[data-bot="${bot}"]`);
   const pages = await page.locator(".v-pg").count() ? Number((await page.locator(".v-pg").innerText()).match(/\/(\d+)/)?.[1]) : 1;
   for (let i = 0; i < pages; i++) {
     if (await target.isVisible()) return;
     await page.locator('[data-sheet="1"]').click();
   }
-  throw new Error("missing Home row " + bot);
+  throw new Error("missing Home tile " + bot);
 }
 
 async function scrollToHelper(page, id) {
@@ -1061,9 +1059,12 @@ async function checkOverview(ctx, screen) {
     const tile = page.locator(".vtl");
     if (await tile.count() !== 1 || !await tile.locator(".t-pet svg.spr").isVisible()) throw new Error("missing bot sprite");
     const text = await tile.innerText();
-    if (/done today|tokens|exec_|cargo|swarm/i.test(text) || !text.includes("Working on live-tree") || !text.includes("Reviewing changes")) throw new Error(text);
+    if (/done today|tokens|exec_|cargo|swarm|Reviewing changes/i.test(text) || !text.includes("4 sessions · 6 subagents") ||
+        await tile.locator(".minis svg.spr").count() !== 4) throw new Error(text);
     if (screen === "home") {
-      const age = tile.locator(".age");
+      await tile.click();
+      if (await page.locator(".ag-row.sel .goal").innerText() !== "Working on live-tree") throw new Error("missing project");
+      const age = page.locator(".ag-row.sel .copy .age");
       if (await age.innerText() !== "now") throw new Error(text);
       const { body } = await summaryOf(ctx.instance);
       const stamp = body.agents.find(a => a.id === "session-0").last_activity_ms;
@@ -1071,9 +1072,8 @@ async function checkOverview(ctx, screen) {
       await page.waitForTimeout(1100);
       if (await age.innerText() !== "now") throw new Error("age advanced early");
       await page.clock.setFixedTime(new Date(stamp + 60000));
-      await tile.locator(".age", { hasText: /^1m$/ }).waitFor({ timeout: 2500 });
+      await page.locator(".ag-row.sel .copy .age", { hasText: /^1m$/ }).waitFor({ timeout: 2500 });
       await page.clock.setFixedTime(new Date());
-      await tile.click();
       if (await page.locator(".live-count").innerText() !== "4 live" ||
           await page.locator(".live-pill").innerText() !== "6 helpers") throw new Error("session or helper count");
       if (await page.locator(".ag-row.sel .sentence").innerText() !== "Reviewing changes") throw new Error("missing session action");
@@ -1143,19 +1143,20 @@ async function checkOverview(ctx, screen) {
     await capture(page, evidence, "overview-" + screen);
     if (screen === "home") {
       await castOverview(ctx, 1);
-      await tile.locator(".goal", { hasText: "auth-retry" }).waitFor({ timeout: 3000 });
-      if (!/Reviewing changes/.test(await tile.innerText())) throw new Error("stale session action");
       await tile.click();
+      await page.keyboard.press("ArrowDown");
+      await page.locator('.ag-row[data-id="session-1"] .goal', { hasText: "auth-retry" }).waitFor({ timeout: 3000 });
+      await page.locator('.ag-row[data-id="session-1"] .sentence', { hasText: "Reviewing changes" }).waitFor({ timeout: 3000 });
       if (await page.locator('.ag-row[data-id="session-1"] .sentence').innerText() !== "Reviewing changes") throw new Error("stale session action");
       await page.locator(".hit[data-act=home]").click();
       await fetch(`${ctx.instance.serverUrl}/cast`, { method: "POST", body: JSON.stringify({ count: 9 }) });
-      await page.locator(".v-pg", { hasText: "1/3" }).waitFor();
-      await openHomeRow(page, "Docs Bot");
+      await page.locator("#app.nine .vtl").nth(8).waitFor();
+      await findHomeTile(page, "Docs Bot");
       const docs = page.locator("[data-bot='Docs Bot']");
       await docs.waitFor({ timeout: 3000 });
       const dense = await docs.innerText();
-      if (!dense.includes("Working on Docs Bot") || !dense.includes("Editing a file") || !dense.includes("now") || !dense.includes("Running 14 min")) throw new Error(dense);
-      for (const part of [".goal", ".age", ".sentence", ".progress"]) {
+      if (!dense.includes("Docs Bot") || !dense.includes("1 ses · 1 sub")) throw new Error(dense);
+      for (const part of [".t-nm", ".compact-count"]) {
         if (await docs.locator(part).evaluate(el => el.scrollWidth > el.clientWidth)) throw new Error("clipped " + part);
       }
       await assertGeometry(page);
@@ -1656,7 +1657,9 @@ async function spriteMotion(page) {
 
 async function checkReduced(ctx) {
   const name = await spriteMotion(ctx.page);
+  await ctx.page.locator(".vtl.ask").first().click();
   const led = await ctx.page.locator(".waiting .sentence").first().evaluate((el) => getComputedStyle(el).animationName);
+  await ctx.page.locator(".hit[data-act=home]").click();
   if (name !== "none") throw new Error(`sprite animation ${name}`);
   if (led !== "none") throw new Error(`led animation ${led}`);
   if (!(await ctx.page.locator("#app .spr.st-working").count())) throw new Error("no working sprite");
@@ -1730,14 +1733,14 @@ async function checkProviders(ctx) {
 }
 
 async function checkMerged(ctx) {
-  await ctx.page.locator(".v-pg").waitFor({ timeout: 15000 });
+  await ctx.page.locator("[data-bot='Field Kit']").waitFor({ timeout: 15000 });
   await ctx.page.locator("[data-bot='Api Server']").waitFor({ timeout: 15000 });
   const host1 = new URL(ctx.instance.serverUrl).host;
   const host2 = new URL(ctx.instance.server2Url).host;
   const text = await ctx.page.locator(".lcd").innerText();
   for (const word of ["Field Kit", "Api Server"]) {
-    await openHomeRow(ctx.page, word);
-    if (!(await ctx.page.locator(`.vtl[data-bot="${word}"] .goal`).innerText()).includes(word)) throw new Error("missing project " + word);
+    await findHomeTile(ctx.page, word);
+    if (!(await ctx.page.locator(`.vtl[data-bot="${word}"] .t-nm`).innerText()).includes(word)) throw new Error("missing project " + word);
   }
   if (text.includes(host1) || text.includes(host2)) throw new Error("a server host is on the LCD");
   if (text.includes("$")) throw new Error("popup shows a price");
@@ -2213,7 +2216,7 @@ async function checkDeviceNap(ctx) {
 async function checkDeviceActivity(ctx) {
   const tile = ctx.page.locator("[data-bot='Web App']");
   const text = await tile.innerText();
-  if (!text.includes("Running tests")) throw new Error(text);
+  if (!text.includes("Web App") || !text.includes("session") || text.includes("Running tests")) throw new Error(text);
   if (text.toLowerCase().includes("cargo")) throw new Error(text);
   await tile.click();
   const detail = await ctx.page.locator(".ag-row.sel").innerText();
@@ -2225,7 +2228,7 @@ async function checkDeviceActivity(ctx) {
 async function checkDeviceSteps(ctx) {
   const { page } = ctx;
   const tile = page.locator("[data-bot='Web App']");
-  if (await tile.locator(".pips").count() || !await tile.locator(".elapsed").isVisible()) throw new Error("legacy checklist drew pips");
+  if (await tile.locator(".pips").count() || !await tile.locator(".compact-count").isVisible()) throw new Error("legacy checklist drew pips");
   await tile.click();
   await openAgent(page);
   await page.keyboard.press("Enter");
@@ -2236,7 +2239,9 @@ async function checkDeviceSteps(ctx) {
 }
 
 async function checkDeviceTime(ctx) {
-  const webApp = await ctx.page.locator("[data-bot='Web App']").innerText();
+  await ctx.page.locator("[data-bot='Web App']").click();
+  const webApp = await ctx.page.locator(".ag-row.sel .progress").innerText();
+  await ctx.page.locator(".hit[data-act=home]").click();
   if (!webApp.includes("14m") && !webApp.includes("14 min")) throw new Error(webApp);
   await ctx.page.locator(".hit[data-act=page]").click();
   const owl = await ctx.page.locator(".vcot", { hasText: "Night Owl" }).innerText();
@@ -2249,12 +2254,15 @@ async function checkDeviceTime(ctx) {
 }
 
 async function checkDeviceStuck(ctx) {
-  const waiting = ctx.page.locator(".vtl.waiting[data-bot='Api Server']");
-  if (await waiting.locator(".st-worried").count() || !(await waiting.innerText()).includes("WAITING FOR YOU")) throw new Error("waiting did not override age");
-  const stale = ctx.page.locator(".vtl.stale[data-bot='Mail Client']");
-  if (!await stale.locator(".st-worried .ew").isVisible() || !await stale.locator(".warn").isVisible() ||
-      !(await stale.innerText()).includes("Login failed on the CRM")) throw new Error("missing stale warning");
+  const waiting = ctx.page.locator(".vtl.ask[data-bot='Api Server']");
+  if (await waiting.locator(".st-worried").count() || !await waiting.locator(".alert.ask").isVisible()) throw new Error("waiting did not override age");
+  await waiting.click();
+  if (await ctx.page.locator(".ag-row.sel .sentence").innerText() !== "WAITING FOR YOU") throw new Error("missing waiting status");
+  await ctx.page.locator(".hit[data-act=home]").click();
+  const stale = ctx.page.locator(".vtl.err[data-bot='Mail Client']");
+  if (!await stale.locator(".st-worried .ew").isVisible() || !await stale.locator(".alert.err").isVisible()) throw new Error("missing stale warning");
   await stale.click();
+  if (!await ctx.page.locator(".ag-row.sel .warn").isVisible()) throw new Error("missing warning icon");
   await ctx.page.locator(".live-pill").click();
   if (await ctx.page.locator(".ag-row.sel .sentence").innerText() !== "Login failed on the CRM") throw new Error("missing error reason");
   await ctx.page.locator(".hit[data-act=home]").click();
@@ -2844,19 +2852,25 @@ async function checkDeviceLayout(ctx) {
       if (text.includes(host) || /exec_|apply_patch/.test(text)) throw new Error(`lcd leaked on ${count}: ${text.slice(0, 180)}`);
       const tiles = await ctx.page.locator(".vtl").count();
       if (count === 0 && tiles) throw new Error("empty main still has tiles");
-      if (count && !klass.includes("home")) throw new Error(klass);
-      const pages = Math.ceil(count / 4);
+      const bucket = ["empty", "one", "pair", "stack", "quad"][count] ?? "nine";
+      if (!klass.split(" ").includes(bucket)) throw new Error(klass);
+      if (count === 3 && await ctx.page.locator(".vtl.span").count() !== 1) throw new Error(klass);
+      const pages = Math.ceil(count / 9);
       const visited = new Set();
       for (let sheet = 0; sheet < pages; sheet++) {
         const rows = await ctx.page.locator(".vtl").evaluateAll(nodes => nodes.map(node => ({
-          id: node.dataset.bot, height: node.offsetHeight, text: node.innerText, top: node.offsetTop,
+          id: node.dataset.bot, height: node.offsetHeight, text: node.innerText, top: node.offsetTop, left: node.offsetLeft,
+          count: node.querySelector(".compact-count")?.innerText, sprite: !!node.querySelector(".t-pet svg.spr"),
         })));
-        if (rows.length !== Math.min(4, count - sheet * 4)) throw new Error(JSON.stringify(rows));
+        if (rows.length !== Math.min(9, count - sheet * 9)) throw new Error(JSON.stringify(rows));
         if (pages > 1 && !(await ctx.page.locator(".v-pg").innerText()).includes(`${sheet + 1}/${pages}`)) throw new Error("wrong page");
         for (const [index, row] of rows.entries()) {
-          if (row.height !== 52 || (index && row.top !== rows[index - 1].top + 52) || visited.has(row.id)) throw new Error(JSON.stringify(rows));
+          const cols = count > 4 ? 3 : 2;
+          if (!row.sprite || !/^\d+ ses.* · \d+ sub/.test(row.count) || visited.has(row.id) ||
+              (index % cols && (row.top !== rows[index - 1].top || row.left <= rows[index - 1].left)) ||
+              (index >= cols && (row.top < rows[index - cols].top + rows[index - cols].height || row.left !== rows[index - cols].left))) throw new Error(JSON.stringify(rows));
           if (/\b0 min\b|idle 0m|\b0m ago|exec_|apply_patch/.test(row.text) || row.text.includes(host)) throw new Error(row.text);
-          if (row.id === "Mail Client" && !row.text.includes("Login failed on the CRM")) throw new Error(row.text);
+          if (row.text.includes("Login failed on the CRM")) throw new Error(row.text);
           visited.add(row.id);
         }
         await assertGeometry(ctx.page);
@@ -2895,7 +2909,7 @@ async function hintText(page) {
 
 async function reachMain(page) {
   for (let i = 0; i < 6; i++) {
-    if (await page.locator("#app.home .vtl.sel, #app.empty .vemp").count() && !await page.locator(".bp,.lg").count()) return;
+    if (await page.locator("#app .vtl.sel, #app.empty .vemp").count() && !await page.locator(".bp,.lg").count()) return;
     await page.locator(".hit[data-act=home]").click();
   }
   throw new Error("main did not open");
@@ -2912,16 +2926,13 @@ async function checkDeviceKeys(ctx) {
   await page.keyboard.press("ArrowRight");
   const right = await page.locator(".vtl.sel").getAttribute("data-bot");
   if (!right || right === first) throw new Error("ArrowRight stayed on the left tile");
+  await page.keyboard.press("ArrowRight");
+  if (await page.locator(".vtl.sel").getAttribute("data-bot") !== right) throw new Error("ArrowRight wrapped the grid");
   await page.keyboard.press("ArrowDown");
   const below = await page.locator(".vtl.sel").getAttribute("data-bot");
-  if (!below || below === right) throw new Error("ArrowDown stayed on the second row");
-  await page.keyboard.press("ArrowRight");
-  const last = await page.locator(".vtl.sel").getAttribute("data-bot");
-  if (new Set([first, right, below, last]).size !== 4) throw new Error("missed row");
-  await page.keyboard.press("ArrowRight");
-  if (await page.locator(".vtl.sel").getAttribute("data-bot") !== last) throw new Error("ArrowRight wrapped the list");
   await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("ArrowUp");
+  const last = await page.locator(".vtl.sel").getAttribute("data-bot");
+  if (new Set([first, right, below, last]).size !== 4) throw new Error("missed a tile");
   await page.keyboard.press("ArrowUp");
   if ((await page.locator(".vtl.sel").getAttribute("data-bot")) !== first) throw new Error("arrows did not return to the first tile");
   await page.keyboard.press("Enter");
@@ -3033,11 +3044,9 @@ async function checkDeviceKeys(ctx) {
     await cast(12);
     await reachMain(page);
     await page.locator(".vtl").first().waitFor({ timeout: 15000 });
-    if (!(await page.locator(".lcd").innerText()).includes("1/3")) throw new Error("Home pager missing");
+    if (!(await page.locator(".lcd").innerText()).includes("1/2")) throw new Error("Home pager missing");
     await page.locator(".hit[data-act=page]").click();
-    if (!(await page.locator(".lcd").innerText()).includes("2/3")) throw new Error("Next page skipped the second sheet");
-    await page.locator(".hit[data-act=page]").click();
-    if (!(await page.locator(".lcd").innerText()).includes("3/3")) throw new Error("Next page skipped the third sheet");
+    if (!(await page.locator(".lcd").innerText()).includes("2/2")) throw new Error("Next page skipped the second sheet");
     await page.locator(".hit[data-act=page]").click();
     await page.locator(".v-t", { hasText: "SLEEPING" }).waitFor({ timeout: 15000 });
     await cast(0);
@@ -3175,11 +3184,9 @@ async function checkDeviceLog(ctx) {
         body: JSON.stringify({ layout: "stress", attention }),
       });
       if (!res.ok) throw new Error(`stress cast ${res.status}`);
-      const marker = attention === "error" ? "Login failed on the CRM" : "WAITING FOR YOU";
-      await page.waitForFunction((word) => {
-        const tiles = [...document.querySelectorAll(".vtl")];
-        return tiles.length === 1 && (tiles[0].textContent ?? "").includes(word);
-      }, marker, { timeout: 15000 });
+      const marker = attention === "error" ? "err" : "ask";
+      await page.locator(`.vtl.${marker}[data-bot="Time Tracker"]`).waitFor({ timeout: 15000 });
+      if (await page.locator(".vtl").count() !== 1) throw new Error("expected one tile");
       if ((await hintText(page)) !== "Enter: open Time Tracker") throw new Error(await hintText(page));
       if (await page.locator(".v-k, .bp-back, .nav-back").count()) throw new Error("an old control is on the grid");
       await page.locator("[data-bot='Time Tracker']").click();
@@ -3957,9 +3964,8 @@ async function checkGlance({ page, evidence, instance }, scenario) {
       if (ink !== color || dim !== "rgb(169, 177, 194)") throw new Error("stale age or text " + ink + dim);
     }
   }
-  async function open(id, second = false) {
+  async function open(id) {
     await home();
-    if (second) await turn();
     await row(id).click();
     await openAgent(page);
     const agent = page.locator(".agent");
@@ -3974,30 +3980,39 @@ async function checkGlance({ page, evidence, instance }, scenario) {
     if (!response.ok) throw new Error("glance cast failed");
     await row("recipe").waitFor({ timeout: 5000 });
     if (scenario === "home") {
-      const rows = await page.locator(".vtl").evaluateAll(nodes => nodes.map(n => [n.dataset.id, n.offsetHeight]));
-      if (rows.join("|") !== "recipe,52|pet,52|garden,52|invoice,52") throw new Error(JSON.stringify(rows));
-      await expectText(page.locator(".v-t"), "8 BOTS · 1 NEEDS YOU");
-      await status(row("recipe"), "ask", "WAITING FOR YOU", "rgb(5, 4, 10)");
-      if (await row("recipe").evaluate(el => getComputedStyle(el).backgroundColor) !== "rgb(255, 43, 214)") throw new Error("waiting fill");
-      await status(row("pet"), "dot", "Found 3 broken buttons", "rgb(182, 255, 59)");
-      await status(row("garden"), "clock", "Found 2 failing checks", "rgb(255, 225, 74)");
-      await status(row("invoice"), "warn", "Searching the web", orange, true);
-      for (const [id, goal, age, progress] of [
-        ["recipe", "Add dark mode to Settings", "4m", "Running 38 min"],
-        ["pet", "Working on Pet Shop Site", "1m", "3 of 6"],
-        ["garden", "Fix the login bug", "6m", "2 of 4 helpers done"],
-        ["invoice", "Working on Invoice Tool", "11m", "Running 47 min"],
-      ]) {
-        await expectText(row(id).locator(".goal"), goal);
-        await expectText(row(id).locator(".age"), age);
-        await expectText(row(id).locator(".progress"), progress);
-        if (!await row(id).locator(".company svg").isVisible() || !await row(id).locator(".spr").isVisible()) throw new Error("missing identity " + id);
+      const tiles = await page.locator("#app.nine .vtl").evaluateAll(nodes => nodes.map(n => n.dataset.id));
+      if (tiles.join() !== "recipe,tax,invoice,garden,trip,pet") throw new Error(tiles.join());
+      await expectText(page.locator(".v-t"), "WORKING · 6 bots");
+      for (const id of tiles) {
+        const tile = row(id);
+        await expectText(tile.locator(".t-nm"), await tile.getAttribute("data-bot"));
+        await expectText(tile.locator(".compact-count"), id === "garden" ? "2 ses · 2 sub" : "1 ses · 0 sub");
+        if (!await tile.locator(".spr").isVisible()) throw new Error("missing sprite " + id);
       }
-      if (await page.locator(".pips").count() !== 1 || await row("pet").locator(".pips i").count() !== 6 ||
-          await row("pet").locator(".pips .lit").count() !== 3 || !await row("pet").locator('[aria-label="Claude"]').isVisible() ||
-          await page.locator(".event,.lg,.half").count() || /Started 4 helpers|Button too small|%/.test(await page.locator("#app").innerText())) throw new Error("incorrect Home progress or log");
+      if (!await row("recipe").locator(".alert.ask").isVisible() ||
+          await page.locator(".goal,.sentence,.age,.progress,.event,.lg,.half,.pips").count() ||
+          /Started 4 helpers|Button too small|Gift notes|Save failed|Last:|%/.test(await page.locator("#app").innerText())) throw new Error("incorrect Home tile");
       await shot("home");
     } else if (scenario === "tree") {
+      for (const [id, goal, age, progress, icon, sentence, color] of [
+        ["recipe", "Add dark mode to Settings", "4m", "Running 38 min", "ask", "WAITING FOR YOU", "rgb(255, 43, 214)"],
+        ["pet", "Working on Pet Shop Site", "1m", "3 of 6", "dot", "Found 3 broken buttons", "rgb(182, 255, 59)"],
+        ["garden", "Fix the login bug", "6m", "2 of 4 helpers done", "clock", "Found 2 failing checks", "rgb(255, 225, 74)"],
+        ["invoice", "Working on Invoice Tool", "11m", "Running 47 min", "warn", "Searching the web", orange],
+      ]) {
+        await row(id).click();
+        const session = page.locator(".ag-row.sel .copy");
+        await status(session, icon, sentence, color, id === "invoice");
+        await expectText(session.locator(".goal"), goal);
+        await expectText(session.locator(".age"), age);
+        await expectText(session.locator(".progress"), progress);
+        if (!await page.locator(".bp-h .company svg").isVisible()) throw new Error("missing provider " + id);
+        if (id === "pet" && (await session.locator(".pips i").count() !== 6 ||
+            await session.locator(".pips .lit").count() !== 3 || !await page.locator('.company[aria-label="Claude"]').isVisible())) {
+          throw new Error("missing checklist or provider");
+        }
+        await home();
+      }
       await row("garden").click();
       const first = page.locator(".ag-row.sel");
       if (await page.locator(".ag-row").count() !== 2 || await first.locator(".hr").count() !== 4 ||
@@ -4022,7 +4037,7 @@ async function checkGlance({ page, evidence, instance }, scenario) {
       await expectText(pet.locator(".half"), "About halfway");
       await expectText(pet.locator(".progress"), "3 of 6");
       await shot("steps");
-      const trip = await open("trip", true);
+      const trip = await open("trip");
       await expectText(trip.locator(".big-goal"), "Working on Trip Planner");
       await expectText(trip.locator(".sentence"), "Thinking");
       await expectText(trip.locator(".age"), "Last activity 16 min ago");
@@ -4032,7 +4047,7 @@ async function checkGlance({ page, evidence, instance }, scenario) {
       await shot("waiting");
     } else if (scenario === "stale") {
       for (const [id, minutes, elapsed] of [["invoice", 11, "47 min"], ["tax", 27, "1 hr 12 min"]]) {
-        const agent = await open(id, id === "tax");
+        const agent = await open(id);
         await status(agent, "warn", id === "tax" ? "Looking up local taxes" : "Searching the web", orange, true);
         await expectText(agent.locator(".age"), "Last update " + minutes + " min ago");
         await expectText(agent.locator(".progress"), "Running " + elapsed);
@@ -4045,17 +4060,20 @@ async function checkGlance({ page, evidence, instance }, scenario) {
       }
     } else if (scenario === "terminal") {
       await turn();
-      if (await page.locator(".pips,.lg,.event").count() || await page.locator(".vtl").count() !== 4) throw new Error("page two");
-      await shot("home-two");
+      if (await page.locator(".pips,.lg,.event,.vtl").count() || await page.locator(".vcot").count() !== 2) throw new Error("Sleeping");
+      await shot("sleeping");
       for (const [id, icon, text, age, color] of [
         ["gift", "check", "Finished: Gift notes now show on receipts.", "Done 12 min ago", "rgb(0, 240, 255)"],
         ["sync", "stop", "Stopped", "Ran 22 min", "rgb(169, 177, 194)"],
       ]) {
         await home();
         await turn();
-        await status(row(id), icon, text, color);
-        await expectText(row(id).locator(".end-mark"), age);
-        const agent = await open(id, true);
+        await page.locator(`.vcot[data-id="${id}"]`).click();
+        const past = page.locator(".ag-row.sel");
+        await status(past, icon, text, color);
+        await expectText(past.locator(".end-mark"), age);
+        await openAgent(page);
+        const agent = page.locator(`.agent[data-agent="${id}"]`);
         await status(agent, icon, text, color);
         await expectText(agent.locator(".age"), age);
         if (id === "sync" && !await agent.locator(".event.err .glyph.x").isVisible()) throw new Error("missing error X");
@@ -4068,13 +4086,15 @@ async function checkGlance({ page, evidence, instance }, scenario) {
       if (!finished.ok || (await finished.json()).agents !== 1) throw new Error("finished cast failed");
       await page.locator(".vemp", { hasText: "No bots working right now" }).waitFor({ timeout: 5000 });
       const empty = await page.locator(".lcd").innerText();
-      if (!empty.includes("1 sleeping") || !empty.includes("Last: Gift Shop") ||
+      if (!empty.includes("1 sleeping") || /Last:|Gift Shop/.test(empty) ||
           /Finished:|Gift notes/.test(empty) || await page.locator(".vtl").count()) throw new Error(empty);
       await shot("all-finished");
     } else if (scenario === "motion") {
       for (const reduced of [false, true]) {
         await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
-        for (const selector of [".waiting .sentence", ".pips .current", ".st-working .sb"]) {
+        for (const [id, selector] of [["recipe", ".waiting .sentence"], ["pet", ".pips .current"], ["pet", ".st-working .sb"]]) {
+          await home();
+          await row(id).click();
           const name = await page.locator(selector).first().evaluate(el => getComputedStyle(el).animationName);
           if ((name === "none") !== reduced) throw new Error(selector + " animation " + name);
         }
@@ -4203,6 +4223,9 @@ const CHECKS = [
   { feature: "cloud", id: "cloud-active-nap", when: "--server binary --sample cloud", applies: cloudSample, browser: "page", run: checkCloudActiveNap },
   { feature: "cloud", id: "cloud-get-only", when: "--server binary --sample cloud", applies: cloudSample, browser: null, run: checkCloudGetOnly },
   { feature: "cloud", id: "cloud-secrets", when: "--server binary --sample cloud", applies: cloudSample, browser: null, run: checkCloudSecrets },
+  ...["fonts-bundled", "text-overlap", "fallback-font"].map(id => ({
+    feature: "geometry", id, when: "--server mock --sample demo", applies: demo, browser: "page", run: ctx => sweep(ctx, id),
+  })),
   { feature: "geometry", id: "geometry-fixture", when: "--server mock --sample demo or --fixture fixtures/<summary>.json", applies: mockGeometry, browser: "page", run: checkFixtureGeometry },
 ];
 

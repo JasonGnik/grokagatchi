@@ -130,6 +130,7 @@ pub fn build_summary(
             .then_with(|| a.id.cmp(&b.id))
     });
     fold_cloud_groups(&mut agents, req, bots);
+    group_origins(&mut agents);
 
     let (counts, bots) = fill_counts(&agents, threads_total);
 
@@ -251,6 +252,38 @@ fn legacy_cloud_bot_nickname(bot: &str, provider: Provider) -> Option<String> {
     None
 }
 
+// The wire format and older clients group by display name. Pick one style per
+// origin and distinguish unrelated origins only when their labels collide.
+fn group_origins(agents: &mut [Agent]) {
+    let mut groups = BTreeMap::new();
+    for agent in agents.iter() {
+        let Some(key) = &agent.origin_key else {
+            continue;
+        };
+        let default = crate::naming::title_case_slug(key.rsplit('/').next().unwrap_or(key));
+        let style = groups
+            .entry(key.clone())
+            .or_insert_with(|| (default.clone(), None));
+        if agent.bot != default || agent.color.is_some() {
+            *style = (agent.bot.clone(), agent.color.clone());
+        }
+    }
+    let mut used = HashSet::new();
+    for (name, _) in groups.values_mut() {
+        let base = name.clone();
+        let mut n = 1;
+        while !used.insert(name.clone()) {
+            n += 1;
+            *name = format!("{base} ({n})");
+        }
+    }
+    for agent in agents {
+        if let Some(key) = agent.origin_key.take() {
+            (agent.bot, agent.color) = groups[&key].clone();
+        }
+    }
+}
+
 fn fill_counts(agents: &[Agent], threads_total: u32) -> (Counts, Vec<BotSummary>) {
     let mut counts = Counts {
         agents: agents.len() as u32,
@@ -289,6 +322,7 @@ mod tests {
             source: SessionOrigin::Cloud,
             color: None,
             server: None,
+            origin_key: None,
             bot: slug.to_string(),
             nickname: Some(title.to_string()),
             worktree: Some(slug.to_string()),
@@ -340,6 +374,47 @@ mod tests {
             last_activity_at: iso_from_ms(ms),
             last_activity_ms: ms,
         }
+    }
+
+    #[test]
+    fn group_clones_and_deleted_worktrees_but_separate_unrelated_origins() {
+        let temp = tempfile::tempdir().unwrap();
+        let ws = temp.path();
+        let mut agents = Vec::new();
+        for (folder, remote) in [
+            ("project/repo", "https://user:secret@HOST/team/my-app.git/"),
+            ("clone", "git@host:team/my-app.git"),
+            ("deleted", "ssh://user@host/team/my-app"),
+            ("other", "https://host/other/my-app"),
+        ] {
+            let cwd = ws.join(folder);
+            if folder != "deleted" {
+                std::fs::create_dir_all(cwd.join(".git")).unwrap();
+                std::fs::write(
+                    cwd.join(".git/config"),
+                    format!("[remote \"origin\"]\nurl = {remote}"),
+                )
+                .unwrap();
+            }
+            let names = BotMap::defaults().resolve_with_origin(
+                cwd.to_str().unwrap(),
+                ws,
+                (folder == "deleted").then_some(remote),
+            );
+            let mut agent = cloud_child(folder, &names.bot, "test", 0, AgentState::Working);
+            agent.source = SessionOrigin::Cli;
+            agent.origin_key = names.origin_key;
+            agents.push(agent);
+        }
+        let mut clones = agents[..3].to_vec();
+        group_origins(&mut clones);
+        let (_, bots) = fill_counts(&clones, 3);
+        assert_eq!(bots.len(), 1);
+        assert_eq!(bots[0].bot, "My App");
+        assert_eq!(bots[0].agents, 3);
+        assert!(!serde_json::to_string(&clones).unwrap().contains("secret"));
+        group_origins(&mut agents);
+        assert_eq!(fill_counts(&agents, 4).1.len(), 2);
     }
 
     #[test]

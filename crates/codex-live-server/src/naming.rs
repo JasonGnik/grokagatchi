@@ -12,6 +12,7 @@ struct BotStyle {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BotName {
+    pub origin_key: Option<String>,
     pub bot: String,
     pub worktree: Option<String>,
     pub color: Option<String>,
@@ -113,7 +114,7 @@ impl BotMap {
         &self,
         cwd: &str,
         workspace: &Path,
-        origin_slug: Option<&str>,
+        origin_key: Option<&str>,
     ) -> BotName {
         let cwd = slash(cwd);
         let ws = slash(&workspace.to_string_lossy());
@@ -126,25 +127,20 @@ impl BotMap {
             .next()
             .or_else(|| Path::new(&cwd).file_name()?.to_str());
         let tail = parts.collect::<Vec<_>>().join("/");
-        let project = Project::resolve(&cwd, folder, origin_slug);
-        let style = project
-            .key()
+        let (repo, origin_key) = project(cwd.as_ref(), origin_key);
+        let slug = origin_key.as_deref().and_then(|key| key.rsplit('/').next());
+        let style = repo
+            .as_deref()
             .and_then(|key| self.style_for_folder(key))
-            .or_else(|| match &project {
-                Project::Repository { common, .. } if !self.folders.is_empty() => {
-                    repo_slug_from_git(common).and_then(|slug| self.style_for_folder(&slug))
-                }
-                _ => None,
-            })
+            .or_else(|| slug.and_then(|key| self.style_for_folder(key)))
             .or_else(|| self.path_style(&cwd, relative))
             .or_else(|| folder.and_then(|key| self.style_for_folder(key)));
-        let bot = match (style, project.key()) {
-            (Some(style), _) => style.name.clone(),
-            (None, Some(key)) => self.bot_for_repo_slug(key),
-            (None, None) => "Other".into(),
-        };
+        let bot = style.map(|s| s.name.clone()).unwrap_or_else(|| {
+            self.bot_for_repo_slug(slug.or(repo.as_deref()).or(folder).unwrap_or(""))
+        });
         BotName {
             bot,
+            origin_key,
             worktree: (!tail.is_empty()).then_some(tail),
             color: style.and_then(|s| s.color.clone()),
         }
@@ -201,44 +197,23 @@ impl BotMap {
     }
 }
 
-enum Project<'a> {
-    Repository { key: String, common: PathBuf },
-    Origin(&'a str),
-    Folder(&'a str),
-    Other,
-}
-
-impl<'a> Project<'a> {
-    fn resolve(cwd: &str, folder: Option<&'a str>, origin: Option<&'a str>) -> Self {
-        let path = Path::new(cwd);
-        if path.is_absolute() && path.read_dir().is_ok() {
-            let physical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-            if let Some(common) = physical.ancestors().find_map(git_common_dir) {
-                let root = if common.ends_with(".git") {
-                    common.parent().unwrap_or(&common)
-                } else {
-                    &common
-                };
-                if let Some(name) = root.file_name() {
-                    let key = name.to_string_lossy().trim_end_matches(".git").to_owned();
-                    return Self::Repository { key, common };
-                }
-            }
-        } else if let Some(slug) = origin {
-            return Self::Origin(slug);
-        }
-        folder
-            .filter(|s| !s.trim().is_empty())
-            .map_or(Self::Other, Self::Folder)
+fn project(path: &Path, saved: Option<&str>) -> (Option<String>, Option<String>) {
+    if !path.is_absolute() || path.read_dir().is_err() {
+        return (None, saved.and_then(normalized_origin));
     }
-
-    fn key(&self) -> Option<&str> {
-        match self {
-            Self::Repository { key, .. } => Some(key),
-            Self::Origin(key) | Self::Folder(key) => Some(key),
-            Self::Other => None,
-        }
-    }
+    let physical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let Some(common) = physical.ancestors().find_map(git_common_dir) else {
+        return (None, None);
+    };
+    let root = if common.ends_with(".git") {
+        common.parent().unwrap_or(&common)
+    } else {
+        &common
+    };
+    let folder = root
+        .file_name()
+        .map(|name| name.to_string_lossy().trim_end_matches(".git").to_owned());
+    (folder, git_origin(&common))
 }
 
 /// Linked worktrees point to a private gitdir whose commondir names the main .git.
@@ -256,31 +231,61 @@ fn git_common_dir(repo: &Path) -> Option<PathBuf> {
     common.canonicalize().ok()
 }
 
-fn repo_slug_from_git(common: &Path) -> Option<String> {
+fn git_origin(common: &Path) -> Option<String> {
     let text = crate::source::read::read_capped(&common.join("config"))?;
-    text.lines()
-        .map(str::trim)
-        .find_map(|line| line.strip_prefix("url =").map(str::trim))
-        .and_then(remote_slug)
+    let mut origin = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            origin = line.split_whitespace().eq(["[remote", "\"origin\"]"]);
+        } else if origin {
+            if let Some((key, value)) = line.split_once('=') {
+                if key.trim().eq_ignore_ascii_case("url") {
+                    return normalized_origin(value.trim().trim_matches('"'));
+                }
+            }
+        }
+    }
+    None
 }
 
-pub(crate) fn remote_slug(url: &str) -> Option<String> {
-    let url = url.split(['?', '#']).next()?.trim().trim_end_matches('/');
-    // Ignore the authority, including any embedded credentials or port.
-    let url = match url.split_once("://") {
-        Some((_, rest)) => rest.split_once('/')?.1,
-        None => url,
+/// Canonicalize both URL and scp-style remotes before storing any identity.
+pub(crate) fn normalized_origin(url: &str) -> Option<String> {
+    let url = url.trim();
+    if url.contains(char::is_control) {
+        return None;
+    }
+    let parsed;
+    let (authority, path) = if url.contains("://") {
+        parsed = url::Url::parse(url).ok()?;
+        // Selecting only host, port and path also excludes passwords, queries and fragments.
+        (
+            &parsed[url::Position::BeforeHost..url::Position::AfterPort],
+            parsed.path(),
+        )
+    } else {
+        let remote = url.split(['?', '#']).next()?.rsplit('@').next()?;
+        match remote.split_once('/') {
+            Some((host, path))
+                if !host.contains(':') || host.rsplit_once(':')?.1.parse::<u16>().is_ok() =>
+            {
+                (host, path)
+            }
+            _ => remote.split_once(':').unwrap_or(("", remote)),
+        }
     };
-    let last = url
-        .rsplit(['/', ':'])
-        .next()?
-        .trim_end_matches(".git")
-        .trim();
-    (!last.is_empty() && !last.contains('@') && !last.contains(char::is_control))
-        .then(|| last.to_string())
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    if path.is_empty() || path.contains('@') {
+        return None;
+    }
+    Some(if authority.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{}/{path}", authority.to_ascii_lowercase())
+    })
 }
 
-fn title_case_slug(slug: &str) -> String {
+pub(crate) fn title_case_slug(slug: &str) -> String {
     slug.split(['-', '_'])
         .filter(|p| !p.is_empty())
         .map(|part| {
@@ -428,7 +433,7 @@ mod tests {
             map.resolve_with_origin("", ws, Some("my-app")).bot,
             "My App"
         );
-        let slug = remote_slug("git@example.invalid:owner/my-app.git").unwrap();
+        let slug = normalized_origin("git@example.invalid:owner/my-app.git").unwrap();
         assert_eq!(
             map.resolve_with_origin("/workspace/gg-sidecar", ws, Some(&slug))
                 .bot,
@@ -479,6 +484,57 @@ mod tests {
         let map = BotMap::defaults();
         assert_eq!(map.bot_for_repo_slug("grokagatchi"), "Grokagatchi");
         assert_eq!(map.bot_for_repo_slug("my-bot"), "My Bot");
+    }
+
+    #[test]
+    fn origin_omits_credentials_and_preserves_path_case_and_port() {
+        assert_eq!(
+            normalized_origin(
+                "ssh://git:password@HOST:2222/Team/Project.git/?token=secret#private"
+            )
+            .as_deref(),
+            Some("host:2222/Team/Project")
+        );
+        assert_eq!(normalized_origin("https://user:password@host"), None);
+        assert_eq!(
+            normalized_origin("git@HOST:Project.git").as_deref(),
+            Some("host/Project")
+        );
+    }
+
+    #[test]
+    fn origin_groups_renamed_clones_and_deleted_worktrees() {
+        let temp = tempfile::tempdir().unwrap();
+        let ws = temp.path();
+        let map = BotMap::load(&ws.join("bots.json"));
+        let url = "https://user:secret@EXAMPLE.org/team/my-app.git/?token=private";
+        let deleted = map.resolve_with_origin("", ws, Some(url));
+        assert_eq!(
+            deleted.origin_key.as_deref(),
+            Some("example.org/team/my-app")
+        );
+        assert_eq!(deleted.bot, "My App");
+        for (folder, remote) in [
+            ("parent/repo", url),
+            ("clone", "git@example.org:team/my-app.git"),
+        ] {
+            let repo = ws.join(folder);
+            std::fs::create_dir_all(repo.join(".git")).unwrap();
+            std::fs::write(
+                repo.join(".git/config"),
+                format!("[remote \"other\"]\n url = wrong\n[remote \"origin\"]\n url={remote}\n"),
+            )
+            .unwrap();
+            let cwd = repo.to_str().unwrap();
+            let name = map.resolve(cwd, ws);
+            assert_eq!(name.origin_key, deleted.origin_key);
+            assert_eq!(name.bot, deleted.bot);
+            assert!(!format!("{name:?}").contains("secret"));
+            for key in ["my-app", repo.file_name().unwrap().to_str().unwrap()] {
+                let styled = BotMap::parse(&format!("{key}=Custom"), true).unwrap();
+                assert_eq!(styled.resolve(cwd, ws).bot, "Custom");
+            }
+        }
     }
 
     #[test]

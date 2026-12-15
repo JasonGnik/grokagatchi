@@ -1,7 +1,4 @@
-import { homeBots, normalizeFeed } from "./glance";
-import "@fontsource/press-start-2p/400.css";
-import "@fontsource/ibm-plex-mono/400.css";
-import "@fontsource/ibm-plex-mono/600.css";
+import { normalizeFeed } from "./glance";
 import "./design/playground.css";
 import "./app.css";
 import "./social.css";
@@ -12,7 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import { applyChrome, type WindowState } from "./chrome";
 import { PAGE_ORDER, SCALE_MIN, SCALE_MAX, applyControl, canGoBack, controlFor, device as fresh, jumpPage, selectRow, stepScale, turnLog, turnSheet, type Control, type Device } from "./machine";
 import { demoSnapshot } from "./demo";
-import { connection, duration, limits, type Config, type FeedSnapshot } from "./model";
+import { connection, duration, limits, splitBots, type Config, type FeedSnapshot } from "./model";
 import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
 import { updateHeader, advancedHtml, notification, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
 
@@ -80,30 +77,26 @@ async function answerUpdate(install: boolean) {
   }
 }
 
-let shownMode = "";
+let shown = { mode: "", keys: "" };
 let cache = new Map<string, string>();
 
 function patch(mode: string, sections: Record<string, string>) {
   if (update && sections.head) sections.head = updateHeader(update.version, installing);
-  const entries = Object.entries(sections);
-  if (mode !== shownMode || entries.length !== cache.size || entries.some(([key]) => !cache.has(key))) {
+  const keys = Object.keys(sections).join("|");
+  if (mode !== shown.mode || keys !== shown.keys) {
     root.className = `screen ${mode}`;
-    root.innerHTML = entries
+    root.innerHTML = Object.entries(sections)
       .map(([key, html]) => `<div data-sec="${key}" style="display:contents">${html}</div>`)
       .join("");
-    if (mode !== shownMode) window.scrollTo(0, 0);
-    shownMode = mode;
-    cache = new Map(entries);
+    if (mode !== shown.mode) window.scrollTo(0, 0);
+    shown = { mode, keys };
+    cache = new Map(Object.entries(sections));
     return;
   }
-  for (let i = 0; i < entries.length; i++) {
-    const [key, html] = entries[i];
-    let node = root.children[i];
-    if (node.getAttribute("data-sec") !== key) {
-      const match = root.querySelector(`[data-sec="${CSS.escape(key)}"]`)!;
-      node = root.insertBefore(match, node);
-    }
+  for (const [key, html] of Object.entries(sections)) {
     if (cache.get(key) === html) continue;
+    const node = root.querySelector(`[data-sec="${CSS.escape(key)}"]`);
+    if (!node) continue;
     node.innerHTML = html;
     cache.set(key, html);
   }
@@ -124,14 +117,14 @@ function screen(now = Date.now()): ScreenInput {
   };
 }
 
-let nextRefresh = Infinity;
+let nextReset = Infinity;
 
 function render() {
   syncPause();
   if (!snap?.demo && snap?.status === "live") testResult = "";
   const now = Date.now();
   const readings = snap?.summary ? limits(snap.summary, now) : [];
-  nextRefresh = Math.min(...readings.map(row => row.resetsAtMs ?? Infinity));
+  nextReset = Math.min(...readings.map(row => row.resetsAtMs ?? Infinity));
   paintCharm(snap, appearance.characters, now);
   paintAdvanced();
   if (!ticking() || !snap) return;
@@ -141,7 +134,7 @@ function render() {
     if (document.body.dataset.surface === "screen") void fit();
     return;
   }
-  if (ui.page === "main" && !ui.drill && snap.summary) ui.index = Math.min(ui.index, Math.max(0, idsFor(snap, ui, appearance).length - 1));
+  if ((ui.page === "main" || ui.page === "sleeping") && !ui.drill && snap.summary) ui.index = Math.min(ui.index, Math.max(0, idsFor(snap, ui, appearance).length - 1));
   if (ui.drill && snap.summary) {
     if (!snap.summary.agents.some(a => a.bot === ui.bot && !a.parent_id)) ui = fresh();
     else {
@@ -162,7 +155,6 @@ function render() {
   if (offline && !social?.received && ui.page !== "settings" && ui.page !== "friends") patch("v empty", offlineView(snap, stalled && snap.status !== "offline", config.mode === "local"));
   else {
     const view = deviceView(snap, screen(now));
-    nextRefresh = Math.min(nextRefresh, view.refreshAt ?? Infinity);
     patch(view.mode, view.sections);
     if (social?.mode.page === "add") {
       const field = root.querySelector<HTMLInputElement>(".sf-input");
@@ -556,7 +548,7 @@ document.addEventListener("click", async (event) => {
   }
   const sheet = target.closest<HTMLElement>("[data-sheet]")?.dataset.sheet;
   if (sheet && snap?.summary) {
-    ui = turnSheet(ui, Number(sheet) < 0 ? -1 : 1, homeBots(snap.summary, Date.now()).rows.length);
+    ui = turnSheet(ui, Number(sheet) < 0 ? -1 : 1, splitBots(snap.summary).awake.length);
     render();
     return;
   }
@@ -916,7 +908,7 @@ async function start() {
   let minute = Math.floor(Date.now() / 60_000);
   window.setInterval(() => {
     // The charm also needs to expire on a quiet feed while the LCD is paused.
-    if (Date.now() >= nextRefresh) return render();
+    if (Date.now() >= nextReset) return render();
     if (!ticking()) return;
     if (config.mode === "demo") {
       snap = demoSnapshot(demoStart, Date.now());

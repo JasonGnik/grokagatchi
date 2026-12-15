@@ -1,19 +1,19 @@
 # Glance status
 
-Home shows four bots per page. Each row shows a goal, a current sentence with its age, and one progress indicator. Empty Home keeps the last bot’s name and age. Opening a bot reveals sessions, notes, results and helpers. Opening a session reveals recent actions.
+Home shows one tile per awake bot with live session and helper counts. Opening a bot reveals sessions, notes, results and helpers. Opening a session reveals recent actions.
 
 ## Sub-features
 
-- `glance-home` checks waiting first, freshness order, marks, icons, words, accents, ages, goals, progress, 52px rows and no log.
+- `glance-home` checks the tile grid, names, counts, sprites and waiting badge. Logs, status lines and results stay off Home.
 - `glance-tree` checks both Garden Planner sessions and four helpers with two completed.
 - `glance-detail` checks the four blocks, helper faces, halfway message, waiting, and the fallback without a note or goal.
 - `glance-stale` checks the orange chip and worried face at 11 minutes and the tinted warning at 27 minutes.
-- `glance-terminal` checks the second page, finished summary, stopped duration and red error icon.
+- `glance-terminal` checks Sleeping, finished summary, stopped duration and red error icon.
 - `glance-motion` checks the bob, waiting text and current pip with motion enabled and reduced.
 
 ## How to get to it (user POV)
 
-Open Garden Planner and press Enter to see the session. HOME returns to the first page. NEXT opens the second page with Gift Shop, Notes Sync, Trip Planner and Travel Budget.
+Open Garden Planner and press Enter to see the session. HOME returns to the grid. NEXT opens Sleeping with Gift Shop and Notes Sync.
 
 ## Driving it with verify-codex-live
 

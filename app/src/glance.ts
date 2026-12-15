@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { PAGE_SIZE } from "./layout";
-import { alertKind, bots, displayState, isBusy, shortBranch, preview, type FeedSnapshot } from "./model";
-import type { Agent, GoalSource, Progress, Summary } from "./types.gen";
+import { displayState, shortBranch, type FeedSnapshot } from "./model";
+import type { Agent, GoalSource, Progress } from "./types.gen";
 
 const sources = ["codex_goal", "claude_task", "helper_task", "pull_request"] as const satisfies readonly GoalSource[];
 const counts = { done: z.int().nonnegative(), total: z.int().positive() };
@@ -190,51 +189,4 @@ export function terminal(run: Agent) {
 
 function waitingForYou(run: Agent) {
   return !terminal(run) && (run.attention === "needs_you" || /^waiting for (you|approval)$/i.test(run.plain_activity ?? ""));
-}
-
-function homeRank(run: Agent) {
-  return terminal(run) ? 2 : waitingForYou(run) ? 0 : 1;
-}
-
-/** Home can show a recent outcome while the charm still counts only working bots. */
-export function homeBots(summary: Summary, now = summary.updated_at_ms) {
-  const candidatesByBot = [];
-  const asleep = [];
-  let working = 0, waiting = 0;
-  for (const bot of bots(summary)) {
-    const lead = preview(bot);
-    if (isBusy(lead)) working++;
-    const sessions = bot.live.sessions.length ? bot.live.sessions : bot.history;
-    const candidates = sessions.map(s => s.run).filter(run => isBusy(run) || waitingForYou(run) ||
-      alertKind(run) === "error" || (run.source !== "cloud" && run.liveness === "recent" && terminal(run)
-        && now - updated(run) < 24 * 60 * 60_000));
-    if (!candidates.length) {
-      asleep.push(bot);
-      continue;
-    }
-    const run = candidates.sort((a, b) => homeRank(a) - homeRank(b) || updated(b) - updated(a) || Number(b === lead) - Number(a === lead))[0];
-    if (waitingForYou(run)) waiting++;
-    candidatesByBot.push({ bot, run });
-  }
-  if (!candidatesByBot.some(({ run }) => !terminal(run))) {
-    for (const { bot } of candidatesByBot) asleep.push(bot);
-    candidatesByBot.length = 0;
-  }
-  // Within each group, sort by whole minutes so rows move at most once a minute.
-  const mins = (run: Agent) => Math.floor((now - updated(run)) / 60000);
-  candidatesByBot.sort((a, b) => homeRank(a.run) - homeRank(b.run) ||
-    mins(a.run) - mins(b.run) || a.bot.bot.localeCompare(b.bot.bot));
-  // Keep one segmented bar per sheet. Other checklists still show their exact counts.
-  let hasBar = false;
-  const rows = candidatesByBot.map(({ bot, run }, index) => {
-    if (index % PAGE_SIZE === 0) hasBar = false;
-    const showBar = !hasBar && run.progress?.kind === "steps";
-    if (showBar) hasBar = true;
-    return { bot, run, showBar };
-  });
-  asleep.sort((a, b) => preview(b).last_activity_ms - preview(a).last_activity_ms || a.bot.localeCompare(b.bot));
-  const count = rows.length;
-  const title = waiting ? `${count} BOT${count === 1 ? "" : "S"} · ${waiting} NEED${waiting === 1 ? "S" : ""} YOU`
-    : `WORKING · ${working} bot${working === 1 ? "" : "s"}`;
-  return { rows, asleep, title };
 }

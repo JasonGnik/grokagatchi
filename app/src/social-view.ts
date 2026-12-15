@@ -93,9 +93,9 @@ export function socialView(s: Social) {
       <span>${from ? characterLabel(face(from)) + " · " + shellLabel(from.shell) : ""}</span></div>`, "Any button dismisses", "for you");
   }
   if (!s.me) return screen("SIGN IN", `<div class="sf-center">
-    <div class="sf-line">${sprite("dyson", 32)} <span class="sf-avatar">@?</span></div>
+    <div class="sf-line sf-identity">${sprite("dyson", 32)} <span class="sf-avatar">@?</span></div>
     <span>Your public name will be<br>your GitHub handle.</span>
-    <button class="sf-login" data-social="login" aria-label="Sign in with GitHub">${icon("github", 16)} Sign in with GitHub</button>
+    <button class="sf-login" data-social="login" aria-label="Sign in with GitHub">${icon("github", 16)}<span class="one">Sign in with GitHub</span></button>
     <strong>GITHUB REPO ACCESS</strong><span>Grants repo read/write access.<br>Only pet stats and counts are shared.</span></div>`, "Sign in to connect", "GitHub");
   if (s.stopping) return screen("FRIENDS", `<div class="sf-center">${icon("lock", 36)}<strong>Uploads paused</strong><span>Waiting for the server to hide<br>your last shared scorecard.</span>${btn("share", "Retry turning off", "sf-go")}</div>`, "Retry when connected", "@" + s.me);
   if (!s.data.sharing) return screen("FRIENDS", `<div class="sf-center">${icon("lock", 36)}<strong>Sharing is off</strong><span>Friends can't see your pets,<br>and you won't see theirs.<br>Your pets still work as usual.</span>${btn("share", "Turn sharing on", "sf-go")}</div>`, "Share to see friends", "@" + s.me);

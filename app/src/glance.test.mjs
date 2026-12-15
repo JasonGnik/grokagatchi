@@ -5,7 +5,8 @@ import { glanceCast } from "../scripts/glance-cast.mjs";
 
 const vite = await createServer({ configFile: false, server: { middlewareMode: true, ws: false, watch: null } });
 after(() => vite.close());
-const { glance, normalizeFeed, homeBots } = await vite.ssrLoadModule("/src/glance.ts");
+const { glance, normalizeFeed } = await vite.ssrLoadModule("/src/glance.ts");
+const { splitBots } = await vite.ssrLoadModule("/src/model.ts");
 const { deviceView, controlContext } = await vite.ssrLoadModule("/src/view.ts");
 const { device, applyControl } = await vite.ssrLoadModule("/src/machine.ts");
 const now = Date.UTC(2026, 1, 1);
@@ -64,31 +65,27 @@ test("Home pages and Enter use the same ordering and never open a log", () => {
   const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
   const press = key => { input.device = applyControl(input.device, key, controlContext(snap, input)).device; };
   const html = () => Object.values(deviceView(snap, input).sections).join("");
-  assert.deepEqual(homeBots(snap.summary).rows.map(row => row.run.id),
-    ["recipe", "pet", "garden", "invoice", "trip", "tax", "gift", "sync"]);
-  assert.equal(html().match(/class="pips"/g).length, 1);
-  assert.doesNotMatch(html(), /About halfway|Button too small|Started 4 helpers|class="lg"/);
-  press("down"); press("open"); press("open");
+  assert.deepEqual(controlContext(snap, input).ids, ["recipe", "tax", "invoice", "garden", "trip", "pet"]);
+  assert.match(html(), /2 ses · 2 sub/);
+  assert.doesNotMatch(html(), /About halfway|Button too small|Started 4 helpers|class="lg"|goal|sentence|progress|Gift Shop|Notes Sync/);
+  press("down"); press("right"); press("right"); press("open"); press("open");
   assert.match(html(), /Found 3 broken buttons/);
   assert.match(html(), /About halfway/);
   assert.match(html(), /Button too small/);
-  press("home"); press("page");
-  assert.match(html(), /Finished: Gift notes/);
-  assert.doesNotMatch(html(), /pips|may be stuck|Save failed/);
-  press("down"); press("open"); press("open");
+  press("home"); press("right"); press("open"); press("open");
   assert.match(html(), /Last update 27 min ago/);
   assert.match(html(), /No news. It may be stuck./);
 });
 
-test("one bar per sheet, with the actual count for every checklist", () => {
-  const agents = Array.from({ length: 5 }, (_, i) => ({ ...run("pet"), id: "pet-" + i, bot: "Shop " + i }));
+test("nine tiles per sheet, with a live count for every bot", () => {
+  const agents = Array.from({ length: 10 }, (_, i) => ({ ...run("pet"), id: "pet-" + i, bot: "Shop " + i }));
   const feed = { summary: { agents } };
   const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
-  for (const count of [4, 1]) {
+  for (const count of [9, 1]) {
     const rows = Object.entries(deviceView(feed, input).sections).filter(([key]) => key.startsWith("tile-")).map(([, row]) => row);
     assert.equal(rows.length, count);
-    assert.equal(rows.filter(row => row.includes('class="pips"')).length, 1);
-    for (const row of rows) assert.match(row, /3 of 6/);
+    assert.ok(rows.every(row => !row.includes('class="pips"')));
+    for (const row of rows) assert.match(row, /1 ses · 0 sub/);
     input.device = applyControl(input.device, "page", controlContext(feed, input)).device;
   }
   assert.equal(input.device.page, "sleeping");
@@ -100,7 +97,7 @@ test("recent outcomes alone leave Home empty and both bots in Sleeping", () => {
   const { sections } = deviceView(feed, input);
   assert.match(sections.scene, /No bots working right now/);
   assert.match(sections.scene, /2 sleeping/);
-  assert.match(sections.scene, /Last: Gift Shop, 12 min ago/);
+  assert.doesNotMatch(sections.scene, /Last:|Gift Shop/);
   assert.doesNotMatch(Object.values(sections).join(""), /class="vtl|Finished:|Gift notes|Stopped|Save failed/);
   const ctx = controlContext(feed, input);
   assert.deepEqual(ctx.ids, []);
@@ -109,20 +106,20 @@ test("recent outcomes alone leave Home empty and both bots in Sleeping", () => {
   assert.deepEqual(controlContext(feed, input).ids, ["gift", "sync"]);
 });
 
-test("older work stays ahead of a more recent finish on Home", () => {
+test("a recent finish stays off Home while another bot works", () => {
   const feed = { summary: { ...snap.summary, agents: [run("gift"), run("tax")] } };
   const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
-  assert.deepEqual(controlContext(feed, input).ids, ["tax", "gift"]);
+  assert.deepEqual(controlContext(feed, input).ids, ["tax"]);
   const html = Object.values(deviceView(feed, input).sections).join("");
-  assert.equal(html.match(/class="vtl /g).length, 2);
-  assert.match(html, /Looking up local taxes.*Finished: Gift notes/s);
+  assert.equal(html.match(/class="vtl\b/g).length, 1);
+  assert.doesNotMatch(html, /Looking up local taxes|Gift notes/);
 });
 
 for (const [id, index, status, age] of [
-  ["gift", 6, /Finished: Gift notes now show on receipts/, /Done 12 min ago/],
-  ["sync", 7, /Stopped/, /Ran 22 min/],
+  ["gift", 0, /Finished: Gift notes now show on receipts/, /Done 12 min ago/],
+  ["sync", 1, /Stopped/, /Ran 22 min/],
 ]) {
-  test(id + " opens selected on Live, with detail, History and a return to the same Home row", () => {
+  test(id + " opens from Sleeping in History and returns from detail", () => {
     const older = { ...run(id), id: "older", started_at: new Date(now - 3600000).toISOString(),
       ended_at: new Date(now - 3000000).toISOString() };
     const feed = { summary: { ...snap.summary, agents: [...snap.summary.agents, older] } };
@@ -131,37 +128,35 @@ for (const [id, index, status, age] of [
     const press = key => { input.device = applyControl(input.device, key, ctx()).device; };
     const view = () => deviceView(feed, input).sections;
     press("page");
-    for (let i = 4; i < index; i++) press("down");
+    for (let i = 0; i < index; i++) press("down");
     press("open");
-    assert.equal(input.device.panel, undefined);
-    assert.deepEqual(ctx().rows, [id]);
-    assert.match(view().foot, /NEXT: history/);
-    assert.match(view().head, /0 live/);
+    assert.equal(input.device.panel, "history");
+    assert.deepEqual(ctx().rows, [id, "older"]);
+    assert.match(view().foot, /NEXT: live/);
     assert.match(view().body, /class="ag-row sel"/);
     assert.match(view().body, status);
     press("open");
     assert.equal(input.device.panel, "agent");
     assert.equal(input.device.selected, id);
     assert.match(view().body, age);
-    press("back"); press("page");
+    press("back");
     assert.equal(input.device.panel, "history");
     assert.deepEqual(ctx().rows, [id, "older"]);
     assert.match(view().body, status);
-    assert.match(view().foot, /NEXT: live/);
-    press("back");
-    assert.deepEqual(ctx().rows, [id]);
     press("back");
     assert.equal(input.device.index, index);
     assert.equal(input.device.drill, null);
   });
 }
 
-test("a waiting session takes priority inside its bot and Home escapes plain text", () => {
+test("a waiting session takes priority and its goal is escaped on Bot", () => {
   const waiting = { ...run("recipe"), bot: "Garden Planner", goal: "Fix <checkout> & receipts", state: "idle" };
   const feed = { summary: { agents: [run("garden"), waiting, run("pet")] } };
   const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
   assert.equal(controlContext(feed, input).ids[0], "recipe");
-  const html = firstRow(deviceView(feed, input));
+  assert.doesNotMatch(firstRow(deviceView(feed, input)), /checkout|WAITING FOR YOU/);
+  input.device = applyControl(input.device, "open", controlContext(feed, input)).device;
+  const html = deviceView(feed, input).sections.body;
   assert.match(html, /Fix &#60;checkout&#62; &#38; receipts/);
   assert.match(html, /WAITING FOR YOU/);
   assert.doesNotMatch(html, /<checkout>|pips/);
@@ -193,17 +188,10 @@ test("large lists disclose omitted marks while keeping exact counts and the curr
   }
 });
 
-test("Home advances the refresh deadline without replacing unchanged tile markup", () => {
-  const home = time => {
-    const agent = { ...run("garden"), note: { text: "Checking the form", at_ms: time - 10000 } };
-    const feed = { summary: { ...snap.summary, agents: [agent] } };
-    return deviceView(feed, { now: time, device: device(), appearance: { characters: {} }, acked: new Set() });
-  };
-  const before = home(now);
-  const after = home(now + 3000);
-  assert.equal(before.refreshAt, now + 50000);
-  assert.equal(after.refreshAt, now + 53000);
-  assert.equal(after.sections["tile-garden"], before.sections["tile-garden"]);
+test("new notes leave the Home tile unchanged", () => {
+  const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
+  const tile = text => firstRow(deviceView({ summary: { agents: [{ ...project, note: { text, at_ms: now } }] } }, input));
+  assert.equal(tile("Started"), tile("Testing"));
 });
 
 test("the quiet feed refresh follows the note clock across a minute boundary", () => {
@@ -213,28 +201,28 @@ test("the quiet feed refresh follows the note clock across a minute boundary", (
   assert.equal(glance(agent, before.refreshAt).kind, "aging");
 });
 
-test("recent local outcomes sleep at 24 hours and ages use whole days", () => {
+test("recent local outcomes stay asleep and ages use whole days", () => {
   const gift = run("gift");
   const feed = { summary: { ...snap.summary, agents: [gift, run("sync"), project] } };
   const day = 86400000;
   const ended = Date.parse(gift.ended_at);
-  assert.deepEqual(homeBots(feed.summary, ended + day - 1).rows.map(row => row.run.id), ["trip", "gift"]);
-  assert.deepEqual(homeBots(feed.summary, ended + day).rows.map(row => row.run.id), ["trip"]);
+  assert.deepEqual(splitBots(feed.summary, ended + day - 1).awake.map(bot => bot.bot), ["Trip Planner"]);
+  assert.deepEqual(splitBots(feed.summary, ended + day).awake.map(bot => bot.bot), ["Trip Planner"]);
   assert.equal(glance(gift, ended + day).age, "Done 1 day ago");
 });
 
-test("empty Home names the last bot and age without any bot output", () => {
+test("empty Home omits the last bot, age and output", () => {
   const agents = [run("gift"), run("sync")].map(agent => ({
     ...agent, note: { text: "Private note " + agent.id, at_ms: agent.last_activity_ms },
   }));
   const feed = { summary: { ...snap.summary, agents } };
   const input = { now: now + 10 * 86400000, device: device(), appearance: { characters: {} }, acked: new Set() };
-  const home = homeBots(feed.summary, input.now);
-  assert.equal(home.rows.length, 0);
+  const home = splitBots(feed.summary, input.now);
+  assert.equal(home.awake.length, 0);
   assert.equal(home.asleep.length, 2);
   const { sections } = deviceView(feed, input);
   assert.match(sections.scene, /No bots working right now/);
-  assert.match(sections.scene, /Last: Gift Shop, 10d ago/);
+  assert.doesNotMatch(sections.scene, /Last:|Gift Shop|10d ago/);
   assert.doesNotMatch(Object.values(sections).join(""), /Finished:|Gift notes|Private note|Save failed|Done 10 days ago/);
   const ctx = controlContext(feed, input);
   assert.deepEqual(ctx.ids, []);
@@ -246,20 +234,21 @@ test("live cloud work stays grouped while completed cloud and old local runs sle
   const cloud = { ...project, source: "cloud", bot: "Cloud", last_activity_ms: now - 2 * 86400000 };
   const agents = [cloud, { ...cloud, id: "other" }, { ...run("gift"), source: "cloud" },
     { ...run("sync"), ended_at: new Date(now - 86400000).toISOString() }];
-  const { rows, asleep } = homeBots({ agents }, now);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].bot.live.sessions.length, 2);
+  const { awake, asleep } = splitBots({ agents }, now);
+  assert.equal(awake.length, 1);
+  assert.equal(awake[0].live.sessions.length, 2);
   assert.deepEqual(asleep.map(bot => bot.bot).sort(), ["Gift Shop", "Notes Sync"]);
 });
 
-test("an ended error keeps its reason and shows the actual run time on Home", () => {
+test("an ended error keeps its reason and run time off Home", () => {
   const mail = { ...project, bot: "Mail Client", display_label: "Mail Client", state: "error", liveness: "inactive",
     started_at: new Date(now - 31 * 60000).toISOString(), ended_at: new Date(now - 30 * 60000).toISOString(),
     last_activity_ms: now - 30 * 60000, reason_plain: "Login failed on the CRM" };
   const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
   const feed = { summary: { agents: [mail] } };
   const row = firstRow(deviceView(feed, input));
-  assert.match(row, /Working on Mail Client.*Login failed on the CRM.*30m.*Ran 1 min/s);
+  assert.match(row, /Mail Client/);
+  assert.doesNotMatch(row, /Login failed|Ran 1 min/);
   input.device = applyControl(input.device, "open", controlContext(feed, input)).device;
   input.device = applyControl(input.device, "page", controlContext(feed, input)).device;
   assert.match(deviceView(feed, input).sections.body, /Login failed on the CRM/);

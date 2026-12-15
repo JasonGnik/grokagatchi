@@ -322,6 +322,7 @@ fn map_task(task: &Value, req: &SnapshotRequest) -> Option<Agent> {
         source: SessionOrigin::Cloud,
         color: None,
         server: None,
+        origin_key: None,
         bot: repo.clone(),
         nickname: title.clone(),
         worktree: Some(repo),

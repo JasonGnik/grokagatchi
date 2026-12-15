@@ -1035,6 +1035,7 @@ fn map_one(
         source: SessionOrigin::Cloud,
         color: None,
         server: None,
+        origin_key: None,
         bot: repo.clone().unwrap_or_else(|| "grokagatchi".to_string()),
         nickname: cloud_task_title(item.name.as_deref(), goal.as_deref()),
         worktree: repo,

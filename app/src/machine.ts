@@ -1,11 +1,11 @@
 // One table drives the three buttons, the keys, and the footer line.
 // BACK goes up one level and is disabled on Main. HOME always opens Main.
 // NEXT PAGE cycles Main, Sleeping, Friends, and Settings, and turns a
-// multi-page list or log first. Arrows move the selection. Enter, Space,
+// multi-page grid or log first. Arrows move the selection. Enter, Space,
 // and a click open or change it. Esc and Backspace are BACK.
 // Cmd+Plus, Cmd+Minus, and Cmd+0 resize. The footer is one line about the selection.
 
-import { PAGE_SIZE, pageCount, sheetOf } from "./layout";
+import { gridFor, pageCount, sheetOf } from "./layout";
 
 export const PAGE_ORDER = ["main", "sleeping", "friends", "settings"] as const;
 export type Page = (typeof PAGE_ORDER)[number];
@@ -236,7 +236,7 @@ function turn(device: Device, ctx: ActionContext): Step {
     const pages = pageCount(count);
     const sheet = sheetOf(device.index, count);
     if (sheet < pages - 1) {
-      return done({ ...device, index: (sheet + 1) * PAGE_SIZE });
+      return done({ ...device, index: (sheet + 1) * gridFor(count).pageSize });
     }
   }
   return go(nextAppPage(device.page));
@@ -294,8 +294,9 @@ function move(device: Device, control: "left" | "right" | "up" | "down", ctx: Ac
     return done({ ...device, index: slide(device.index, ctx.ids.length, control === "down" ? 1 : -1) });
   }
   if (device.page !== "main") return noop(device);
-  const dir = control === "left" || control === "up" ? -1 : 1;
-  return done({ ...device, index: slide(device.index, ctx.ids.length, dir) });
+  const dx = control === "left" ? -1 : control === "right" ? 1 : 0;
+  const dy = control === "up" ? -1 : control === "down" ? 1 : 0;
+  return done(moveMain(device, ctx, dx, dy));
 }
 
 function moveSettings(device: Device, control: "left" | "right" | "up" | "down", ctx: ActionContext): Step {
@@ -310,6 +311,36 @@ function stepActivity(device: Device, dir: 1 | -1, pages: number): Device {
   const next = device.logPage + dir;
   if (next < 0 || next >= pages) return device;
   return { ...device, logPage: next };
+}
+
+/** The tile you land on by moving one cell. Edges stay put. A stack of three treats the last tile as a full row. */
+export function cellAt(index: number, columns: number, dx: number, dy: number, count: number): number {
+  if (count <= 1 || columns <= 0) return Math.max(0, index);
+  if (count === 3 && columns === 2) {
+    if (index >= 2) return dy < 0 ? 0 : 2;
+    if (dy > 0) return 2;
+    return Math.max(0, Math.min(1, index + dx));
+  }
+  const col = index % columns;
+  const row = Math.floor(index / columns);
+  const nextCol = col + dx;
+  const nextRow = row + dy;
+  if (nextCol < 0 || nextCol >= columns || nextRow < 0) return index;
+  const next = nextRow * columns + nextCol;
+  if (next >= count) return index;
+  return next;
+}
+
+function moveMain(device: Device, ctx: ActionContext, dx: number, dy: number): Device {
+  const count = ctx.ids.length;
+  const grid = gridFor(count);
+  if (count >= 10) {
+    const start = sheetOf(device.index, count) * grid.pageSize;
+    const visible = Math.min(grid.pageSize, count - start);
+    const local = cellAt(device.index - start, grid.columns, dx, dy, visible);
+    return { ...device, index: start + local };
+  }
+  return { ...device, index: cellAt(device.index, grid.columns, dx, dy, count) };
 }
 
 function openBot(device: Device, id: string, index: number, bot: string, history: boolean): Device {
@@ -329,5 +360,5 @@ export function turnSheet(device: Device, dir: 1 | -1, count: number): Device {
   const pages = pageCount(count);
   if (pages === 1) return device;
   const sheet = wrap(sheetOf(device.index, count) + dir, pages);
-  return { ...device, index: sheet * PAGE_SIZE, drill: null };
+  return { ...device, index: sheet * gridFor(count).pageSize, drill: null };
 }

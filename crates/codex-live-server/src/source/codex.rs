@@ -391,7 +391,7 @@ fn to_agent(
     assignment: Option<&String>,
 ) -> Agent {
     let row = c.row;
-    let names = bots.resolve_with_origin(&row.cwd, workspace, row.origin_slug.as_deref());
+    let names = bots.resolve_with_origin(&row.cwd, workspace, row.origin_key.as_deref());
     let quiet_secs = (req.now_ms - c.last_activity_ms).max(0) / 1000;
     let last_event = c.rollout.as_ref().map_or(LastEvent::None, |r| r.last_event);
     let state = turn_state(
@@ -464,6 +464,7 @@ fn to_agent(
         source: SessionOrigin::Cli,
         color: names.color,
         server: None,
+        origin_key: names.origin_key,
         bot: names.bot,
         nickname,
         state,

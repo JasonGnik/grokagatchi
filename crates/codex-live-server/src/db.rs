@@ -55,7 +55,7 @@ pub struct ThreadRow {
     pub agent_nickname: Option<String>,
     pub agent_path: Option<String>,
     pub is_subagent: bool,
-    pub origin_slug: Option<String>,
+    pub origin_key: Option<String>,
     pub git_branch: Option<String>,
     pub archived: bool,
     pub spawn: Option<SpawnInfo>,
@@ -279,11 +279,11 @@ fn query(conn: &Connection) -> Result<DbSnapshot, DbError> {
                     .get::<_, Option<i64>>("updated_at_ms")?
                     .unwrap_or(updated_s * 1000),
                 cwd: r.get::<_, Option<String>>("cwd")?.unwrap_or_default(),
-                origin_slug: r
+                origin_key: r
                     .get_ref("git_origin_url")?
                     .as_str()
                     .ok()
-                    .and_then(crate::naming::remote_slug),
+                    .and_then(crate::naming::normalized_origin),
                 model: r.get("model")?,
                 reasoning_effort: r.get("reasoning_effort")?,
                 tokens_used: r.get::<_, Option<i64>>("tokens_used")?.unwrap_or(0).max(0) as u64,

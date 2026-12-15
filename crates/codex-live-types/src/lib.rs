@@ -282,6 +282,9 @@ pub struct Agent {
     /// more than one server. A single server leaves it unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// Local grouping identity, discarded before publishing the summary.
+    #[serde(skip)]
+    pub origin_key: Option<String>,
     /// Display name derived from the first folder under WORKSPACE.
     pub bot: String,
     /// Sub-agent nickname (e.g. "Epicurus"); null for top-level sessions.

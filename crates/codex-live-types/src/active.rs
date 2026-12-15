@@ -60,6 +60,7 @@ mod tests {
             source: SessionOrigin::Cli,
             color: None,
             server: None,
+            origin_key: None,
             bot: "Api Server".into(),
             nickname: None,
             state: AgentState::Done,
