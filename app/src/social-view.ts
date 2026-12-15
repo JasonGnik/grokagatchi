@@ -99,7 +99,7 @@ export function socialView(s: Social, signingIn: boolean) {
     <button class="sf-login" data-act="open">Sign in</button></div>`, "Enter: sign in");
   if (!s.me) return screen("SIGN IN", `<div class="sf-center">
     <div class="sf-line sf-identity">${sprite("dyson", 32)} <span class="sf-avatar">@?</span></div>
-    <span>Friends see your GitHub handle.<br>Email is used for sign-in.</span>
+    <span>Friends see your handle.<br>Email is used for sign-in.</span>
     <button class="sf-login" data-social="login" aria-label="Sign in with GitHub">${icon("github", 16)}<span class="one">Sign in with GitHub</span></button>
     <strong>PUBLIC ACTIVITY</strong><span>Public PR and commit counts.<br>No repo permissions requested.</span></div>`, "Sign in to connect", "GitHub");
   if (s.stopping) return screen("FRIENDS", `<div class="sf-center">${icon("lock", 36)}<strong>Uploads paused</strong><span>Waiting for the server to hide<br>your last shared scorecard.</span>${btn("share", "Retry turning off", "sf-go")}</div>`, "Retry when connected", "@" + s.me);
