@@ -9,9 +9,9 @@ import { Social } from "./social";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { applyChrome, type WindowState } from "./chrome";
-import { SCALE_MIN, SCALE_MAX, applyControl, canGoBack, controlFor, device as fresh, jumpPage, selectRow, stepScale, turnLog, turnSheet, type Control, type Device } from "./machine";
+import { PAGE_ORDER, SCALE_MIN, SCALE_MAX, applyControl, canGoBack, controlFor, device as fresh, jumpPage, selectRow, stepScale, turnLog, turnSheet, type Control, type Device } from "./machine";
 import { demoSnapshot } from "./demo";
-import { connection, duration, splitBots, type Config, type FeedSnapshot } from "./model";
+import { connection, duration, limits, splitBots, type Config, type FeedSnapshot } from "./model";
 import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
 import { updateHeader, advancedHtml, notification, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
 
@@ -104,7 +104,7 @@ function patch(mode: string, sections: Record<string, string>) {
   }
 }
 
-function screen(): ScreenInput {
+function screen(now = Date.now()): ScreenInput {
   return {
     device: ui,
     social,
@@ -113,16 +113,21 @@ function screen(): ScreenInput {
     servers: config.servers,
     settingsError,
     acked,
-    now: Date.now(),
+    now,
     wide: chrome.placement === "expanded" && chrome.screen,
     scale: chrome.placement === "expanded" && chrome.screen ? chrome.screen_scale : chrome.scale,
   };
 }
 
+let nextReset = Infinity;
+
 function render() {
   syncPause();
   if (!snap?.demo && snap?.status === "live") testResult = "";
-  paintCharm(snap, appearance.characters);
+  const now = Date.now();
+  const readings = snap?.summary ? limits(snap.summary, now) : [];
+  nextReset = Math.min(...readings.map(row => row.resetsAtMs ?? Infinity));
+  paintCharm(snap, appearance.characters, now);
   paintAdvanced();
   if (!ticking() || !snap) return;
   if (configReady && connection(config) === "setup") {
@@ -130,9 +135,6 @@ function render() {
     syncButtons();
     if (document.body.dataset.surface === "screen") void fit();
     return;
-  }
-  if (ui.page === "log" && snap.summary && !snap.summary.agents.some(a => a.id === ui.log)) {
-    ui = { ...ui, log: snap.summary.agents[0]?.id ?? null, logPage: 0 };
   }
   if (ui.drill && snap.summary) {
     if (!snap.summary.agents.some(a => a.bot === ui.bot && !a.parent_id)) ui = fresh();
@@ -153,7 +155,7 @@ function render() {
   const offline = snap.status === "offline" || !snap.summary;
   if (offline && !social?.received && ui.page !== "settings" && ui.page !== "friends") patch("v empty", offlineView(snap, stalled && snap.status !== "offline", config.mode === "local"));
   else {
-    const view = deviceView(snap, screen());
+    const view = deviceView(snap, screen(now));
     patch(view.mode, view.sections);
     if (social?.mode.page === "add") {
       const field = root.querySelector<HTMLInputElement>(".sf-input");
@@ -456,8 +458,9 @@ document.addEventListener("click", async (event) => {
     return;
   }
   const dot = target.closest<HTMLElement>("[data-dot]")?.dataset.dot;
-  if (dot === "main" || dot === "sleeping" || (social && dot === "log") || dot === "friends" || dot === "settings") {
-    ui = jumpPage(dot);
+  const page = PAGE_ORDER.find(item => item === dot);
+  if (page) {
+    ui = jumpPage(page);
     social?.list();
     settingsError = "";
     render();
@@ -913,6 +916,8 @@ async function start() {
   await fit();
   let minute = Math.floor(Date.now() / 60_000);
   window.setInterval(() => {
+    // The charm also needs to expire on a quiet feed while the LCD is paused.
+    if (Date.now() >= nextReset) return render();
     if (!ticking()) return;
     if (config.mode === "demo") {
       snap = demoSnapshot(demoStart, Date.now());

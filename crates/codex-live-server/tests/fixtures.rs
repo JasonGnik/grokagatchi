@@ -3,6 +3,7 @@ use axum::http::Request;
 use clap::Parser;
 use codex_live_server::api::{router, AppState};
 use codex_live_server::config::Config;
+use codex_live_server::events::{ChangeTracker, FeedEvent};
 use codex_live_server::source::codex::CodexSource;
 use codex_live_server::source::{SessionSource, SnapshotRequest};
 use codex_live_server::summary::build_summary;
@@ -109,8 +110,8 @@ fn fixtures_summary_counts_and_rate_limits() {
     assert_eq!(s.counts.by_state.done, 12);
     assert_eq!(s.weekly_limit_percent, Some(94.0));
     let reset = s.weekly_reset_at.as_ref().unwrap();
-    assert_eq!(reset.epoch, 1_796_895_398);
-    assert_eq!(reset.iso, "2026-12-10T09:36:38Z");
+    assert_eq!(reset.epoch, 4_070_908_800);
+    assert_eq!(reset.iso, "2099-01-01T00:00:00Z");
     let rl = s
         .rate_limits
         .iter()
@@ -214,6 +215,71 @@ fn write_event(sessions: &Path, name: &str, payload: serde_json::Value) {
         "timestamp": "2026-12-04T21:48:00.000Z", "type": "event_msg", "payload": payload
     });
     fs::write(sessions.join(name), format!("{event}\n")).unwrap();
+}
+
+#[test]
+fn newest_rollout_wins_even_when_its_windows_expire() {
+    let sessions = tempfile::tempdir().unwrap();
+    let proc = empty_proc();
+    let reset = NOW_MS / 1000;
+    let event = |used, epoch| {
+        serde_json::json!({
+            "type": "token_count", "rate_limits": {
+                "primary": {"window_minutes": 10080, "used_percent": used, "resets_at": epoch},
+                "secondary": {"window_minutes": 300, "used_percent": 12, "resets_at": reset - 1}
+            }
+        })
+    };
+    let older = "rollout-2026-12-04T14-02-01-01a242a6-3db3-7423-a843-bb93a871a56f.jsonl";
+    write_event(sessions.path(), older, event(20, reset + 3600));
+    let snapshot = |now_ms| {
+        let src = source(Some(proc.path().into()), Some(sessions.path().into()));
+        build_summary(
+            &[Box::new(src)],
+            &SnapshotRequest {
+                now_ms,
+                ..request()
+            },
+            &codex_live_server::naming::BotMap::defaults(),
+        )
+    };
+    assert_eq!(snapshot(NOW_MS).weekly_limit_percent, Some(20.0));
+    let latest = serde_json::json!({
+        "timestamp": "2026-12-04T21:49:00.000Z", "type": "event_msg", "payload": event(40, reset)
+    });
+    fs::write(
+        sessions
+            .path()
+            .join(format!("rollout-2026-12-04T15-41-43-{PARENT}.jsonl")),
+        format!("{latest}\n"),
+    )
+    .unwrap();
+    let live = snapshot(NOW_MS - 1);
+    assert_eq!(live.weekly_limit_percent, Some(40.0));
+    assert_eq!(live.weekly_reset_at.as_ref().unwrap().epoch, reset);
+    assert!(live.rate_limits[0].five_hour.is_none());
+    let mut tracker = ChangeTracker::new(true);
+    assert!(matches!(tracker.observe(live), Some(FeedEvent::Summary(_))));
+    for now in [NOW_MS, NOW_MS + 1] {
+        let expired = snapshot(now);
+        assert_eq!(expired.weekly_limit_percent, None);
+        assert_eq!(expired.weekly_reset_at, None);
+        let row = &expired.rate_limits[0];
+        assert_eq!(row.provider, codex_live_types::Provider::Codex);
+        assert_eq!(row.observed_at, "2026-12-04T21:49:00.000Z");
+        assert!(row.weekly.is_none());
+        let change = tracker.observe(expired);
+        if now == NOW_MS {
+            let Some(FeedEvent::Delta(delta)) = change else {
+                panic!("expected an expiry delta");
+            };
+            assert!(delta.weekly_limit_percent.is_none());
+            assert!(delta.weekly_reset_at.is_none());
+            assert!(delta.rate_limits[0].weekly.is_none());
+        } else {
+            assert!(change.is_none());
+        }
+    }
 }
 
 #[test]

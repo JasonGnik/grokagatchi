@@ -5,7 +5,7 @@ import { createServer } from "vite";
 // Load the same TS, JSON and SVG imports as the webview without opening a port.
 const vite = await createServer({ configFile: false, server: { middlewareMode: true, ws: false, watch: null } });
 after(() => vite.close());
-const { bots, preview } = await vite.ssrLoadModule("/src/model.ts");
+const { bots, preview, limits, providerUsage } = await vite.ssrLoadModule("/src/model.ts");
 const { busiest } = await vite.ssrLoadModule("/src/shell.ts");
 const { device } = await vite.ssrLoadModule("/src/machine.ts");
 const { deviceView, notification } = await vite.ssrLoadModule("/src/view.ts");
@@ -94,4 +94,77 @@ test("local errors and update choices fit the existing screen roles", async () =
   assert.doesNotMatch(body, /Tailscale/);
   assert.match(updateHeader("1.2.3", false), /1\.2\.3.*Yes.*Later/);
   assert.doesNotMatch(updateHeader("1.2.3", true), /button/);
+});
+
+for (const enabled of [false, true]) {
+  test(`NEXT cycles only Home pages with Friends enabled=${enabled}`, async t => {
+    const build = await createServer({
+      configFile: false,
+      define: { "import.meta.env.VITE_FRIENDS_ENABLED": JSON.stringify(String(enabled)) },
+      server: { middlewareMode: true, ws: false, watch: null },
+    });
+    t.after(() => build.close());
+    assert.equal((await build.ssrLoadModule("/src/friends.ts")).FRIENDS_ENABLED, enabled);
+    const { PAGE_ORDER, applyControl, device } = await build.ssrLoadModule("/src/machine.ts");
+    const { controlContext, deviceView } = await build.ssrLoadModule("/src/view.ts");
+    const pages = ["main", "sleeping", "friends", "settings"];
+    assert.deepEqual(PAGE_ORDER, pages);
+    const agents = [run("done"), run("done", "Beta Bot")];
+    agents[0].recent_log = [{ kind: "run", text: "fixture check", ts: new Date(now).toISOString() }];
+    const snap = { summary: { agents, counts: { threads_total: 2, live: 0 } } };
+    const screen = { ...input, device: device() };
+    const press = key => {
+      screen.device = applyControl(screen.device, key, controlContext(snap, screen)).device;
+    };
+    const home = deviceView(snap, screen);
+    assert.match(home.sections.scene, /No bots working/);
+    assert.deepEqual(deviceView(snap, { ...screen, device: { ...device(), page: "log", log: agents[0].id } }), home);
+    for (const page of [...pages, "main"]) {
+      assert.equal(screen.device.page, page);
+      assert.equal(screen.device.log, null);
+      const view = deviceView(snap, screen);
+      assert.doesNotMatch(view.mode, /vlog/);
+      assert.doesNotMatch(Object.values(view.sections).join(""), /fixture check|>LOG</);
+      press("page");
+    }
+    press("open"); // Sleeping bot
+    press("open"); // Session
+    press("open"); // Activity
+    assert.equal(screen.device.log, agents[0].id);
+    assert.match(deviceView(snap, screen).sections.body, /fixture check/);
+    press("back");
+    assert.equal(screen.device.log, null);
+  });
+}
+
+test("Codex ring, tooltip and charm expire together at the weekly reset", () => {
+  const reset = { epoch: now / 1000 };
+  const row = {
+    provider: "codex", observed_at: "2025-12-31T23:30:00Z",
+    weekly: { used_percent: 37, resets_at: reset },
+  };
+  const summary = { agents: [run("working")], rate_limits: [row], weekly_limit_percent: 37, weekly_reset_at: reset };
+  const snap = { summary };
+  const head = now => deviceView(snap, { ...input, now }).sections.head;
+  assert.equal(limits(summary, now - 1)[0].percent, 37);
+  assert.equal(providerUsage(summary, now - 1)[0].state, "live");
+  assert.equal(busiest(snap, {}, now - 1).left, 63);
+  assert.match(head(now - 1), /class="u-ring"/);
+  assert.match(head(now - 1), /Codex - 63% left this week\nresets Wed 18:00 CT\nlast reading Wed 17:30 CT/);
+  const older = { ...row, observed_at: "2025-12-31T22:00:00Z", weekly: { used_percent: 10 } };
+  for (const rows of [[row], [row, older], [older, { ...row, weekly: null }]]) {
+    summary.rate_limits = rows;
+    assert.equal(limits(summary, now)[0].percent, null);
+    assert.equal(providerUsage(summary, now)[0].state, "reset");
+    assert.equal(busiest(snap, {}, now).left, null);
+    assert.doesNotMatch(head(now), /u-ring|% left/);
+    assert.match(head(now), /Codex - usage reset, no new reading yet\nlast reading Wed 17:30 CT/);
+  }
+  summary.rate_limits = [];
+  assert.equal(busiest(snap, {}, now - 1).left, 63);
+  assert.equal(busiest(snap, {}, now).left, null);
+  summary.weekly_limit_percent = null;
+  summary.weekly_reset_at = null;
+  assert.equal(providerUsage(summary, now)[0].state, "none");
+  assert.match(head(now), /Codex - No limit reported/);
 });

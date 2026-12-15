@@ -328,6 +328,28 @@ pub struct RateLimits {
     pub credits: Option<Credits>,
 }
 
+impl Timestamp {
+    fn has_elapsed(&self, now_ms: i64) -> bool {
+        self.epoch <= now_ms.div_euclid(1000)
+    }
+}
+
+impl RateLimits {
+    /// Keep the observation even when both windows have elapsed.
+    pub fn current_at(mut self, now_ms: i64) -> Self {
+        for window in [&mut self.weekly, &mut self.five_hour] {
+            if window
+                .as_ref()
+                .and_then(|w| w.resets_at.as_ref())
+                .is_some_and(|reset| reset.has_elapsed(now_ms))
+            {
+                *window = None;
+            }
+        }
+        self
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StateCounts {
     pub working: u32,

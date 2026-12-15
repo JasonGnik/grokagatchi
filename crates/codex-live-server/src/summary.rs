@@ -81,7 +81,6 @@ pub fn build_summary(
     let mut agents = Vec::new();
     let mut processes = Vec::new();
     let mut statuses = Vec::new();
-    let mut rate = None;
     let mut threads_total = 0;
 
     let mut limits = Vec::new();
@@ -97,10 +96,6 @@ pub fn build_summary(
         if let Some((at, limit)) = snap.rate_limits {
             limits.push((at, limit));
         }
-    }
-    limits.sort_by_key(|a| std::cmp::Reverse(a.0));
-    if let Some((at, limit)) = limits.first() {
-        rate = Some((*at, limit.clone()));
     }
     agents.retain(|a| a.source == SessionOrigin::Cloud || !scratch(&a.cwd));
     let ids: HashSet<_> = agents.iter().map(|a| a.id.clone()).collect();
@@ -138,15 +133,19 @@ pub fn build_summary(
 
     let (counts, bots) = fill_counts(&agents, threads_total);
 
-    let mut rate_limits: Vec<_> = limits.into_iter().map(|(_, limit)| limit).collect();
+    limits.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let mut rate_limits: Vec<_> = limits
+        .into_iter()
+        .map(|(_, limit)| limit.current_at(req.now_ms))
+        .collect();
+    let weekly = rate_limits.first().and_then(|r| r.weekly.clone());
     rate_limits.sort_by_key(|limit| limit.provider as u8);
-    let weekly = rate.as_ref().and_then(|(_, r)| r.weekly.as_ref());
     Summary {
         schema_version: SCHEMA_VERSION,
         updated_at: iso_from_ms(req.now_ms),
         updated_at_ms: req.now_ms,
-        weekly_limit_percent: weekly.map(|w| w.used_percent),
-        weekly_reset_at: weekly.and_then(|w| w.resets_at.clone()),
+        weekly_limit_percent: weekly.as_ref().map(|w| w.used_percent),
+        weekly_reset_at: weekly.and_then(|w| w.resets_at),
         rate_limits,
         counts,
         bots,

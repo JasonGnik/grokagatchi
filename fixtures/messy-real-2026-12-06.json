@@ -4,8 +4,8 @@
   "updated_at_ms": 1796584012656,
   "weekly_limit_percent": 99,
   "weekly_reset_at": {
-    "epoch": 1796895398,
-    "iso": "2026-12-10T09:36:38Z"
+    "epoch": 4070908800,
+    "iso": "2099-01-01T00:00:00Z"
   },
   "rate_limits": [
     {
@@ -16,8 +16,8 @@
         "used_percent": 99,
         "window_minutes": 10080,
         "resets_at": {
-          "epoch": 1796895398,
-          "iso": "2026-12-10T09:36:38Z"
+          "epoch": 4070908800,
+          "iso": "2099-01-01T00:00:00Z"
         }
       },
       "five_hour": null,

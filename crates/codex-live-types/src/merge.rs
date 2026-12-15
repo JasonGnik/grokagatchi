@@ -1,10 +1,10 @@
 //! Merge summaries from more than one codex-live server into the one tree the popup draws.
 //!
-//! Parsers never do this. A single server's summary is returned unchanged, so agent ids stay
-//! the ones `GET /summary` published. Two or more servers get a host label on each agent and
+//! Parsers never do this. A single server keeps its original agent ids, matching
+//! `GET /summary`. Two or more servers get a host label on each agent and
 //! ids namespaced with a unit separator, so trees from different machines cannot collide.
 
-use crate::{Agent, BotSummary, Counts, Liveness, Provider, Summary};
+use crate::{Agent, BotSummary, Counts, Liveness, Provider, RateLimits, RateWindow, Summary};
 use std::collections::BTreeMap;
 
 const SEP: char = '\u{1f}';
@@ -43,6 +43,22 @@ fn provider_ord(provider: Provider) -> u8 {
     }
 }
 
+fn latest_weekly(limits: &[RateLimits]) -> Option<&RateWindow> {
+    limits
+        .iter()
+        .max_by_key(|r| &r.observed_at)?
+        .weekly
+        .as_ref()
+}
+
+fn current_limits(summary: &Summary) -> impl Iterator<Item = RateLimits> + '_ {
+    summary
+        .rate_limits
+        .iter()
+        .cloned()
+        .map(|r| r.current_at(summary.updated_at_ms))
+}
+
 /// `multi` is true when the client is configured with more than one server, even if only one
 /// has delivered a summary yet. That keeps the host tag stable as the others connect.
 pub fn merge_summaries(parts: &[(String, Summary)], multi: bool) -> Option<Summary> {
@@ -50,7 +66,21 @@ pub fn merge_summaries(parts: &[(String, Summary)], multi: bool) -> Option<Summa
         return None;
     }
     if !multi && parts.len() == 1 {
-        return Some(parts[0].1.clone());
+        let mut summary = parts[0].1.clone();
+        if !summary.rate_limits.is_empty() {
+            summary.rate_limits = current_limits(&parts[0].1).collect();
+            let weekly = latest_weekly(&summary.rate_limits);
+            summary.weekly_limit_percent = weekly.map(|w| w.used_percent);
+            summary.weekly_reset_at = weekly.and_then(|w| w.resets_at.clone());
+        } else if summary
+            .weekly_reset_at
+            .as_ref()
+            .is_some_and(|reset| reset.has_elapsed(summary.updated_at_ms))
+        {
+            summary.weekly_limit_percent = None;
+            summary.weekly_reset_at = None;
+        }
+        return Some(summary);
     }
     let newest = parts
         .iter()
@@ -67,7 +97,7 @@ pub fn merge_summaries(parts: &[(String, Summary)], multi: bool) -> Option<Summa
         agents.extend(summary.agents.iter().map(|agent| tag_agent(agent, &label)));
         processes.extend(summary.processes.iter().cloned());
         sources.extend(summary.sources.iter().cloned());
-        rate_limits.extend(summary.rate_limits.iter().cloned());
+        rate_limits.extend(current_limits(summary));
         threads_total += summary.counts.threads_total;
     }
     agents.sort_by(|a, b| {
@@ -96,11 +126,7 @@ pub fn merge_summaries(parts: &[(String, Summary)], multi: bool) -> Option<Summa
     }
     let mut bots: Vec<BotSummary> = bots.into_values().collect();
     bots.sort_by(|a, b| b.live.cmp(&a.live).then_with(|| a.bot.cmp(&b.bot)));
-    let weekly = rate_limits
-        .iter()
-        .filter(|limit| limit.weekly.is_some())
-        .max_by(|a, b| a.observed_at.cmp(&b.observed_at))
-        .and_then(|limit| limit.weekly.clone());
+    let weekly = latest_weekly(&rate_limits).cloned();
     rate_limits.sort_by(|a, b| {
         provider_ord(a.provider)
             .cmp(&provider_ord(b.provider))
@@ -144,6 +170,40 @@ mod tests {
             .rate_limits
             .iter()
             .any(|limit| limit.provider == Provider::Codex));
+    }
+
+    #[test]
+    fn legacy_top_level_only_window_expires() {
+        let mut summary = sample();
+        summary.rate_limits.clear();
+        summary.updated_at_ms = summary.weekly_reset_at.as_ref().unwrap().epoch * 1000;
+        let merged = merge_summaries(&[("alpha".into(), summary)], false).unwrap();
+        assert_eq!(merged.weekly_limit_percent, None);
+        assert_eq!(merged.weekly_reset_at, None);
+    }
+
+    #[test]
+    fn expired_newest_observation_supersedes_an_older_live_window() {
+        let mut old = sample();
+        old.rate_limits[0].observed_at = "2026-12-04T21:45:00.000Z".into();
+        let mut latest = sample();
+        latest.updated_at_ms = latest.weekly_reset_at.as_ref().unwrap().epoch * 1000;
+        let mut parts = vec![("alpha".into(), latest)];
+        for multi in [false, true] {
+            if multi {
+                parts.push(("beta".into(), old.clone()));
+            }
+            let merged = merge_summaries(&parts, multi).unwrap();
+            assert_eq!(merged.weekly_limit_percent, None);
+            assert_eq!(merged.weekly_reset_at, None);
+            let row = merged.rate_limits.last().unwrap();
+            assert!(row.weekly.is_none());
+            assert_eq!(row.observed_at, parts[0].1.rate_limits[0].observed_at);
+            assert_eq!(row.credits, parts[0].1.rate_limits[0].credits);
+            if multi {
+                assert!(merged.rate_limits[0].weekly.is_some());
+            }
+        }
     }
 
     #[test]

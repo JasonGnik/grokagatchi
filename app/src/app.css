@@ -477,7 +477,7 @@ textarea:focus { outline: 1px solid var(--soft); }
   display: none; position: absolute; top: 26px; right: var(--tip-right); z-index: 8;
   max-width: 248px; padding: 2px 5px; border: 1px solid #4a4f5c;
   background: #14151b; color: #f4f1e8; font: 16px/16px "VT323", monospace;
-  white-space: pre; pointer-events: none; box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+  width: max-content; white-space: pre-wrap; pointer-events: none; box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
 }
 #app.v .u-tip::after { content: ""; position: absolute; right: 7px; top: -5px; width: 8px; height: 8px; background: #14151b; border-left: 1px solid #4a4f5c; border-top: 1px solid #4a4f5c; transform: rotate(45deg); }
 #app.v .u-chip:hover .u-tip, #app.v .u-chip:focus-visible .u-tip { display: block; }

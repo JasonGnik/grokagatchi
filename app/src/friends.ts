@@ -3,8 +3,6 @@ import { preview, splitBots, onTask, type FeedSnapshot } from "./model";
 import { characterKey, POOL } from "./sprites";
 import type { LocalSettings } from "./shell";
 
-// The optional social build has a cross-bot activity page.
-export const FRIENDS_LOG_PAGE = "log";
 export const FRIENDS_ENABLED = import.meta.env.VITE_FRIENDS_ENABLED === "true";
 export const Handle = z.string().max(39).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 export const PokeKind = z.enum(["wave", "highfive", "snack", "shipit", "heart", "zap"]);
