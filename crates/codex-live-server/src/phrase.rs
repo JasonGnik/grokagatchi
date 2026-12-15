@@ -480,7 +480,7 @@ fn object(input: &Value) -> Option<serde_json::Map<String, Value>> {
     }
 }
 
-const ACTIVITY_CAP: usize = 20;
+pub(crate) const ACTIVITY_CAP: usize = 30;
 
 /// The lines the device is allowed to show. Anything without a vocabulary entry is dropped,
 /// including raw tool names, token dumps, and reasoning.
@@ -579,7 +579,7 @@ fn map_result(text: &str) -> Option<(LogKind, String)> {
     map_tool(text)
 }
 
-fn map_tool(text: &str) -> Option<(LogKind, String)> {
+pub(crate) fn map_tool(text: &str) -> Option<(LogKind, String)> {
     match text {
         "Checked a running command" => {
             return Some((LogKind::Run, "Checked a running command".into()))
@@ -621,7 +621,8 @@ fn map_tool(text: &str) -> Option<(LogKind, String)> {
         LogKind::Edit => "Edited",
         LogKind::Write => "Wrote",
         LogKind::Read => "Read",
-        LogKind::Search => "Searched",
+        LogKind::Search if body.is_empty() => "Searched",
+        LogKind::Search => "Searched for",
         LogKind::Spawn => "Spawned",
         _ => return Some((kind, body)),
     };
@@ -634,7 +635,7 @@ fn short_command(command: &str) -> String {
         return String::new();
     }
     // Second gate: even a log line that still holds the raw command is reduced here.
-    runline::feed_text(command)
+    crate::redact::truncate(&runline::feed_text(command), 64)
 }
 
 fn clip_chars(s: &str, max: usize) -> String {

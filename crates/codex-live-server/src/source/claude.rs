@@ -237,6 +237,10 @@ struct Message<'a> {
 
 #[derive(Deserialize)]
 struct Block {
+    tool_use_id: Option<String>,
+    #[serde(default)]
+    content: Value,
+    is_error: Option<bool>,
     id: Option<String>,
     text: Option<String>,
     r#type: String,
@@ -336,6 +340,7 @@ struct Acc {
     last_event: LastEvent,
     last_text: Option<String>,
     seen_msgs: HashSet<String>,
+    calls: HashMap<String, usize>,
     cached: u64,
     fresh: u64,
     output: u64,
@@ -385,6 +390,7 @@ fn parse_file(path: &Path) -> Option<Parsed> {
         last_event: LastEvent::None,
         last_text: None,
         seen_msgs: HashSet::new(),
+        calls: HashMap::new(),
         cached: 0,
         fresh: 0,
         output: 0,
@@ -537,6 +543,9 @@ fn note_content(acc: &mut Acc, content: &RawValue, ts: &str, ms: i64, assistant:
             "tool_use" if assistant => {
                 acc.observation.summary = None;
                 let name = block.name.as_deref().unwrap_or("tool");
+                if let Some(id) = block.id.as_ref().filter(|_| !ts.is_empty()) {
+                    acc.calls.insert(id.clone(), acc.log.len());
+                }
                 let input = block.input;
                 acc.observation.note_tool(Provider::Claude, name, &input);
                 if matches!(name, "Task" | "Agent") {
@@ -561,7 +570,14 @@ fn note_content(acc: &mut Acc, content: &RawValue, ts: &str, ms: i64, assistant:
             }
             "tool_result" => {
                 acc.observation.note_thinking();
-                acc.push(LogKind::ToolResult, "done", ts, LastEvent::ToolFinished);
+                if let Some(index) = block.tool_use_id.and_then(|id| acc.calls.remove(&id)) {
+                    crate::outcome::complete(
+                        &mut acc.log[index],
+                        &block.content,
+                        block.is_error == Some(true),
+                    );
+                }
+                acc.last_event = LastEvent::ToolFinished;
             }
 
             "thinking" => {
@@ -570,7 +586,7 @@ fn note_content(acc: &mut Acc, content: &RawValue, ts: &str, ms: i64, assistant:
             }
             "text" if assistant => {
                 acc.observation.summary = block.text.as_deref().and_then(crate::redact::sentence);
-                if let Some(text) = acc.observation.summary.clone() {
+                if let Some(text) = block.text.as_deref().and_then(crate::redact::note) {
                     acc.observation.record_note(text, ms);
                 }
                 acc.observation.note_thinking();
@@ -583,7 +599,7 @@ fn note_content(acc: &mut Acc, content: &RawValue, ts: &str, ms: i64, assistant:
 
 impl Acc {
     fn push(&mut self, kind: LogKind, text: &str, ts: &str, event: LastEvent) {
-        let text = clean(text);
+        let text = crate::redact::log_line(text);
         if event == LastEvent::ToolRunning {
             self.last_text = Some(text.clone());
         }

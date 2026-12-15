@@ -1,5 +1,5 @@
 //! Only a redacted goal may cross the thread database boundary.
-use crate::redact::{redact, truncate};
+use crate::redact::{redact, words, SUMMARY_LIMIT};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -42,15 +42,7 @@ pub fn meaningful(line: &str) -> bool {
 }
 
 pub fn short(text: &str) -> String {
-    let mut line = truncate(&redact(text), 72);
-    if line.ends_with('…') && !text.ends_with('…') {
-        if let Some((head, _)) = line.rsplit_once(' ') {
-            if head.chars().count() >= 48 {
-                line = format!("{head}…");
-            }
-        }
-    }
-    line
+    words(&redact(text), SUMMARY_LIMIT)
 }
 
 pub fn session_label(branch: Option<&str>, worktree: Option<&str>) -> Option<String> {
@@ -67,7 +59,7 @@ pub fn session_label(branch: Option<&str>, worktree: Option<&str>) -> Option<Str
             label = rest;
         }
         let label = DATE.replace(label.trim_start_matches("wt-"), "");
-        let label = short(&label);
+        let label = words(&redact(&label), 72);
         (meaningful(&label) && !matches!(label.as_str(), "main" | "master" | "HEAD"))
             .then_some(label)
     })
@@ -78,7 +70,7 @@ pub fn agent_task(path: &str) -> Option<String> {
     if leaf == "root" {
         return None;
     }
-    let words = short(&leaf.replace(['-', '_'], " "));
+    let words = words(&redact(&leaf.replace(['-', '_'], " ")), 72);
     let mut chars = words.chars();
     let first = chars.next()?;
     meaningful(&words).then(|| format!("{}{}", first.to_uppercase(), chars.as_str()))
@@ -125,9 +117,9 @@ mod tests {
         ] {
             assert_eq!(title(raw), None);
         }
-        let goal = title(&"Review changes ".repeat(10)).unwrap();
+        let goal = title(&"Review changes ".repeat(20)).unwrap();
         assert!(goal.ends_with("changes…") || goal.ends_with("Review…"));
-        assert!(goal.chars().count() <= 72);
+        assert!((225..=240).contains(&goal.chars().count()));
     }
 
     #[test]

@@ -53,8 +53,7 @@ const LIST_LIMIT: u32 = 100;
 const MAX_ACTIVE_DETAILS: usize = 20;
 const MAX_USAGE_PER_POLL: usize = 4;
 const MAX_RUN_LISTS: usize = 8;
-const MAX_RUNS: usize = 10;
-const MAX_LOG_LINES: usize = 20;
+const MAX_RUNS: usize = crate::phrase::ACTIVITY_CAP;
 const RUN_HISTORY_MS: i64 = 24 * 3_600_000;
 
 pub const REJECTED: &str = "grok cloud rejected the API key";
@@ -1254,9 +1253,6 @@ fn run_log(
         };
         let (kind, text) = cloud_activity::legacy_log_entry(&summary);
         lines.push(log_line(at, kind, &text));
-    }
-    if lines.len() > MAX_LOG_LINES {
-        lines = lines.split_off(lines.len() - MAX_LOG_LINES);
     }
     lines
 }

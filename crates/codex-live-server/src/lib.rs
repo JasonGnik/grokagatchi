@@ -17,6 +17,7 @@ pub mod db;
 pub mod events;
 pub mod host;
 pub mod naming;
+mod outcome;
 pub mod phrase;
 pub mod procfs;
 pub mod redact;

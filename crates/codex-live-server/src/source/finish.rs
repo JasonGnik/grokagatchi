@@ -10,8 +10,6 @@ use codex_live_types::{Agent, Liveness, LogEntry, Provider, SessionOrigin, Token
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-const LOG_CAP: usize = 20;
-
 #[derive(Debug, Clone)]
 pub struct Observed {
     pub id: String,
@@ -163,7 +161,7 @@ fn propagate_parents(rows: &mut [Observed], req: &SnapshotRequest) {
 
 fn to_agent(
     provider: Provider,
-    mut row: Observed,
+    row: Observed,
     req: &SnapshotRequest,
     bots: &BotMap,
     workspace: &Path,
@@ -184,8 +182,6 @@ fn to_agent(
     } else {
         Liveness::Inactive
     };
-    let excess = row.log.len().saturating_sub(LOG_CAP);
-    row.log.drain(..excess);
     let kids = children.remove(&row.id).unwrap_or_default();
     let parent_id = row.parent_id.filter(|p| p != &row.id);
     let depth = u32::from(parent_id.is_some());

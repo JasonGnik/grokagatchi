@@ -253,6 +253,14 @@ fn safe_input(tool: &str, raw: &Value) -> Value {
                 out.insert(key.to_string(), value.clone());
             }
         }
+        if matches!(lower.as_str(), "grep" | "glob" | "search") {
+            if let Some(pattern) = obj.get("pattern").and_then(Value::as_str) {
+                out.insert(
+                    "pattern".into(),
+                    Value::String(crate::redact::redact(pattern)),
+                );
+            }
+        }
         if lower == "apply_patch" {
             if let Some(patch) = obj.get("patch").and_then(Value::as_str) {
                 let files: Vec<Value> = patch
@@ -276,8 +284,19 @@ fn apply_parts(row: &mut Observed, events: &[PartEvent]) {
         row.last_activity_ms = row.last_activity_ms.max(event.ms);
         row.observation
             .note_tool(Provider::OpenCode, &event.tool, &event.input);
-        let text = log_text(&event.tool, &event.input);
-        row.last_text = Some(text.clone());
+        let text = runline::tool_line(&event.tool, &event.input);
+        row.last_text = Some(if runline::is_shell_tool(&event.tool) {
+            text.split_once(": ")
+                .map_or("Ran a command", |(_, command)| command)
+                .to_owned()
+        } else {
+            crate::phrase::describe(
+                Provider::OpenCode,
+                &row.observation,
+                codex_live_types::AgentState::Working,
+            )
+            .0
+        });
         row.last_event = if event.finished {
             LastEvent::ToolFinished
         } else {
@@ -285,34 +304,9 @@ fn apply_parts(row: &mut Observed, events: &[PartEvent]) {
         };
         row.log.push(LogEntry {
             ts: crate::time::iso_from_ms(event.ms),
-            kind: log_kind(&event.tool),
+            kind: LogKind::Tool,
             text,
         });
-    }
-}
-
-fn log_text(tool: &str, input: &Value) -> String {
-    if matches!(tool.to_ascii_lowercase().as_str(), "bash" | "shell") {
-        if let Some(command) = runline::command_blob(input) {
-            return runline::feed_text(&command);
-        }
-    }
-    let mut obs = Observation::default();
-    obs.note_tool(Provider::OpenCode, tool, input);
-    crate::phrase::describe(
-        Provider::OpenCode,
-        &obs,
-        codex_live_types::AgentState::Working,
-    )
-    .0
-}
-
-fn log_kind(tool: &str) -> LogKind {
-    match tool.to_ascii_lowercase().as_str() {
-        "bash" | "shell" => LogKind::Run,
-        "read" | "grep" | "glob" => LogKind::Read,
-        "edit" | "write" | "apply_patch" => LogKind::Edit,
-        _ => LogKind::Tool,
     }
 }
 
@@ -390,6 +384,7 @@ mod tests {
         assert_eq!(parent.steps[0].status, StepStatus::Current);
         assert_eq!(parent.tokens.cached_input, 320);
         assert_eq!(parent.tokens.new_tokens, 880);
+        assert_eq!(parent.recent_log[0].text, "Read view.ts");
         let json = serde_json::to_string(&snap.agents).unwrap();
         assert!(json.contains("view.ts"));
         assert!(json.contains("Ran cargo test"));
