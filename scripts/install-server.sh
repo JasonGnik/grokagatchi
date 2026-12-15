@@ -159,6 +159,8 @@ fi
 want_bind=$BIND
 want_host=$HOSTNAME
 want_tunnel=$TUNNEL
+probe_peer_set=${TS_PROBE_PEER+x}
+want_probe_peer=${TS_PROBE_PEER:-}
 want_codex=$CODEX_HOME
 want_workspace=$WORKSPACE
 if [[ -f $(env_file) ]]; then
@@ -166,6 +168,7 @@ if [[ -f $(env_file) ]]; then
   if [[ $BIND_SET -eq 1 ]]; then BIND=$want_bind; fi
   if [[ $HOSTNAME_SET -eq 1 ]]; then HOSTNAME=$want_host; fi
   if [[ $TUNNEL_SET -eq 1 ]]; then TUNNEL=$want_tunnel; fi
+  if [[ $probe_peer_set == x ]]; then TS_PROBE_PEER=$want_probe_peer; fi
   if [[ $CODEX_SET -eq 1 ]]; then CODEX_HOME=$want_codex; fi
   if [[ $WORKSPACE_SET -eq 1 ]]; then WORKSPACE=$want_workspace; fi
 fi
