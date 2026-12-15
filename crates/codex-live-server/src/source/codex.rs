@@ -266,17 +266,10 @@ pub fn assemble(
     apply_pid_file_hints(&mut cands, procs, req);
     propagate_subagent_liveness(&mut cands, req);
 
-    let mut children: HashMap<String, Vec<String>> = HashMap::new();
+    let mut children: HashMap<&str, Vec<&Candidate>> = HashMap::new();
     for c in &cands {
-        if let Some(p) = c
-            .parent_id
-            .as_ref()
-            .filter(|p| included.contains(p.as_str()))
-        {
-            children
-                .entry(p.clone())
-                .or_default()
-                .push(c.row.id.clone());
+        if let Some(p) = c.parent_id.as_deref() {
+            children.entry(p).or_default().push(c);
         }
     }
 
@@ -292,7 +285,7 @@ pub fn assemble(
                 req,
                 workspace,
                 bots,
-                children.remove(&c.row.id).unwrap_or_default(),
+                children.get(c.row.id.as_str()).map_or(&[], Vec::as_slice),
                 db.goals.get(&c.row.id),
                 c.parent_id
                     .as_deref()
@@ -386,7 +379,7 @@ fn to_agent(
     req: &SnapshotRequest,
     workspace: &Path,
     bots: &BotMap,
-    children: Vec<String>,
+    children: &[&Candidate],
     objective: Option<&String>,
     assignment: Option<&String>,
 ) -> Agent {
@@ -425,7 +418,19 @@ fn to_agent(
         .and_then(|s| s.depth)
         .unwrap_or(u32::from(c.parent_id.is_some()));
     let empty = crate::phrase::Observation::default();
-    let observation = c.rollout.as_ref().map_or(&empty, |r| &r.observation);
+    let mut observation =
+        std::borrow::Cow::Borrowed(c.rollout.as_ref().map_or(&empty, |r| &r.observation));
+    // The parent tail can lose starts and completions. Merge by thread ID after
+    // liveness propagation, retaining events for children not yet in the index.
+    // Index rows alone, with no activity on either side, don't imply a helper task.
+    if !observation.helpers.is_empty() || children.iter().any(|c| c.live || c.rollout.is_some()) {
+        for child in children {
+            observation
+                .to_mut()
+                .helpers
+                .insert(child.row.id.clone(), !child.live);
+        }
+    }
     let (plain_activity, steps, attention, progress) =
         observation.describe_session(Provider::Codex, state, last_event, c.live, row.created_ms);
 
@@ -505,7 +510,7 @@ fn to_agent(
         goal,
         agent_path,
         depth,
-        children,
+        children: children.iter().map(|child| child.row.id.clone()).collect(),
         last_activity_at: iso_from_ms(c.last_activity_ms),
         last_activity_ms: c.last_activity_ms,
     }

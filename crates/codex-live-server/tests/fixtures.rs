@@ -994,6 +994,70 @@ fn commentary_keeps_its_time_while_file_activity_changes() {
 }
 
 #[test]
+fn helper_progress_survives_a_partial_rollout_tail_and_child_exit() {
+    use codex_live_server::rollout::TAIL_BYTES;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let mut src = source(None, Some(dir.path().into()));
+    src.db_path = dir.path().join("state_5.sqlite");
+    let db = rusqlite::Connection::open(&src.db_path).unwrap();
+    db.execute_batch(
+        "CREATE TABLE threads(id TEXT, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, cwd TEXT);
+         CREATE TABLE thread_spawn_edges(parent_thread_id TEXT, child_thread_id TEXT);",
+    ).unwrap();
+    let event = |payload| {
+        json!({"type":"event_msg","timestamp":"2026-12-04T21:49:59Z","payload":payload}).to_string()
+    };
+    let start = |id| {
+        event(json!({"type":"item_completed","item":{
+        "type":"SubAgentActivity","kind":"started","agent_thread_id":id}}))
+    };
+    let padding = event(json!({"type":"ignored","data":"x".repeat(TAIL_BYTES as usize)}));
+    let parent = [start("a"), start("b"), padding, start("c")].join("\n");
+    for (id, body) in [
+        ("parent", parent.clone()),
+        ("a", event(json!({"type":"task_complete"}))),
+        ("b", event(json!({"type":"turn_aborted"}))),
+        ("c", event(json!({"type":"task_started"}))),
+    ] {
+        let name = format!("rollout-{id}.jsonl");
+        fs::write(dir.path().join(&name), body).unwrap();
+        db.execute(
+            "INSERT INTO threads VALUES (?1, ?2, ?3, ?3, '/workspace/demo')",
+            rusqlite::params![id, name, NOW_MS / 1000],
+        )
+        .unwrap();
+        if id != "parent" {
+            db.execute("INSERT INTO thread_spawn_edges VALUES ('parent', ?1)", [id])
+                .unwrap();
+        }
+    }
+    let check = |done| {
+        let summary = summarize(src.clone());
+        let row = agent(&summary, "parent");
+        assert_eq!(row.children.len(), 3);
+        assert_eq!(
+            json!(row.progress),
+            json!({"kind":"helpers","done":done,"total":3})
+        );
+    };
+    check(2);
+    fs::write(
+        dir.path().join("rollout-c.jsonl"),
+        event(json!({"type":"task_complete"})),
+    )
+    .unwrap();
+    check(3);
+    // A new turn clears the parent's observations, but the same children remain.
+    fs::write(
+        dir.path().join("rollout-parent.jsonl"),
+        format!("{parent}\n{}", event(json!({"type":"turn_started"}))),
+    )
+    .unwrap();
+    check(3);
+}
+
+#[test]
 fn distinct_helpers_yield_to_plans_and_terminal_events() {
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();

@@ -68,6 +68,27 @@ test("helpers progress keeps the wire kind and displays the subagent count", () 
   assert.equal(g.progress.label, "3 of 5 subagents done");
 });
 
+test("old helper totals fall back to known direct children in the tree and detail", () => {
+  const parent = { ...run("garden"), children: ["verifier", "tester", "explorer", "missing"],
+    progress: { kind: "helpers", done: 0, total: 1 } };
+  const agents = [parent, { ...run("verifier"), ended_at: null },
+    { ...run("tester"), state: "stopped", ended_at: null }, run("explorer"),
+    { ...run("writer"), parent_id: "explorer" }];
+  const feed = { summary: { ...snap.summary, agents } };
+  const g = glance(parent, now, agents);
+  assert.equal(g.progress.label, "2 of 3 subagents done");
+  assert.deepEqual(g.progress.segments, ["lit", "lit", "empty"]);
+  const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
+  for (const panel of ["tree", "detail"]) {
+    input.device = applyControl(input.device, "open", controlContext(feed, input)).device;
+    assert.match(deviceView(feed, input).sections.body, /2 of 3 subagents done/, panel);
+  }
+  const ended = { ...run("explorer"), state: "error", ended_at: new Date(now).toISOString() };
+  assert.equal(glance(parent, now, [agents[1], ended]).progress.label, "2 of 2 subagents done");
+  assert.equal(glance(parent, now, [ended]).progress.label, "0 of 1 subagents done");
+  assert.equal(glance(parent, now).progress.label, "0 of 1 subagents done");
+});
+
 test("Home pages and Enter use the same ordering and never open a log", () => {
   const input = { now, device: device(), appearance: { characters: {} }, acked: new Set() };
   const press = key => { input.device = applyControl(input.device, key, controlContext(snap, input)).device; };

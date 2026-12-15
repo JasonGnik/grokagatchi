@@ -116,7 +116,7 @@ function legacyProgress(run: Agent, start: number): Progress | null {
   return { kind: "elapsed", started_at_ms: start };
 }
 
-function status(run: Agent & { reason_plain?: string }, now: number, at: number, waiting: boolean): Status {
+function status(run: Agent & { reason_plain?: string }, now: number, at: number, waiting: boolean, agents: readonly Agent[]): Status {
   const end = Date.parse(run.ended_at ?? "");
   const ended = Number.isFinite(end) ? end : run.last_activity_ms;
   const start = Date.parse(run.started_at);
@@ -138,9 +138,20 @@ function status(run: Agent & { reason_plain?: string }, now: number, at: number,
       progress = { kind: p.kind, label: p.done + " of " + p.total, segments: segments(p.done, p.total, 18, !!p.current),
         halfway: p.done / p.total >= 0.4 && p.done / p.total <= 0.6 };
       break;
-    case "helpers":
-      progress = { kind: p.kind, label: p.done + " of " + p.total + " subagents done", segments: segments(p.done, p.total, 5) };
+    case "helpers": {
+      let { done, total } = p;
+      // Older servers counted only the activity events still in the parent rollout tail.
+      if (run.children?.length > total) {
+        const ids = new Set(run.children);
+        const children = agents.filter(child => ids.has(child.id));
+        if (children.length > total) {
+          total = children.length;
+          done = children.filter(child => child.state === "done" || child.state === "stopped" || child.ended_at).length;
+        }
+      }
+      progress = { kind: p.kind, label: done + " of " + total + " subagents done", segments: segments(done, total, 5) };
       break;
+    }
     case undefined:
       if (Number.isFinite(start) && end >= start) {
         progress = { kind: "elapsed", label: "Ran " + duration(end - start) };
@@ -161,11 +172,11 @@ function nextMinute(stamp: number, now: number) {
   return Number.isFinite(stamp) ? stamp + (minutes(now - stamp) + 1) * 60000 : Infinity;
 }
 
-export function glance(run: Agent, now: number): Glance {
+export function glance(run: Agent, now: number, agents: readonly Agent[] = []): Glance {
   const project = shortBranch(run.display_label?.trim() || run.git_branch?.trim() || run.worktree?.trim() || run.bot).split(/[\\/]/).pop() || run.bot;
   const task = run.goal_source && sources.includes(run.goal_source) ? plain(run.goal ?? "") : "";
   const at = updated(run);
-  const state = status(run, now, at, waitingForYou(run));
+  const state = status(run, now, at, waitingForYou(run), agents);
   const start = run.progress?.kind === "elapsed" ? run.progress.started_at_ms : Date.parse(run.started_at);
   const refreshAt = Math.min(nextMinute(at, now), state.progress?.kind === "elapsed" && !run.ended_at ? nextMinute(start, now) : Infinity);
   const helperStatus = state.kind === "finished" ? "done" : state.kind === "stopped" ? "Stopped"
