@@ -1,4 +1,4 @@
-import { commandLabel, messageLabel, shortError } from "./activity";
+import { commandLabel, messageLabel, reportedActivity, shortError } from "./activity";
 import { glance, modelLabel, plain, shortAge, type Glance } from "./glance";
 // The LCD. It renders a snapshot. It does not read provider events.
 // A missing field is left out. Nothing on this screen is invented to fill a gap.
@@ -106,15 +106,15 @@ function settingsVerb(id: string, appearance: LocalSettings): string {
 }
 
 /** The same context `reduce` reads. The footer is this list. */
-export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInput, gridIds?: string[]): ActionContext {
+export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInput, gridIds?: string[]): ActionContext & { detail?: ReturnType<typeof detailLines> } {
   const ids = gridIds ?? idsFor(snap, input.device, input.appearance, input.now);
   const settings = settingsIds(snap);
   const selected = input.device.page === "settings" ? settings[input.device.index] ?? "__shell__" : "";
   const group = input.device.bot && snap?.summary ? bots(snap.summary).find(bot => bot.bot === input.device.bot) : null;
   const sessions = group ? listRows(group, input.device) : [];
   const rows = sessions.map(session => session.run.id);
-  const maxOffset = input.device.panel === "agent" && sessions[0]
-    ? detailLines(sessions[0], input, snap?.summary?.agents).max : 0;
+  const detail = !input.device.log && input.device.panel === "agent" && sessions[0]
+    ? detailLines(sessions[0], input, snap?.summary?.agents) : undefined;
   return {
     ids,
     signedOut: !!input.social && !snap?.demo && !input.social.me,
@@ -123,7 +123,10 @@ export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInpu
     settingsVerb: settingsVerb(selected, input.appearance),
     paged: pageCount(ids.length) > 1,
     rows,
-    maxOffset,
+    detail,
+    maxOffset: detail?.max ?? 0,
+    nextOffset: detail?.next ?? 0,
+    helperOffsets: detail?.helperOffsets ?? [],
     rowName: id => {
       const agent = snap?.summary?.agents.find(agent => agent.id === id);
       return agent ? helperName(agent, glance(agent, input.now)) : "";
@@ -384,14 +387,18 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): DeviceV
   return { mode: `v ${bucket}`, sections, gridIds: awake.map(bot => preview(bot).id) };
 }
 
-function tokenLine(agent: Agent): string {
-  const tokens = tokenSplit(agent);
-  if (!tokens) return "";
-  const fresh = tokens.new_tokens;
-  if (fresh <= 0 && tokens.cached_input <= 0) return "";
-  const head = `<b>${formatCount(fresh)} tokens this run</b>`;
-  const cache = tokens.cached_input > 0 ? `<span class="cache"> · ${formatCount(tokens.cached_input)} from cache</span>` : "";
-  return `<div class="ln tok">${head}${cache}</div>`;
+function tokenLine(runs: Agent[]): string {
+  if (!runs.length) return "";
+  let fresh = 0, cached = 0;
+  for (const run of runs) {
+    const split = tokenSplit(run);
+    // Never present a partial sum or a database total as a run breakdown.
+    if (!split || split.source !== "rollout" ||
+        ![split.uncached_input, split.output, split.cached_input].every(Number.isFinite)) return "";
+    fresh += split.uncached_input + split.output;
+    cached += split.cached_input;
+  }
+  return `${formatCount(fresh)} new · ${formatCount(cached)} cached`;
 }
 
 function cloudDetail(agent: Agent): string[] {
@@ -435,11 +442,13 @@ function isFiller(text: string): boolean {
   return !words.some((word) => new Set(word.toLowerCase()).size > 1);
 }
 
-/** RECENT shares the log's filtering and markers, but has room for only a short label. */
+/** Older feeds may contain raw tool arguments in place of a reported action. */
+const REPORTED_KINDS: ReadonlySet<string> = new Set(["run", "read", "edit", "write", "search", "spawn", "tool", "lint", "deploy", "message", "activity", "test", "build"]);
+
 function mapLine(kind: string, text: string, recent: boolean): Omit<LogLine, "ts"> | null {
   const raw = text.trim();
   // Repeated characters in arguments (e.g. a redacted value) aren't filler.
-  if (isFiller(kind === "run" || kind === "tool" ? raw.split(/\s/, 1)[0] : raw)) return null;
+  if (isFiller(kind === "run" || kind === "tool" ? raw.split(/\s/, 1)[0] : raw) && !reportedActivity(raw)) return null;
   const body = raw.slice(0, 80);
   const line = (text: string) => ({ cls: "", mark: "", text });
   const action = (label: string, verb: string, bare = verb) =>
@@ -497,16 +506,36 @@ function mapLine(kind: string, text: string, recent: boolean): Omit<LogLine, "ts
   }
 }
 
-function logLayout(agent: Agent, wide: boolean, mode: "recent" | "log" = "log") {
+function activityLines(agent: Agent, recent: boolean) {
   const lines: LogLine[] = [];
-  const doneSteps = agent.steps?.filter((step) => step.status === "done").length ?? 0;
+  const doneSteps = agent.steps?.some(step => step.status === "done");
   for (const entry of agent.recent_log ?? []) {
-    if (doneSteps && entry.kind === "plan" && /^(finished|completed)\b/i.test(entry.text ?? "")) continue;
-    const line = mapLine(entry.kind, entry.text ?? "", mode === "recent");
-    if (line) lines.push({ ...line, text: plain(line.text), ts: entry.ts });
+    if (!recent && doneSteps && entry.kind === "plan" && /^(finished|completed)\b/i.test(entry.text ?? "")) continue;
+    const text = entry.text?.trim() ?? "";
+    const line = mapLine(entry.kind, text, recent);
+    if (!line) continue;
+    const detail = REPORTED_KINDS.has(entry.kind) ? reportedActivity(text) : "";
+    lines.push({ ...line, text: detail || plain(line.text), ts: entry.ts });
   }
+  return lines.reverse();
+}
+
+function logLayout(agent: Agent, wide: boolean) {
   const size = wide ? LOG_SCREEN : LOG_DEVICE;
-  return { lines: lines.reverse(), doneSteps, size, pages: wide ? 1 : Math.max(1, Math.ceil(lines.length / size)) };
+  const doneSteps = agent.steps?.filter(step => step.status === "done").length ?? 0;
+  const sheets: { line: LogLine; parts: string[] }[][] = [[]];
+  let used = 0;
+  for (const line of activityLines(agent, false)) {
+    const parts = wrapText(line.text, 176, 2);
+    if (used + parts.length > size) {
+      if (wide) break;
+      sheets.push([]);
+      used = 0;
+    }
+    sheets.at(-1)!.push({ line, parts });
+    used += parts.length;
+  }
+  return { sheets, doneSteps, pages: sheets.length };
 }
 
 function agoLabel(ts: string, now: number): string {
@@ -520,8 +549,19 @@ function agoLabel(ts: string, now: number): string {
 
 function listRows(bot: BotView, device: Device): Session[] {
   if (device.panel === "history") return bot.history;
-  if (device.panel === "agent" || device.panel === "stats") {
-    return [...bot.live.sessions, ...bot.history].filter(s => s.run.id === device.selected);
+  if (device.panel === "agent") {
+    for (const session of [...bot.live.sessions, ...bot.history]) {
+      if (session.run.id === device.selected) return [session];
+      // bots() emits descendants in depth-first order. A child's own
+      // subtree ends at the next sibling or ancestor.
+      const index = session.descendants.findIndex(child => child.run.id === device.selected);
+      if (index < 0) continue;
+      const { run, depth } = session.descendants[index];
+      let end = index + 1;
+      while (end < session.descendants.length && session.descendants[end].depth > depth) end++;
+      return [{ run, descendants: session.descendants.slice(index + 1, end).map(child => ({ ...child, depth: child.depth - depth })) }];
+    }
+    return [];
   }
   if (device.page === "main" && !bot.live.sessions.length) {
     return bot.history.filter(session => session.run.id === device.drill);
@@ -533,22 +573,18 @@ function helperName(run: Agent, g: Glance) {
   return run.nickname || g.helperTask || plain(displayName(run));
 }
 
-function sidekick({ run, depth }: LiveSubagent, input: ScreenInput, detail = false, allowWrap = true) {
+function sidekick({ run, depth }: LiveSubagent, input: ScreenInput) {
   const g = glance(run, input.now);
   const name = helperName(run, g);
   const { helperTask: task, helperActivity: activity } = g;
-  const words = detail && !task
-    ? `<span class="hn one">${esc(name)}</span><span class="hl2 one">${esc(activity)}</span>`
-    : `<span class="grow one">${esc(name)}${task && task !== name ? " · " + esc(task) : ""}</span>`;
-  const status = detail && !task ? g.helperDetail : g.helperStatus;
+  const words = `<span class="grow one">${esc(name)}${task && task !== name ? " · " + esc(task) : ""}</span>`;
+  const status = g.helperStatus;
   const sprite = spriteByKey(defaultCharacter(run.id))!;
-  const tight = allowWrap && detail && !task && activity.length > 13;
-  const html = `<button class="hr ${g.kind}${tight ? " tight" : ""}${input.device.helper === run.id ? " sel" : ""}" data-row="${esc(run.id)}" data-child="${esc(run.id)}" data-refresh="${g.refreshAt}"
+  return `<button class="hr ${g.kind}${input.device.helper === run.id ? " sel" : ""}" data-row="${esc(run.id)}" data-child="${esc(run.id)}" data-refresh="${g.refreshAt}"
     data-status="${esc(displayState(run))}" data-activity="${esc(activity)}" data-started="${esc(run.started_at || "")}"
     style="--indent:${Math.min(depth, 3) * 6}px" title="${esc([name, task, activity, displayState(run)].filter(Boolean).join(" · "))}">
     <i class="fork"></i>${character(sprite, 14, g.face, "", false)}${words}
     <span class="hs">${glyph(g.icon)}<span class="age hs-word">${status}</span></span></button>`;
-  return { html, slots: tight ? 2 : 1 };
 }
 
 function arrows(index: number, count: number) {
@@ -559,7 +595,7 @@ function botHeader(run: Agent, g: Glance, input: ScreenInput, nav: string, actio
   const sprite = spriteForAgent(run, input.appearance.characters);
   return `<div class="bp-h"><button class="bot-open run-title" data-act="${action}">
     <span class="t-pet">${character(sprite, 18, g.face, "", false)}${tone(run) ? alertHtml(run, input.acked) : ""}</span>
-    <span class="one pet-name">${esc(run.bot)}</span>${mark(run)}</button>${nav}<button class="return" data-act="back">◄ Back</button></div>`;
+    <span class="one pet-name" title="${esc(run.bot)}">${esc(run.parent_id ? helperName(run, g) : run.bot)}</span>${mark(run)}</button>${nav}<button class="return" data-act="back">◄ Back</button></div>`;
 }
 
 function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: string) {
@@ -581,7 +617,7 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
     return {
       height: 56 + (kids.length + Number(!!more)) * 17,
       html: `<div class="ag-row${index === device.row ? " sel" : ""}" data-row="${index}" data-id="${esc(run.id)}">
-        <button class="run-title" data-refresh="${g.refreshAt}">${summaryLines(g)}</button>${kids.map(child => sidekick(child, input).html).join("")}${more}</div>`,
+        <button class="run-title" data-refresh="${g.refreshAt}">${summaryLines(g)}</button>${kids.map(child => sidekick(child, input)).join("")}${more}</div>`,
     };
   });
   const budget = input.wide ? 296 : 190;
@@ -598,84 +634,153 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
     live + `<button class="live-pill one" data-act="page">${pill}</button>`), body, foot: footer(hint, "bot") } };
 }
 
-// Reserve full lines for the two most important sentences, even with long unbroken words.
-function wrapped(text: string, width: number) {
-  const chars = Array.from(text);
-  if (chars.length <= width) return [text];
-  const space = chars.slice(0, width + 1).lastIndexOf(" ");
-  const cut = space > width / 2 ? space : width;
-  return [chars.slice(0, cut).join(""), chars.slice(cut).join("").trimStart()];
+// A VT323 cell at 16px is 6.4px. Measure fallback glyphs too, so an
+// unbroken identifier or a wide character can never push a line off the LCD.
+const measure = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function wrapText(text: string, width: number, limit = Infinity): string[] {
+  const lines: string[] = [];
+  if (measure) measure.font = '16px "VT323", monospace';
+  const cell = measure?.measureText("M").width ?? 6.4;
+  for (const paragraph of text.replace(/\r\n?/g, "\n").replace(/\t/g, " ").split("\n")) {
+    let line = "", used = 0, space = 0, afterSpace = 0;
+    for (const { segment, index } of graphemes.segment(paragraph)) {
+      const size = segment.length === 1 && segment.charCodeAt(0) < 128 ? cell : measure?.measureText(segment).width ?? cell;
+      if (line && used + size > width) {
+        if (lines.length === limit - 1) return [...lines, line + paragraph.slice(index)];
+        lines.push(line.slice(0, space || line.length));
+        line = space ? line.slice(space) : "";
+        used = afterSpace;
+        space = 0;
+        afterSpace = 0;
+      }
+      line += segment;
+      used += size;
+      if (segment === " ") {
+        space = line.length;
+        afterSpace = 0;
+      } else if (space) afterSpace += size;
+    }
+    lines.push(line);
+    if (lines.length === limit) break;
+  }
+  return lines;
+}
+
+function lineHtml(lines: string[], ellipsis = false) {
+  return lines.map((line, i) => `<span class="text-line${ellipsis && i === lines.length - 1 ? " one" : ""}">${esc(line)}</span>`).join("");
+}
+
+function sessionRow({ run, depth }: LiveSubagent, input: ScreenInput) {
+  const g = glance(run, input.now);
+  const name = helperName(run, g);
+  const activity = run.note?.text || run.plain_activity || "";
+  const indent = Math.min(depth, 3) * 6;
+  const lines = activity ? wrapText(activity, 216 - indent, 2) : [];
+  const tokens = tokenLine([run]);
+  const sprite = spriteByKey(defaultCharacter(run.id))!;
+  const task = g.helperTask && g.helperTask !== name ? g.helperTask : "";
+  const html = `<button class="hr tight ${g.kind}${input.device.helper === run.id ? " sel" : ""}" data-child="${esc(run.id)}" data-row="${esc(run.id)}"
+    data-refresh="${g.refreshAt}" data-status="${esc(displayState(run))}" data-activity="${esc(activity)}" data-started="${esc(run.started_at || "")}" style="--indent:${indent}px">
+    ${character(sprite, 14, g.face, "", false)}<span class="hn one">${esc(name)}</span>
+    <span class="grow one">${task ? "· " + esc(task) : ""}</span>
+    <span class="hs">${glyph(g.icon)}<span class="hs-word">${esc(g.helperDetail)}</span></span>
+    <span class="hl2">${lineHtml(lines, true)}</span>${tokens ? `<span class="child-tokens">${tokens}</span>` : ""}
+  </button>`;
+  return { html, slots: 1 + lines.length + Number(!!tokens), child: run.id };
+}
+
+interface DetailRow {
+  html: string;
+  slots: number;
+  child?: string;
+  note?: string;
 }
 
 function detailLines({ run, descendants }: Session, input: ScreenInput, agents?: readonly Agent[]) {
   const g = glance(run, input.now, agents);
-  const lines: { html: string; slots: number }[] = [];
-  const line = (html: string) => lines.push({ html, slots: 1 });
+  const rows: DetailRow[] = [];
   const label = (word: string) => `<div class="block-label">${word}</div>`;
-  const sentence = (parts: string[]) => parts.map(line => `<span class="one">${esc(line)}</span>`).join("");
-  const terminal = g.kind === "finished" || g.kind === "stopped";
-  const progress = g.progress;
-  const goal = wrapped(g.goal, 32);
-  const text = wrapped(g.text, 29);
-  const halfway = progress?.kind === "steps" && progress.halfway;
-  const goalHeight = 14 + 18 * goal.length;
-  const nowHeight = 14 + 18 * text.length + 16 * (Number(!!g.age) + Number(!!g.warning));
-  const progressHeight = progress ? 32 + (halfway ? 16 : 0) : 0;
-  // The 266px LCD leaves 210px below the header and above the footer.
-  const available = (input.wide ? 316 : 210) - goalHeight - nowHeight - progressHeight - 14;
-  const slots = Math.max(1, Math.floor(available / 16));
-  const model = modelLine(run);
-  const heading = model ? `<div class="goal-heading">${label("GOAL")}${model}</div>` : label("GOAL");
-  const blocks = `<div class="block">${heading}<div class="big-goal">${sentence(goal)}</div></div>
-    <div class="block status ${g.kind}${g.warning ? " escalated" : ""}">
-      ${label(terminal ? g.kind === "finished" ? "FINISHED" : "STATUS" : "NOW")}
-      <div class="action" data-k="now">${glyph(g.icon)}<div class="sentence">${sentence(text)}</div></div>
-      ${g.age ? `<div class="age">${esc(g.age)}</div>` : ""}
-      ${g.warning ? `<div class="warning">${g.warning}</div>` : ""}
-    </div>
-    ${progress ? `<div class="block">${label(progress.kind === "steps" ? "TO-DO LIST" : "PROGRESS")}${progressLine(progress)}${halfway ? '<div class="half">About halfway</div>' : ""}</div>` : ""}`;
-  const log = logLayout(run, input.wide, "recent").lines.slice(0, Math.min(slots, 3)).reverse();
-  for (const entry of log) {
-    const at = Date.parse(entry.ts);
-    line(`<div class="event ${entry.cls}"><span class="time">${Number.isFinite(at) ? shortAge(input.now - at) : ""}</span>
-      ${entry.cls === "err" ? glyph("x") : ""}<span class="one">${esc(entry.text)}</span></div>`);
+  const block = (html: string, slots = 1) => rows.push({ html: `<div class="block">${html}</div>`, slots });
+  const goal = wrapText(g.task && run.goal ? run.goal : g.goal, 238, 3);
+  block(label("GOAL") + `<div class="big-goal">${lineHtml(goal, true)}</div>`, 1 + goal.length);
+
+  const note = run.note?.text || g.text;
+  const status = g.kind === "finished" || g.kind === "stopped" || g.kind === "waiting";
+  const heading = status && note !== g.text ? "NOW · " + g.kind.toUpperCase() : "NOW";
+  const now = wrapText(note, 214);
+  const noteStart = rows.length;
+  for (const [index, text] of now.entries()) {
+    rows.push({ html: "", slots: index ? 1 : 2, note: text });
   }
-  if (!log.length) line('<div class="time one">No details yet. Actions show up here.</div>');
+  if (g.age) rows.push({ html: `<div class="age">${esc(g.age)}</div>`, slots: 1 });
+  if (g.warning) rows.push({ html: `<div class="warning">${esc(g.warning)}</div>`, slots: 1 });
+
+  const progress = g.progress;
+  if (progress) {
+    const halfway = progress.kind === "steps" && progress.halfway;
+    block(label("PROGRESS") + progressLine(progress) + (halfway ? '<div class="half">About halfway</div>' : ""), 2 + Number(halfway));
+  }
+  const model = modelLine(run);
+  if (model) block(model);
+  if (run.source === "cloud") for (const fact of cloudDetail(run)) block(fact);
+
+  const own = tokenLine([run]);
+  const children = tokenLine(descendants.map(child => child.run));
+  const totals = [own && "this run " + own, children && "subagents " + children].filter(Boolean);
+  if (totals.length) {
+    const lines = totals.map(line => wrapText(line, 238));
+    block(label("TOKENS") + lines.map(parts => `<div class="tok">${lineHtml(parts)}</div>`).join(""), 1 + lines.flat().length);
+  }
   if (descendants.length) {
     const busy = descendants.filter(child => isBusy(child.run)).length;
-    line(`<div class="section-title">Subagents (${descendants.length})<span class="busy-count">${busy} busy</span></div>`);
-    for (const child of descendants) lines.push(sidekick(child, input, true, slots > 1));
+    block(`<div class="section-title">${label("SUBAGENTS")}<span class="busy-count">${busy} busy</span></div>`);
+    for (const child of descendants) rows.push(sessionRow(child, input));
   }
 
-  let max = lines.length, left = slots;
-  while (max > 0 && lines[max - 1].slots <= left) left -= lines[--max].slots;
+  const activity = activityLines(run, true);
+  block(label("ACTIVITY"));
+  if (!activity.length) block('<div class="time one">No details yet. Actions show up here.</div>');
+  for (const entry of activity) {
+    const at = Date.parse(entry.ts);
+    const time = Number.isFinite(at) ? shortAge(input.now - at) : "";
+    const lines = wrapText(entry.text, entry.mark ? 182 : 204, 2);
+    const icon = entry.mark ? glyph(entry.mark === "!" ? "x" : "ask") : "";
+    block(`<div class="event ${entry.cls}"><span class="time">${time}</span>${icon}<span class="event-text">${lineHtml(lines, true)}</span></div>`, lines.length);
+  }
+
+  // Keep entire helper and activity rows together. Only Now can be taller
+  // than the viewport, so its wrapped lines scroll independently.
+  // 266px or 372px, less 56px for the header, footer and margins.
+  const slots = Math.floor(((input.wide ? 372 : 266) - 56) / 16);
+  let max = rows.length, left = slots;
+  while (max > 0 && rows[max - 1].slots <= left) left -= rows[--max].slots;
   const offset = Math.min(input.device.offset ?? 0, max);
   let end = offset;
   left = slots;
-  while (end < lines.length && lines[end].slots <= left) left -= lines[end++].slots;
-  return { g, blocks, lines: lines.slice(offset, end).map(row => row.html), offset, max };
-}
-
-function agentView(snap: FeedSnapshot, session: Session, input: ScreenInput, hint: string): { mode: string; sections: Sections } {
-  const { run } = session;
-  if (input.device.panel === "stats") {
-    return { mode: "v bot", sections: { head: header("STATS", snap, input.now),
-      body: `<div class="bp ag-body"><button class="run-title one" data-act="back">${esc(run.bot)}</button>${run.source === "cloud" ? cloudDetail(run).join("") : ""}${statsBody(run)}</div>`, foot: footer(hint, "bot") } };
+  while (end < rows.length && rows[end].slots <= left) left -= rows[end++].slots;
+  const visible = rows.slice(offset, end);
+  const notes = visible.flatMap(row => row.note === undefined ? [] : [row.note]);
+  const html = visible.map(row => row.html);
+  if (notes.length) {
+    const title = offset <= noteStart ? label(heading) : "";
+    html[Math.max(0, noteStart - offset)] = `<div class="status ${g.kind}${g.warning ? " escalated" : ""}">${title}
+      <div class="action" data-k="now">${glyph(g.icon)}<div class="sentence">${lineHtml(notes)}</div></div></div>`;
   }
-  const { g, blocks, lines, offset, max } = detailLines(session, input, snap.summary?.agents);
-  const top = botHeader(run, g, input, arrows(offset, max + 1), "page");
-  const body = `<div class="bp agent" data-refresh="${g.refreshAt}" data-agent="${esc(run.id)}">${top}${blocks}
-    <div class="recent"><div class="block-label">RECENT</div><div class="detail-lines">${lines.join("")}</div></div></div>`;
-  return { mode: "v bot glance detail", sections: { body, foot: footer(hint, "bot") } };
+  return {
+    run, g, offset, max, html: html.join(""),
+    next: offset === max ? 0 : Math.min(end, max),
+    helperOffsets: rows.flatMap((row, i) => row.child ? [Math.min(i, max)] : []),
+  };
 }
 
-function statsBody(run: Agent) {
-  const tokens = tokenSplit(run);
-  const head = tokenLine(run) || '<div class="time">No run breakdown</div>';
-  if (!tokens) return head;
-  const bars = [["Fresh input", tokens.uncached_input], ["Output", tokens.output], ["Reasoning", tokens.reasoning], ["Cache", tokens.cached_input]] as const;
-  return `<div class="stats">${head}${bars.map(([label, count]) =>
-    `<div class="metric">${label}<meter min="0" max="${Math.max(tokens.total, 1)}" value="${count}"></meter>${formatCount(count)}</div>`).join("")}</div>`;
+function agentView(detail: ReturnType<typeof detailLines>, input: ScreenInput, hint: string): DeviceView {
+  const { run, g, html, offset, max } = detail;
+  const nav = max ? arrows(offset, max + 1) : '<span class="row-nav">1/1</span>';
+  const top = botHeader(run, g, input, nav, "page");
+  const body = `<div class="bp agent" data-refresh="${g.refreshAt}" data-agent="${esc(run.id)}">${top}<div class="detail-lines ${g.kind}">${html}</div></div>`;
+  return { mode: "v bot glance detail", sections: { body, foot: footer(hint, "bot") } };
 }
 
 function logStatus(agent: Agent, now: number): { text: string; cls: string } {
@@ -736,20 +841,20 @@ function logView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
   const parent = agent.parent_id ? snap.summary?.agents.find((item) => item.id === agent.parent_id) : undefined;
   const status = logStatus(agent, input.now);
   const nextMinute = input.now + 60_000 - ((input.now - agent.last_activity_ms) % 60_000);
-  const { lines, doneSteps, size, pages } = logLayout(agent, input.wide);
+  const { sheets, doneSteps, pages } = logLayout(agent, input.wide);
   const collapsed = doneSteps > 0 ? `<div class="lg-sum">✓ ${doneSteps} step${doneSteps === 1 ? "" : "s"} done</div>` : "";
   const page = ((input.device.logPage % pages) + pages) % pages;
-  const shown = lines.slice(page * size, (page + 1) * size);
+  const shown = sheets[page];
   const rows = shown
     .map(
-      (line) =>
+      ({ line, parts }) =>
         `<div class="lg-row${line.cls ? ` ${line.cls}` : ""}"><span class="lg-tm">${esc(agoLabel(line.ts, input.now))}</span>` +
-        `<span class="lg-slot">${slotMark(line.mark)}</span><span class="lg-tx one">${esc(line.text)}</span></div>`,
+        `<span class="lg-slot">${slotMark(line.mark)}</span><span class="lg-tx">${lineHtml(parts, true)}</span></div>`,
     )
     .join("");
   const g = glance(agent, input.now);
   const title = agent.parent_id ? helperName(agent, g).toUpperCase()
-    : agent.nickname?.toUpperCase() || g.task || agent.bot.toUpperCase();
+    : agent.nickname?.toUpperCase() || agent.bot.toUpperCase();
   const body =
     `<div class="lg" data-refresh="${nextMinute}" data-act="back" data-agent="${esc(agent.id)}" style="--c:${sprite.color}">` +
     `<div class="lg-h"><span class="t-pet">${character(sprite, 20, g.face, "", false)}</span>` +
@@ -865,8 +970,9 @@ export function deviceView(snap: FeedSnapshot, input: ScreenInput): DeviceView {
     return { mode: "v friends social", sections: { head, body, foot: footer(hint, input.device.page) } };
   }
   const sharing = input.device.page === "settings" && settingsIds(snap)[input.device.index] === "__sharing__";
+  const ctx = controlContext(snap, input);
   const hint = sharing && social ? social.message || (social.me ? "Toggle sharing" : "Sign in")
-    : selectionHint(input.device, controlContext(snap, input));
+    : selectionHint(input.device, ctx);
   if (input.device.page === "settings") return settingsView(snap, input, hint);
   if (input.device.page === "friends") return friendsView(snap, input, hint);
   const summary = snap.summary;
@@ -874,15 +980,10 @@ export function deviceView(snap: FeedSnapshot, input: ScreenInput): DeviceView {
     const agent = summary.agents.find((item) => item.id === input.device.log);
     if (agent) return logView(snap, agent, input, hint);
   }
+  if (ctx.detail) return agentView(ctx.detail, input, hint);
   if (input.device.drill && summary) {
     const bot = bots(summary).find(item => item.bot === input.device.bot);
-    if (bot) {
-      if (input.device.panel === "agent" || input.device.panel === "stats") {
-        const session = listRows(bot, input.device)[0];
-        if (session) return agentView(snap, session, input, hint);
-      }
-      return treeView(snap, bot, input, hint);
-    }
+    if (bot) return treeView(snap, bot, input, hint);
   }
   if (input.device.page === "sleeping" && summary) return sleepingView(snap, input, hint);
   if (!summary) return { mode: "v empty", sections: { head: header("WORKING", snap, input.now), foot: footer(hint, "main") } };

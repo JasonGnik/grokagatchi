@@ -65,7 +65,9 @@ test("unnamed helpers use the same fallback in the row, footer and log", () => {
     ui.press("open");
     ui.press("down");
     assert.ok(ui.sections().body.includes(`class="grow one">${label}<`));
-    assert.ok(ui.sections().foot.includes(`Enter: open ${label} log`));
+    assert.ok(ui.sections().foot.includes(`Enter: open ${label}`));
+    assert.equal(ui.press("open").selected, helper.id);
+    assert.ok(ui.sections().body.includes(`class="one pet-name" title="Grid">${label}<`));
     assert.equal(ui.press("open").log, helper.id);
     assert.ok(ui.sections().body.includes(`class="lg-nm">${label.toUpperCase()}<`));
   }

@@ -33,6 +33,9 @@ test("long Unicode names stay intact for navigation and escaped in tiles, helper
   press("down");
   assert.ok(view().foot.includes(helperHtml));
   press("open");
+  assert.equal(input.device.selected, "child");
+  assert.ok(view().body.includes(helperHtml));
+  press("open");
   assert.equal(input.device.log, "child");
   const log = view().body;
   assert.ok(log.includes(helperHtml));
@@ -80,6 +83,9 @@ test("Bot rows omit models while Session and log headers escape each run's own m
   assert.doesNotMatch(body(), /model-label/);
   press("down");
   press("open");
+  assert.equal(input.device.selected, child.id);
+  assert.match(body(), /class="model-label one">sonnet<\/span>/);
+  press("open");
   assert.equal(input.device.log, child.id);
   assert.match(body(), /class="model-label one">sonnet<\/span>/);
   child.model = null;
@@ -106,6 +112,8 @@ test("Bot reserves space for the overflow count while scrolling through helpers"
       assert.ok(body.includes(`+${children.length - visible} more`));
     }
     press("open");
+    assert.equal(input.device.selected, helpers.at(-1));
+    press("open");
     assert.equal(input.device.log, helpers.at(-1));
   }
 });
@@ -122,4 +130,94 @@ test("narrow Bot fits two sessions and four helpers even when both sessions have
   assert.equal(body.match(/class="ag-row\b/g)?.length, 2);
   assert.equal(body.match(/data-child=/g)?.length, 4);
   assert.doesNotMatch(body, /model-label|astra|medium/);
+});
+
+function sessionPage(agents, wide = false) {
+  const snap = { summary: { agents } };
+  const input = { now, wide, device: device(), appearance: { characters: {} }, acked: new Set() };
+  const context = () => controlContext(snap, input);
+  const press = key => input.device = applyControl(input.device, key, context()).device;
+  press("open");
+  press("open");
+  return { press, context, body: () => deviceView(snap, input).sections.body };
+}
+
+test("NEXT covers every character of Now, long words and all 30 actions, then wraps", () => {
+  const text = ("Read rollout.rs and ran cargo test, 173 passed. " + "MapTile".repeat(48)).slice(0, 300);
+  const recent_log = Array.from({ length: 30 }, (_, i) => ({
+    kind: "message", text: "Checked " + i + " files", ts: new Date(now - (30 - i) * 60000).toISOString(),
+  }));
+  for (const wide of [false, true]) {
+    const ui = sessionPage([{ ...root, note: { text, at_ms: now }, recent_log }], wide);
+    const top = ui.body();
+    let note = "";
+    const events = new Set();
+    for (let i = 0; i <= ui.context().maxOffset; i++) {
+      const html = ui.body();
+      const sentence = html.match(/class="sentence">(.+?)<\/div>/)?.[1] ?? "";
+      assert.doesNotMatch(sentence, / one|…/);
+      note += sentence.replace(/<[^>]+>/g, "");
+      for (const match of html.matchAll(/Checked (\d+) files/g)) events.add(Number(match[1]));
+      if (!ui.press("page").offset) break;
+    }
+    assert.equal(ui.body(), top);
+    assert.equal(note, text);
+    assert.deepEqual([...events], Array.from({ length: 30 }, (_, i) => 29 - i));
+  }
+});
+
+test("nested sessions use their own status, activity and exact token splits", () => {
+  const tokens = (uncached_input, output, cached_input) => ({ source: "rollout", uncached_input, output, cached_input });
+  const child = { ...root, id: "child", nickname: "Spark", parent_id: "root", tokens: tokens(80000, 8000, 1200000),
+    note: { text: "Checking orbit.ts", at_ms: now }, progress: { kind: "steps", done: 1, total: 3 },
+    recent_log: [{ kind: "run", text: "Ran cargo test, 173 passed" }, { kind: "read", text: "Read rollout.rs" }] };
+  const leaf = { ...root, id: "leaf", parent_id: "child", plain_activity: "Drawing rings", tokens: tokens(15000, 7000, 400000) };
+  const ui = sessionPage([{ ...root, tokens: tokens(140000, 2000, 1200000) }, child, leaf], true);
+  assert.match(ui.body(), /this run 142k new · 1.2M cached.*subagents 110k new · 1.6M cached/s);
+  assert.match(ui.body(), /Spark.*Checking orbit.ts.*88k new · 1.2M cached.*Drawing rings.*22k new · 400k cached/s);
+  assert.doesNotMatch(ui.body(), /[$€£]/);
+  const selected = ui.press("down");
+  assert.equal(selected.helper, child.id);
+  assert.equal(ui.press("open").selected, child.id);
+  assert.match(ui.body(), /GOAL.*NOW.*Checking orbit.ts.*PROGRESS.*1 of 3.*TOKENS.*this run 88k new.*subagents 22k new.*SUBAGENTS.*Drawing rings.*ACTIVITY.*Read rollout.rs.*Ran cargo test, 173 passed/s);
+  assert.deepEqual(ui.press("back"), selected);
+  assert.equal(ui.press("down").helper, leaf.id);
+  assert.equal(ui.press("open").selected, leaf.id);
+  assert.doesNotMatch(ui.body(), /SUBAGENTS|Checking orbit/);
+  assert.deepEqual(ui.press("home"), device());
+});
+
+test("short legacy notes and generic commands remain readable without a token breakdown", () => {
+  const ui = sessionPage([{ ...root, note: { text: "Checking", at_ms: now },
+    recent_log: [{ kind: "run", text: "Ran a command", ts: new Date(now - 120000).toISOString() }] }]);
+  assert.match(ui.body(), /NOW.*Checking.*ACTIVITY.*2m.*Ran a command/s);
+  assert.doesNotMatch(ui.body(), /TOKENS|SUBAGENTS|model-label/);
+});
+
+test("long goals, action lines and child notes share the LCD widths without limiting Now", () => {
+  const file = "Orbit".repeat(20) + ".rs";
+  const text = "Read " + file;
+  const ui = sessionPage([{ ...root, goal_source: "codex_goal", goal: "Review " + file,
+    recent_log: [{ kind: "read", text }] },
+    { ...root, id: "helper", parent_id: root.id, note: { text, at_ms: now } }], true);
+  const parts = selector => ui.body().split('class="' + selector + '">')[1].split("</div>")[0];
+  assert.equal(parts("big-goal").match(/text-line/g).length, 3);
+  assert.equal(parts("event-text").match(/text-line/g).length, 2);
+  assert.equal(parts("hl2").split("</button>")[0].match(/text-line/g).length, 2);
+  ui.press("down");
+  ui.press("open");
+  const sentence = parts("sentence");
+  assert.equal(sentence.replace(/<[^>]+>/g, ""), text);
+  assert.doesNotMatch(sentence, / one|…/);
+});
+
+test("incomplete and estimated splits cannot create a subagent total", () => {
+  const tokens = { source: "rollout", uncached_input: 12, output: 5, cached_input: 9 };
+  for (const missing of [undefined, { ...tokens, cached_input: undefined }, { ...tokens, source: "opencode_estimate" }]) {
+    const ui = sessionPage([{ ...root, tokens }, { ...root, id: "a", parent_id: root.id, tokens },
+      { ...root, provider: "opencode", id: "b", parent_id: root.id, tokens: missing }], true);
+    assert.match(ui.body(), /this run 17 new · 9 cached/);
+    assert.doesNotMatch(ui.body(), /subagents \d|NaN/);
+    assert.equal(ui.body().match(/child-tokens/g).length, 1);
+  }
 });

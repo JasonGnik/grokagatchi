@@ -234,7 +234,7 @@ test("a waiting session takes priority and its goal is escaped on Bot", () => {
   assert.doesNotMatch(html, /<checkout>|pips/);
 });
 
-test("plain actions and Recent hide commands and paths", () => {
+test("plain actions and legacy Activity hide commands and paths", () => {
   const run = { ...project, plain_activity: "Editing src/example.ts", recent_log: [
     { kind: "run", text: "cargo test -p pretend", ts: new Date(now).toISOString() },
     { kind: "message", text: "Finished 30% using exec_command", ts: new Date(now).toISOString() },
@@ -327,17 +327,28 @@ test("an ended error keeps its reason and run time off Home", () => {
   assert.match(deviceView(feed, input).sections.body, /Login failed on the CRM/);
 });
 
-test("Recent scrolls through all helpers while keeping the session blocks in place", () => {
+test("the whole session scrolls through all helpers to Activity and back", () => {
   const input = { now, device: { ...device(), drill: "garden", selected: "garden", bot: run("garden").bot, panel: "agent" },
     appearance: { characters: {} }, acked: new Set() };
   const body = () => deviceView(snap, input).sections.body;
   const first = body();
-  assert.match(first, /Found 2 failing checks.*Subagents \(4\).*Ada/s);
+  assert.match(first, /Fix the login bug.*Found 2 failing checks.*2 of 4 subagents done.*SUBAGENTS.*Ada/s);
   assert.doesNotMatch(first, /Turing/);
-  const steps = controlContext(snap, input).maxOffset;
-  for (let i = 0; i < steps; i++) input.device = applyControl(input.device, "down", controlContext(snap, input)).device;
-  assert.match(body(), /Fix the login bug.*2 of 4 subagents done.*Turing/s);
-  for (let i = 0; i < steps; i++) input.device = applyControl(input.device, "up", controlContext(snap, input)).device;
+  const ctx = () => controlContext(snap, input);
+  const press = key => input.device = applyControl(input.device, key, ctx()).device;
+  const seen = new Set();
+  const limit = ctx().maxOffset + ctx().helpers.length + 1;
+  for (let i = 0; i < limit; i++) {
+    press("down");
+    if (input.device.helper) {
+      seen.add(input.device.helper);
+      assert.ok(body().includes('data-child="' + input.device.helper + '"'));
+    }
+  }
+  assert.deepEqual([...seen], ctx().helpers);
+  assert.match(body(), /Turing.*ACTIVITY.*Found 2 failing checks.*Checked the sign-in form.*Started 4 subagents/s);
+  assert.doesNotMatch(body(), /Fix the login bug/);
+  for (let i = 0; i < limit; i++) press("up");
   assert.equal(body(), first);
 });
 

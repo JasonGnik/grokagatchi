@@ -3,7 +3,7 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 pub const MAX_TEXT_CHARS: usize = 80;
-pub const LOG_LIMIT: usize = 90;
+pub const LOG_LIMIT: usize = 116;
 pub(crate) const SUMMARY_LIMIT: usize = 240;
 const NOTE_LIMIT: usize = 400;
 

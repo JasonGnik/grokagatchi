@@ -1,7 +1,7 @@
 // One table drives the three buttons, the keys, and the footer line.
 // BACK pops one screen or moves to the previous enabled page. HOME opens the highlighted Main tile or returns to Main.
 // NEXT PAGE cycles Main, Sleeping, Friends, and Settings, and turns a
-// multi-page grid or log first. Arrows move the selection. Enter, Space,
+// multi-page grid or log first. Within a session it scrolls and wraps. Arrows move the selection. Enter, Space,
 // and a click open or change it. Esc and Backspace are BACK.
 // Cmd+Plus, Cmd+Minus, and Cmd+0 resize. The footer is one line about the selection.
 
@@ -31,7 +31,7 @@ export interface Device extends Navigation {
   bot?: string;
   selected?: string;
   helper?: string;
-  panel?: "history" | "agent" | "stats";
+  panel?: "history" | "agent";
   offset?: number;
   row: number;
   /** Agent whose activity log is open. Null on every other screen. */
@@ -91,6 +91,9 @@ export interface ActionContext {
   rows: string[];
   logPages: number;
   maxOffset: number;
+  nextOffset: number;
+  /** First row of each selectable subagent in the scrolling session. */
+  helperOffsets: number[];
   helpers: string[];
   rowName: (id: string) => string;
 }
@@ -144,6 +147,10 @@ function push(current: Device, changes: Partial<Device>): Device {
   return { ...current, ...changes, parent: current };
 }
 
+export function openSession(current: Device, selected: string): Device {
+  return push(current, { selected, panel: "agent", row: 0, helper: undefined, offset: 0 });
+}
+
 export function openLog(current: Device, log: string): Device {
   return push(current, { log, logPage: 0 });
 }
@@ -162,7 +169,7 @@ function switchPanel(current: Device): Device {
 }
 
 export function botHistory(current: Device): Device {
-  while (current.parent && (current.panel === "agent" || current.panel === "stats" || current.log)) {
+  while (current.parent && (current.panel === "agent" || current.log)) {
     current = current.parent;
   }
   return current.panel === "history" ? current : switchPanel(current);
@@ -178,9 +185,8 @@ export function stepScale(scale: number, dir: 1 | -1 | 0): number {
 /** The one footer line. Empty when Enter would do nothing. */
 export function selectionHint(device: Device, ctx: ActionContext): string {
   if (device.log) return "";
-  if (device.helper) return `Enter: open ${ctx.rowName(device.helper)} log`;
-  if (device.panel === "agent") return "Enter: log · NEXT: stats";
-  if (device.panel === "stats") return "Enter: back · NEXT: log";
+  if (device.helper) return `Enter: open ${ctx.rowName(device.helper)}`;
+  if (device.panel === "agent") return ctx.maxOffset ? "Enter: log · NEXT: scroll" : "Enter: log";
   if (device.panel === "history") return ctx.rows.length ? "Enter: agent · NEXT: live" : "NEXT: live";
   if (device.drill) return ctx.rows.length ? "Enter: agent · NEXT: history" : "NEXT: history";
   if (device.page === "main") {
@@ -257,8 +263,7 @@ function turn(device: Device, ctx: ActionContext): Step {
     return done({ ...device, logPage: device.logPage + 1 });
   }
   if (device.drill && !device.log) {
-    if (device.panel === "agent") return done(push(device, { panel: "stats", helper: undefined }));
-    if (device.panel === "stats") return device.selected ? done(openLog(device, device.selected)) : noop(device);
+    if (device.panel === "agent") return done({ ...device, helper: undefined, offset: ctx.nextOffset });
     return done(switchPanel(device));
   }
   if (!device.log && !device.drill && !device.notice && device.page === "main" && ctx.paged) {
@@ -275,13 +280,12 @@ function turn(device: Device, ctx: ActionContext): Step {
 function openSelection(device: Device, ctx: ActionContext): Step {
   if (device.log) return noop(device);
   if (device.notice) return done(device, { sharing: device.notice === "github" });
-  if (device.panel === "stats") return done(goBack(device));
   if (device.drill) {
-    if (device.helper) return done(openLog(device, device.helper));
+    if (device.helper) return done(openSession(device, device.helper));
     const id = device.panel === "agent" ? device.selected : ctx.rows[device.row];
     if (!id) return noop(device);
     if (device.panel === "agent") return done(openLog(device, id));
-    return done(push(device, { selected: id, panel: "agent", offset: 0 }));
+    return done(openSession(device, id));
   }
   if (device.page === "friends") return ctx.signedOut ? done(push(device, { notice: "github" })) : noop(device);
   if (device.page === "settings") return changeSettings(device, ctx, 1);
@@ -308,14 +312,25 @@ function move(device: Device, control: "left" | "right" | "up" | "down", ctx: Ac
   if (device.drill) {
     if (control !== "up" && control !== "down") return noop(device);
     const dir = control === "down" ? 1 : -1;
-    if (device.panel === "stats") return noop(device);
     if (!device.panel && device.row === ctx.rows.length - 1 && ctx.helpers.length) {
       const index = ctx.helpers.indexOf(device.helper ?? "");
       if (dir > 0 || index >= 0) return done({ ...device, helper: ctx.helpers[Math.min(index + dir, ctx.helpers.length - 1)] });
     }
     if (device.panel === "agent") {
-      const offset = slide(device.offset ?? 0, ctx.maxOffset + 1, dir);
-      return offset === (device.offset ?? 0) ? noop(device) : done({ ...device, helper: undefined, offset });
+      const current = Math.min(device.offset ?? 0, ctx.maxOffset);
+      const selected = ctx.helpers.indexOf(device.helper ?? "");
+      // A short tail can fit multiple selectable rows at the same final offset.
+      const adjacent = selected + dir;
+      if (selected >= 0 && ctx.helpers[adjacent]) {
+        const target = ctx.helperOffsets[adjacent];
+        return done({ ...device, offset: dir < 0 ? Math.min(current, target) : target, helper: ctx.helpers[adjacent] });
+      }
+      const offset = slide(current, ctx.maxOffset + 1, dir);
+      if (offset === current && selected >= 0) return noop(device);
+      // Hover can select the final child before it reaches the top of the window.
+      if (dir > 0 && selected >= 0 && offset <= ctx.helperOffsets[selected]) return done({ ...device, offset });
+      const index = dir > 0 ? ctx.helperOffsets.indexOf(offset) : ctx.helperOffsets.lastIndexOf(offset);
+      return done({ ...device, offset, helper: ctx.helpers[index] });
     }
     return done(selectRow(device, slide(device.row, ctx.rows.length, dir), ctx.rows));
   }

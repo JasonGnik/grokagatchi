@@ -24,7 +24,7 @@ Preconditions:
 - The demo cast includes every state and the nicknames explorer, worker-1, and worker-2.
 
 - **States and sprites.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive playground`. Check the working and thinking sprites, their 12×12 view boxes and the error row.
-- **Sub-agents.** The same drive finds explorer, worker-1, and worker-2 in `.hr`, matching nicknames in `GET /summary`. The middle column is that subagent's `plain_activity`, blank when the field is empty. The count under each name has no `$`.
+- **Sub-agents.** The same drive finds explorer, worker-1, and worker-2 in `.hr`, matching nicknames in `GET /summary`. Each row shows the current note or its `plain_activity` fallback, blank when both are absent. The count under each name has no `$`.
 - **Weekly limit.** Check the provider count, remaining allowance and arc on the Codex ring.
 - **Live update.** A subagent changes status without a reload. Inspect `playground.png` and `playground.txt`.
 
@@ -32,5 +32,5 @@ Preconditions:
 
 - The older finished demo bot is in Sleeping. The error stays on Home.
 - `samples/summary.fixtures.json` is every agent `done`. Driving the playground against it does not cover the states. The drive SKIP lines say to launch `--sample demo`.
-- Scroll down to see subagent activities below Recent. Wait for a subagent to change status.
+- Scroll down to see subagent activities above Activity. Wait for a subagent to change status.
 - The Linux drive renders the Vite webview. The macOS tray, the missing Dock icon, and hide-on-blur are a different entry point and this map does not cover them.

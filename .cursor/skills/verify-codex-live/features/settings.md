@@ -10,7 +10,7 @@ The server URL lives in the Advanced window, never on the LCD. Every URL is merg
 - `settings-setup` starts from a fresh config with no server. The LCD says "Watch Codex or Claude Code sessions" and “Watch on another machine” opens Advanced to paste and test the address. No remote host is baked in. Saving the launched URL brings the grid back.
 - `settings-upgrade` keeps saved addresses from either bundle. Window and appearance files alone leave setup unconfigured.
 - `settings-chooser` checks all three first-run choices and button navigation.
-- `settings-demo` checks offline simulation, persistence, live log, nested clicks, past sessions, Stats and exit.
+- `settings-demo` checks offline simulation, persistence, live log, nested clicks, past sessions, separate new and cached counts and exit.
 - `settings-connect` pastes a URL into Advanced from the empty state. Test answers within 5 seconds, Save starts the poller, and the device leaves Setup for Main.
 
 ## How to get to it (user POV)
@@ -34,7 +34,7 @@ Preconditions:
 - **Upgrade.** `previous_build_keeps_its_server_and_a_fresh_install_does_not` reads the older files. A saved URL is kept. A previous launch without a saved URL opens the chooser. A fresh directory stays empty.
 - **Connect.** With the device on Setup, a second page opens Advanced, pastes the launched URL, and presses Test, then Save. Test shows Connected within 5 seconds. The device page leaves Setup and shows WORKING, and the bridge's poll count goes up.
 
-Choose Try Demo with HOME or the mouse. Reload and open Starpatch, a child preview, History and Stats. Exit Demo in Settings. The drive restores its original mock URL.
+Choose Try Demo with HOME or the mouse. Reload and open Starpatch, a subagent, History and a past session with tokens. Exit Demo in Settings. The drive restores its original mock URL.
 
 ## Gotchas
 

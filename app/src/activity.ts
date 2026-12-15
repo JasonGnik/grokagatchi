@@ -107,3 +107,19 @@ export function shortError(raw: string): string {
   if (raw.length > BRIEF || commandPrefix.test(raw.toLowerCase())) return "Something failed";
   return /^[A-Z][a-z]+(?: [a-z]+)+$/.test(raw) ? raw : "Something failed";
 }
+
+// A reported outcome is already display text. Legacy entries can instead be
+// tool calls or commands with arguments. Leave those to the classifiers above.
+export function reportedActivity(text: string): string {
+  // The server already redacted and shortened these lines. Keep them as sent so
+  // commands, flags and file names stay readable; only internal tool names and
+  // credential words are refused here as a second guard.
+  if (/[\n|;&<>]|\b(?:exec_command|apply_patch|tool_result|session_start|spawn_agent|authorization|password|helpers?)\b|(?:^|\s)--?[\w-]*(?:token|key|secret|passw)|\b[\w-]*(?:token|key|secret|passw)[\w-]*=/i.test(text) || /^Ran (?:python3?|node|bash|sh|zsh) -$/.test(text)) return "";
+  if (/^(?:Spawned|Started) (?:a|\d+) subagents?$/.test(text)) return "";
+  if (/^(?:Ran|Read|Edited|Wrote|Created|Deleted|Updated|Searched|Spawned|Started) \S/.test(text)) {
+    return /^(?:Ran a command|Read a file|Edited a file|Searched the code|Made a web request)$/.test(text) ? "" : text;
+  }
+  if (/^(?:Added|Built|Building|Checked|Checking|Found|Investigating|Reviewing|Reviewed|Tested|Tests|Updated|Verifying|Verified|Fixed|Opened|Created|Deployed|Completed|Failed|Skipped|Finished ·|Needs you:) /.test(text)
+      && text !== "Checked a running command") return text;
+  return "";
+}
