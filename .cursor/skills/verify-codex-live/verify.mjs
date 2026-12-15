@@ -904,8 +904,13 @@ async function checkDelta(ctx) {
     await page.keyboard.press("Enter");
     await page.locator(".agent").waitFor();
     const now = (await page.locator(".bp").innerText()).replace(/\s+/g, " ");
-    if (/private-fixture-argument|exec_/.test(frame.data + now)) throw new Error("raw command arguments escaped redaction");
-    if (!now.includes("Ran tests") || /Ran Ran|cargo/.test(now)) throw new Error(now);
+    await assertGeometry(page);
+    await scrollToDetail(page, ".event");
+    const activity = await page.locator(".event-text").first().innerText();
+    if (/private-fixture-argument|exec_/.test(frame.data + now + await page.locator(".bp").innerText())) throw new Error("raw command arguments escaped redaction");
+    if (!now.includes("Running tests") || /Ran Ran|cargo/.test(now) || activity !== "Ran cargo test" ||
+        activity !== delta.upserted[0].recent_log.at(-1).text) throw new Error(now + " " + activity);
+    await assertGeometry(page);
     await capture(page, ctx.evidence, "delta-working");
     return `upserted ${target.id} working; popup now ${now}`;
   } finally {
@@ -1026,32 +1031,35 @@ async function findHomeTile(page, bot) {
   throw new Error("missing Home tile " + bot);
 }
 
-async function scrollToHelper(page, id) {
-  const row = page.locator(`.agent .hr[data-child="${id}"]`);
-  await page.mouse.move(0, 0);
+async function scrollPosition(page) {
   const nav = page.locator(".agent .row-nav");
-  const count = await nav.count() ? Number((await nav.innerText()).match(/\/(\d+)/)?.[1]) : 1;
+  if (!await nav.count()) return [1, 1];
+  const match = (await nav.innerText()).match(/(\d+)\/(\d+)/);
+  if (!match) throw new Error("missing session position");
+  return match.slice(1).map(Number);
+}
+
+async function scrollToDetail(page, selector) {
+  const target = page.locator(".agent " + selector).first();
+  await page.mouse.move(0, 0);
+  const [position, count] = await scrollPosition(page);
+  if (await target.isVisible()) return;
+  for (let i = 1; i < position; i++) await page.keyboard.press("ArrowUp");
   for (let i = 0; i < count; i++) {
-    if (await row.isVisible()) return;
-    await page.keyboard.press("ArrowUp");
-  }
-  for (let i = 1; i < count; i++) {
+    if (await target.isVisible()) return;
     await page.keyboard.press("ArrowDown");
-    if (await row.isVisible()) return;
   }
-  throw new Error("missing subagent " + id);
+  throw new Error("missing session content " + selector);
+}
+
+async function scrollToHelper(page, id) {
+  await scrollToDetail(page, `.hr[data-child="${id}"]`);
 }
 
 async function openAgent(page) {
   if (await page.locator(".resting").count()) await page.locator(".hit[data-act=page]").click();
   await page.keyboard.press("Enter");
   await page.locator(".agent .block-label", { hasText: "GOAL" }).waitFor({ timeout: 3000 });
-  if (await page.locator(".tok").count()) throw new Error("tokens outside Stats");
-}
-
-async function openStats(page) {
-  await page.locator(".hit[data-act=page]").click();
-  await page.locator(".v-t", { hasText: "STATS" }).waitFor({ timeout: 3000 });
 }
 
 async function castOverview(ctx, poll) {
@@ -1132,23 +1140,32 @@ async function checkOverview(ctx, screen) {
       if (screen === "agent") {
         await openAgent(page);
         const agent = page.locator(".agent");
-        if (await agent.getAttribute("data-agent") !== "session-0" || !/Working on live-tree[\s\S]*Reviewing changes[\s\S]*Running \d+ min[\s\S]*RECENT/.test(await agent.innerText()) ||
-          !await agent.locator(".status .dot").isVisible() || await agent.locator(".event").count() !== 3 ||
-          await agent.locator(".event .time").count() !== 3) throw new Error(await agent.innerText());
+        if (await agent.getAttribute("data-agent") !== "session-0" || !/Working on live-tree[\s\S]*Reviewing changes[\s\S]*Running \d+ min/.test(await agent.innerText()) ||
+          !await agent.locator(".status .dot").isVisible()) throw new Error(await agent.innerText());
         const before = await agent.locator(".detail-lines").innerText();
-        await scrollToHelper(page, "finished-child");
+        await scrollToDetail(page, ".busy-count");
+        if (await agent.locator(".busy-count").innerText() !== "3 busy") throw new Error("lost busy count");
+        for (const id of ["sidekick-0", "sidekick-1", "sidekick-2", "finished-child"]) {
+          await scrollToHelper(page, id);
+          const row = agent.locator(`.hr[data-child="${id}"]`);
+          if (await row.locator("svg.spr").count() !== 1 ||
+              !await row.locator(id === "finished-child" ? ".check" : ".dot").isVisible()) throw new Error("wrong face " + id);
+          await assertGeometry(page);
+        }
+        const finished = agent.locator(".hr.finished");
+        if (!await finished.locator(".check").isVisible() || await finished.locator(".hn").innerText() !== "Tickbit" ||
+            await finished.locator(".grow").innerText() !== "· Checks") throw new Error(await agent.innerText());
+        await scrollToDetail(page, ":nth-match(.event, 3)");
+        if (!/ACTIVITY/.test(await agent.innerText()) || await agent.locator(".event .time").count() !== await agent.locator(".event").count()) throw new Error(await agent.innerText());
         if (before === await agent.locator(".detail-lines").innerText()) throw new Error("detail did not scroll");
-        if (await agent.locator(".busy-count").innerText() !== "3 busy" ||
-          await agent.locator(".hr .dot").count() !== 3 || await agent.locator(".hr svg.spr").count() !== 4 ||
-          !await agent.locator(".hr.finished .check").isVisible() || !(await agent.innerText()).includes("Tickbit · Checks")) throw new Error(await agent.innerText());
         await assertGeometry(page);
-        for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
-        if (await agent.locator(".detail-lines").innerText() !== before) throw new Error("scroll back lost recent activity");
+        await scrollToDetail(page, ".big-goal");
+        if (await agent.locator(".detail-lines").innerText() !== before) throw new Error("scroll back lost session");
         await next();
-        if (await page.locator(".metric").count() !== 4) throw new Error("Stats missing token split");
+        if (await agent.locator(".big-goal").count()) throw new Error("NEXT did not scroll");
         await assertGeometry(page);
         await page.locator(".hit[data-act=back]").click();
-        if (!await agent.isVisible()) throw new Error("Stats back lost selection");
+        if (await page.locator(".ag-row.sel").getAttribute("data-id") !== "session-0") throw new Error("BACK lost selection");
       }
     }
     await assertGeometry(page);
@@ -1214,7 +1231,7 @@ async function checkSubs(ctx) {
     if (row.extra.includes("$")) throw new Error(`${name} token label ${row.extra}`);
     const agent = body.agents.find((item) => item.nickname === name);
     const shown = rows.find((item) => item.name === name);
-    const activity = (agent?.plain_activity ?? "").trim();
+    const activity = (agent?.note?.text || agent?.plain_activity || "").trim();
     if (!shown || shown.activity !== activity) throw new Error(`${name} activity ${JSON.stringify(shown)} wanted ${JSON.stringify(activity)}`);
     if (!activity && shown.activity) throw new Error(`${name} filled a missing phrase with ${shown.activity}`);
     if (shown.activity === "Working" || shown.activity === "Finished") throw new Error(`${name} repeats the status word`);
@@ -1291,7 +1308,11 @@ async function checkActivity(ctx) {
 }
 
 async function checkLog(ctx) {
-  const agent = await webApp(ctx.instance);
+  return withDemoCast(ctx, agents => checkActivityLines(ctx, agents.find(a => a.id === "demo-web")));
+}
+
+async function checkActivityLines(ctx, agent) {
+  await ctx.page.clock.setFixedTime(new Date());
   const edited = [...agent.recent_log].reverse().find((entry) => entry.kind === "edit");
   if (!edited) throw new Error("demo log has no edit");
   await ctx.page.locator("[data-bot='Web App']").click();
@@ -1299,30 +1320,134 @@ async function checkLog(ctx) {
   if (/\bLOG\b/.test(text)) throw new Error("the log opened by itself");
   if (/exec_|apply_patch|tool_result|session_start/.test(text)) throw new Error("a raw event is on the LCD");
   await openAgent(ctx.page);
+  await scrollToDetail(ctx.page, ":nth-match(.event, 4)");
   const detail = await ctx.page.locator(".agent").innerText();
   if (/exec_|apply_patch|tool_result|session_start/.test(detail)) throw new Error(detail);
-  if (edited.text !== "alloc.rs" || detail.includes(edited.text)) throw new Error("file name reached Recent");
-  const shown = "Edited a file";
-  if (!detail.includes(shown)) throw new Error(`missing earlier line ${shown}`);
+  const actions = await ctx.page.locator(".event-text").allTextContents();
+  if (edited.text !== "Edited alloc.rs" ||
+      actions.slice(0, 4).join("|") !== "Ran cargo test, 173 passed|Edited alloc.rs|Read rollout.rs|Ran a command") throw new Error(detail);
+  const times = await ctx.page.locator(".event .time").allTextContents();
+  if (times.slice(0, 4).join("|") !== "now|1m|2m|4m") throw new Error(times.join());
+  await assertGeometry(ctx.page);
   await ctx.page.locator(".hit[data-act=back]").click();
   await ctx.page.locator(".hit[data-act=back]").click();
-  return `earlier line is ${shown}`;
+  return "newest first, file names, test outcome and legacy command";
 }
 
-async function checkModel(ctx) {
-  const agent = await webApp(ctx.instance);
-  await ctx.page.locator("[data-bot='Web App']").click();
-  await openAgent(ctx.page);
-  await openStats(ctx.page);
-  const text = await ctx.page.locator(".lcd").innerText();
-  if (agent.model && text.includes(agent.model)) throw new Error(`model id ${agent.model} is on the LCD`);
-  if (!text.includes("tokens this run")) throw new Error(text);
-  await ctx.page.locator(".hit[data-act=home]").click();
-  return "Stats omits the model id and shows run usage";
+// Hold all four children, including the rotating reviewer, while comparing
+// the rendered selection and sums with one specific feed snapshot.
+async function withDemoCast(ctx, check) {
+  const url = ctx.instance.serverUrl + "/cast";
+  const response = await fetch(url, { method: "POST", body: JSON.stringify({ layout: "demo" }) });
+  if (!response.ok) throw new Error("could not freeze demo");
+  try {
+    return await check((await summaryOf(ctx.instance)).body.agents);
+  } finally {
+    await fetch(url, { method: "DELETE" });
+  }
+}
+
+async function checkSessionScroll(ctx) {
+  const { page } = ctx;
+  return withDemoCast(ctx, async agents => {
+    await page.clock.setFixedTime(new Date());
+    const run = agents.find(agent => agent.id === "demo-web");
+    if (run.note.text.length < 300) throw new Error("short mock note");
+    await reachMain(page);
+    await page.locator("[data-bot='Web App']").click();
+    await openAgent(page);
+    const [first, count] = await scrollPosition(page);
+    if (first !== 1 || count < 3) throw new Error("missing scroll position");
+    await page.locator(".big-goal").hover();
+    await page.mouse.wheel(0, 100);
+    await page.locator(".big-goal").waitFor({ state: "detached", timeout: 2000 });
+    await page.waitForTimeout(100);
+    await page.mouse.wheel(0, -100);
+    await page.locator(".big-goal").waitFor({ timeout: 2000 });
+    const labels = new Set();
+    let note = "", previous = 0;
+    for (let i = 0; i < count; i++) {
+      const [position, total] = await scrollPosition(page);
+      if (position <= previous || total !== count) throw new Error("NEXT failed to advance");
+      previous = position;
+      await assertGeometry(page);
+      await capture(page, ctx.evidence, "session-" + position);
+      for (const text of await page.locator(".block-label").allTextContents()) labels.add(text);
+      note += await page.locator(".sentence .text-line").evaluateAll(lines => lines.map(el => {
+        const css = getComputedStyle(el);
+        if (css.fontSize !== "16px" || !css.fontFamily.includes("VT323") || css.textOverflow === "ellipsis" ||
+            css.webkitLineClamp !== "none" || el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight) throw new Error("clipped Now");
+        return el.textContent;
+      }).join(""));
+      if (position === count) break;
+      await page.locator(".hit[data-act=page]").click();
+    }
+    if (note !== run.note.text || note.includes("…")) throw new Error("Now changed or shortened: " + note);
+    if ([...labels].join() !== "GOAL,NOW,PROGRESS,TOKENS,SUBAGENTS,ACTIVITY") throw new Error([...labels].join());
+    if (previous !== count || await page.locator(".event .time").last().innerText() !== "20m") throw new Error("missing oldest activity");
+    await page.keyboard.press("ArrowDown");
+    if ((await scrollPosition(page))[0] !== count) throw new Error("ArrowDown wrapped");
+    await page.locator(".hit[data-act=page]").click();
+    if ((await scrollPosition(page))[0] !== 1 || await page.locator(".big-goal").textContent() !== run.goal) throw new Error("NEXT did not wrap");
+    await page.locator(".hit[data-act=home]").click();
+    return note.length + " characters, wheel both ways, NEXT through Activity and back";
+  });
+}
+
+async function checkSessionChildren(ctx) {
+  const { page } = ctx;
+  const split = agents => {
+    const sum = field => agents.reduce((n, agent) => n + agent.tokens[field], 0);
+    return `${formatCount(sum("uncached_input") + sum("output"))} new · ${formatCount(sum("cached_input"))} cached`;
+  };
+  return withDemoCast(ctx, async agents => {
+    await page.clock.setFixedTime(new Date());
+    await reachMain(page);
+    await page.locator("[data-bot='Web App']").click();
+    await openAgent(page);
+    const children = agents.filter(a => a.parent_id === "demo-web").sort((a, b) => a.started_at.localeCompare(b.started_at));
+    if (children.length !== 4) throw new Error("reviewer missing from demo");
+    await scrollToDetail(page, ".tok");
+    if (await page.locator(".tok").nth(1).textContent() !== "subagents " + split(children)) throw new Error("wrong subagent totals");
+    const [, count] = await scrollPosition(page);
+    for (const child of children) {
+      const row = page.locator(`.hr[data-child="${child.id}"]`);
+      for (let i = 0; i < count && !await row.locator(".hs").isVisible(); i++) await page.keyboard.press("ArrowDown");
+      if (await row.locator(".hn").textContent() !== child.nickname ||
+          await row.locator(".child-tokens").textContent() !== split([child]) ||
+          await row.locator(".hl2").textContent() !== (child.note?.text || child.plain_activity) ||
+          await row.locator(".hl2 .text-line").count() > 2 || !await row.locator(".hs .glyph").isVisible() ||
+          /\p{Sc}/u.test(await row.innerText())) throw new Error("wrong child row " + child.id);
+      await assertGeometry(page);
+    }
+    await scrollToDetail(page, ".big-goal");
+    const child = children[1];
+    const selected = page.locator(`.hr.sel[data-child="${child.id}"]`);
+    for (let i = 0; i < count && !await selected.isVisible(); i++) await page.keyboard.press("ArrowDown");
+    if (!await selected.isVisible()) throw new Error("keyboard skipped " + child.id);
+    const before = await scrollPosition(page);
+    await page.keyboard.press("Enter");
+    const session = page.locator(`.agent[data-agent="${child.id}"]`);
+    if (await session.locator(".big-goal").textContent() !== child.goal ||
+        await session.locator(".sentence").textContent() !== child.note.text ||
+        await session.locator(".progress").innerText() !== "1 of 3" ||
+        await session.locator(".model-label").innerText() !== child.model + " · low" ||
+        await session.locator(".tok").innerText() !== "this run " + split([child]) ||
+        await session.locator(".event-text").first().textContent() !== "Ran cargo test, 28 passed") throw new Error("wrong child detail");
+    await assertGeometry(page);
+    await capture(page, ctx.evidence, "session-child");
+    await page.keyboard.press("Escape");
+    if (!await selected.isVisible() || String(await scrollPosition(page)) !== String(before)) throw new Error("BACK lost selection or position");
+    await selected.click();
+    if (!await session.isVisible()) throw new Error("click did not open child");
+    await page.locator(".hit[data-act=home]").click();
+    return "all four activities and splits, arrow selection, Enter, click, BACK and HOME";
+  });
 }
 
 async function checkModelLabels({ page, evidence }) {
   async function check(container, expected, shot, truncated = false) {
+    if (container.startsWith(".agent")) await scrollToDetail(page, ".model-label");
     const label = page.locator(container + " .model-label");
     await label.waitFor({ state: "visible", timeout: 3000 });
     const text = await label.innerText();
@@ -1354,6 +1479,8 @@ async function checkModelLabels({ page, evidence }) {
   await page.keyboard.press("Escape");
   await scrollToHelper(page, "demo-web-2");
   await page.locator(".agent [data-child='demo-web-2']").click();
+  await check(".agent[data-agent='demo-web-2']", "gpt-6.3-astra · low", "helper-session");
+  await page.keyboard.press("Enter");
   await check(".lg[data-agent='demo-web-2']", "gpt-6.3-astra · low", "helper");
   await page.locator(".hit[data-act=home]").click();
   await page.locator("[data-bot='Docs Bot']").click();
@@ -1375,13 +1502,13 @@ async function checkDrillTokens(ctx) {
   const agent = await webApp(ctx.instance);
   await ctx.page.locator("[data-bot='Web App']").click();
   await openAgent(ctx.page);
-  await openStats(ctx.page);
-  const line = await ctx.page.locator(".tok").innerText();
+  await scrollToDetail(ctx.page, ".tok");
+  const line = await ctx.page.locator(".tok").first().innerText();
   const fresh = agent.tokens.uncached_input + agent.tokens.output;
   if (agent.tokens.new_tokens !== fresh) throw new Error(`new_tokens ${agent.tokens.new_tokens} is not uncached+output ${fresh}`);
-  const head = `${formatCount(agent.tokens.new_tokens)} tokens this run`;
-  const cache = `${formatCount(agent.tokens.cached_input)} from cache`;
-  if (!line.includes(head)) throw new Error(`${line} expected ${head}`);
+  const head = `this run ${formatCount(agent.tokens.new_tokens)} new`;
+  const cache = `${formatCount(agent.tokens.cached_input)} cached`;
+  if (line !== `${head} · ${cache}` || /\p{Sc}/u.test(line)) throw new Error(`${line} expected ${head} · ${cache}`);
   if (agent.tokens.cached_input > 0 && !line.includes(cache)) throw new Error(`${line} expected ${cache}`);
   const cumulative = formatCount(agent.tokens.total);
   if (cumulative !== formatCount(agent.tokens.new_tokens) && line.includes(cumulative)) {
@@ -1392,8 +1519,7 @@ async function checkDrillTokens(ctx) {
   await ctx.page.locator(".hit[data-act=page]").click();
   await ctx.page.locator("[data-bot='Night Owl']").click();
   await openAgent(ctx.page);
-  await openStats(ctx.page);
-  if (await ctx.page.locator(".tok").count()) throw new Error("Night Owl shows a token line for a database total");
+  if (await ctx.page.locator(".tok").count() || (await scrollPosition(ctx.page))[1] !== 1) throw new Error("Night Owl shows a token line for a database total");
   await ctx.page.locator(".hit[data-act=home]").click();
   return `${head}; cache stays in its own clause`;
 }
@@ -1644,10 +1770,14 @@ async function checkFirstRun({ page, instance }, demo) {
     await page.locator('[data-bot="Starpatch"]').click();
     await assertGeometry(page);
     await page.locator(".ag-row .hr").last().click();
-    await page.locator('.agent[data-agent="demo-retry"]').waitFor({ timeout: 3000 });
+    await page.locator('.agent[data-agent="demo-Zipzap"]').waitFor({ timeout: 3000 });
     await page.keyboard.press("Escape");
     await page.locator(".ag-row .hr").first().click();
+    await page.locator('.agent[data-agent="demo-Bitbug"]').waitFor({ timeout: 3000 });
+    await page.keyboard.press("Escape");
+    await page.locator(".ag-row .run-title").first().click();
     const detail = page.locator('.agent[data-agent="demo-tree"]');
+    await scrollToDetail(page, ".event");
     const log = await detail.locator(".event").first().innerText({ timeout: 3000 });
     await waitFor("advancing demo", async () => (await detail.locator(".event").first().innerText()) !== log, 8000);
     await assertGeometry(page);
@@ -1655,8 +1785,8 @@ async function checkFirstRun({ page, instance }, demo) {
     await page.locator(".live-pill").click();
     if (await page.locator(".ag-row").count() !== 2 || await page.locator(".ag-row .finished .check").count() !== 2) throw new Error("history must contain only past runs");
     await page.locator(".run-title").first().click();
-    await page.locator(".hit[data-act=page]").click();
-    if (await page.locator(".metric").count() !== 4) throw new Error("missing demo stats");
+    await scrollToDetail(page, ".tok");
+    if (!/^this run [\d.kM]+ new · [\d.kM]+ cached$/.test(await page.locator(".tok").innerText())) throw new Error("missing demo token split");
     await assertGeometry(page);
     await page.locator("[data-dot=settings]").click();
     await page.getByText("Exit Demo", { exact: true }).click();
@@ -3074,17 +3204,22 @@ async function checkDeviceKeys(ctx) {
   await page.locator(".bp").waitFor({ timeout: 15000 });
   if ((await hintText(page)) !== "Enter: agent · NEXT: history") throw new Error(await hintText(page));
   await page.keyboard.press("ArrowDown");
-  const helper = (await page.locator(".hr.sel .grow").innerText()).trim();
-  if ((await hintText(page)) !== `Enter: open ${helper} log`) throw new Error(await hintText(page));
+  const helperLabel = (await page.locator(".hr.sel .grow").innerText()).trim();
+  const helper = helperLabel.split(" · ")[0];
+  if ((await hintText(page)) !== `Enter: open ${helper}`) throw new Error(await hintText(page));
   await page.keyboard.press("ArrowLeft");
   if (!(await page.locator(".hr.sel").count())) throw new Error("ArrowLeft left the subagent list");
   await page.keyboard.press("Space");
+  if (await page.locator(".agent .pet-name").innerText() !== helper) throw new Error("wrong subagent");
+  await page.keyboard.press("Enter");
   await page.locator(".v-t", { hasText: "LOG" }).waitFor({ timeout: 15000 });
   if (await hintText(page)) throw new Error(`log hint ${await hintText(page)}`);
   await page.keyboard.press("Enter");
   if (!(await page.locator(".v-t", { hasText: "LOG" }).count())) throw new Error("Enter left the log");
   await page.keyboard.press("Escape");
   await page.locator(".bp").waitFor({ timeout: 15000 });
+  await page.keyboard.press("Backspace");
+  if (await page.locator(".hr.sel .grow").innerText() !== helperLabel) throw new Error("lost selected subagent");
   await page.keyboard.press("Backspace");
   await page.locator(".vtl").first().waitFor({ timeout: 15000 });
 
@@ -3223,12 +3358,14 @@ async function checkDeviceLog(ctx) {
     await page.locator(".hit[data-act=back]").click();
     await page.locator(".bp").waitFor({ timeout: 15000 });
     await page.keyboard.press("Escape");
-    await page.locator(".ag-row .hr", { hasText: "drafter" }).click();
+    await page.locator(".ag-row .run-title").click();
     await page.locator(".agent").waitFor({ timeout: 3000 });
     await scrollToHelper(page, "demo-api-2");
     await page.locator(".hr", { hasText: "drafter" }).hover();
-    if ((await hintText(page)) !== "Enter: open drafter log") throw new Error(await hintText(page));
+    if ((await hintText(page)) !== "Enter: open drafter") throw new Error(await hintText(page));
     await page.locator(".hr", { hasText: "drafter" }).click();
+    await page.locator('.agent[data-agent="demo-api-2"]').waitFor({ timeout: 3000 });
+    await page.keyboard.press("Enter");
     await page.locator(".lg-of", { hasText: "Api Server" }).waitFor({ timeout: 15000 });
     if (await hintText(page)) throw new Error(await hintText(page));
     await page.locator(".hit[data-act=home]").click();
@@ -3255,7 +3392,8 @@ async function checkDeviceLog(ctx) {
     if (!(await page.locator(".v-pg").innerText()).includes("1/2")) throw new Error("log pager missing");
     await page.locator(".pg[data-log='1']").click();
     await page.waitForFunction(() => (document.querySelector(".v-pg")?.textContent ?? "").includes("2/2"));
-    const older = await page.locator(".lcd").innerText();
+    const older = (await page.locator(".lg-tx").allTextContents()).join("\n");
+    await assertGeometry(page);
     const longNote = "the weekly summary of filtered posts for the review packet plus the follow-up notes for the team";
     const clipped = `Wrote ${longNote.slice(0, 80)}`;
     if (!older.includes(clipped) || older.includes(longNote)) throw new Error("log text was not capped at 80 characters");
@@ -3336,11 +3474,11 @@ async function checkDeviceLog(ctx) {
       await page.locator("[data-bot='Time Tracker']").click();
       await page.locator(".bp").waitFor({ timeout: 15000 });
       await openAgent(page);
-      if ((await hintText(page)) !== "Enter: log · NEXT: stats") throw new Error(await hintText(page));
+      if ((await hintText(page)) !== "Enter: log · NEXT: scroll") throw new Error(await hintText(page));
       await assertHintFits(page);
       await scrollToHelper(page, "demo-time-scout");
       await page.locator(".hr", { hasText: "scout" }).hover();
-      await page.locator(".hint", { hasText: "Enter: open scout log" }).waitFor({ timeout: 3000 });
+      await page.locator(".hint", { hasText: "Enter: open scout" }).waitFor({ timeout: 3000 });
       const row = await page.locator(".hr.sel").getAttribute("data-row");
       await page.keyboard.press("ArrowDown");
       if ((await page.locator(".hr.sel").getAttribute("data-row")) !== row) throw new Error("ArrowDown wrapped the subagents");
@@ -3382,12 +3520,13 @@ async function checkDeviceLog(ctx) {
       const badge = attention === "error" ? ".alert.err" : ".alert.ask";
       if (!(await page.locator(`.agent .run-title ${badge}`).count())) throw new Error(`${attention} badge missing`);
       if (attention === "error") {
+        await scrollToDetail(page, "[data-k=now]");
         const now = ((await page.locator(".bp [data-k=now]").innerText()).replace(/\s+/g, " ").trim());
         if (now !== "Login failed on the CRM") throw new Error(`error now ${now}`);
-        await openStats(page);
-        const tokens = (await page.locator(".tok").innerText()).replace(/\s+/g, " ");
-        if (!tokens.includes("this run · ")) throw new Error(`token space ${tokens}`);
-        await page.keyboard.press("Escape");
+        await scrollToDetail(page, ".tok");
+        const tokens = (await page.locator(".tok").first().innerText()).replace(/\s+/g, " ");
+        if (!tokens.includes(" new · ")) throw new Error(`token space ${tokens}`);
+        await scrollToDetail(page, ".pips");
         const gap = await page.evaluate(() => {
           const pips = document.querySelector(".bp .pips")?.getBoundingClientRect();
           const count = document.querySelector(".step-count")?.getBoundingClientRect();
@@ -3777,9 +3916,8 @@ async function checkCloudActiveNap(ctx) {
       await ctx.page.locator(".live-pill").innerText() !== "0 subagents" || await ctx.page.locator(".hr, .tok").count()) throw new Error(tree);
   await ctx.page.locator('.ag-row[data-id="grok:bc-working"] .run-title').click();
   const detail = await ctx.page.locator(".agent").innerText();
-  await openStats(ctx.page);
-  const stats = await ctx.page.locator(".tok").innerText();
-  await ctx.page.keyboard.press("Escape");
+  await scrollToDetail(ctx.page, ".tok");
+  const tokens = await ctx.page.locator(".tok").innerText();
   await ctx.page.keyboard.press("Escape");
   await ctx.page.locator(".hit[data-act=page]").click();
   await ctx.page.locator(".v-t", { hasText: "HISTORY" }).waitFor();
@@ -3790,7 +3928,7 @@ async function checkCloudActiveNap(ctx) {
     await ctx.page.keyboard.press("ArrowDown");
   }
   const history = past.join("\n");
-  const drill = [tree, detail, stats, history].join("\n");
+  const drill = [tree, detail, tokens, history].join("\n");
   if (!drill.includes("Editing a file") || drill.includes("src/app.ts")) throw new Error(drill);
   if (!detail.includes("Running ")) throw new Error(drill);
   const runClock = taskClock(working.started_at, Date.now());
@@ -3799,8 +3937,8 @@ async function checkCloudActiveNap(ctx) {
     throw new Error(`expected ${runClock} on task\n${drill}`);
   }
   if (launchClock !== runClock && drill.includes(`Running ${launchClock}`)) throw new Error(drill);
-  if (!drill.includes("3110 tokens this run")) throw new Error(drill);
-  if (!drill.includes("from cache")) throw new Error(drill);
+  if (!drill.includes("this run 3110 new")) throw new Error(drill);
+  if (!drill.includes("43k cached")) throw new Error(drill);
   if (drill.includes("SUB-AGENTS")) throw new Error("cloud siblings must not be rendered as sub-agents");
   if (!history.includes("Finished") || !history.includes("Show the cloud run on the device") || done.plain_activity !== "Opened a pull request") throw new Error("missing finished pull request in History");
   if (!history.includes("Show the cloud run on the device")) throw new Error(drill);
@@ -3877,6 +4015,23 @@ async function toMain(page) {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(60);
   }
+}
+
+async function sessionGeometry(page, label, problems) {
+  const [first, count] = await scrollPosition(page);
+  if (first !== 1) problems.push(`[${label}] session did not open at top`);
+  let text = "";
+  for (let offset = 1; offset <= count; offset++) {
+    if (offset > 1) await page.keyboard.press("ArrowDown");
+    const [position, total] = await scrollPosition(page);
+    if (position !== offset || total !== count) throw new Error(`${label} missed offset ${offset}/${count}`);
+    await geometryAt(page, label + " " + position, problems);
+    text += await page.locator(".detail-lines").innerText() + "\n";
+  }
+  if (!text.includes("ACTIVITY")) throw new Error("Activity not reachable");
+  await page.locator(".agent .bot-open").click();
+  if ((await scrollPosition(page))[0] !== 1) throw new Error("session did not wrap");
+  return text;
 }
 
 // Walks every screen a person reaches from Main: each bot page, each agent row on it, and that agent's log.
@@ -3967,16 +4122,9 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems, agen
       if (await page.locator(".agent").getAttribute("data-agent") !== agentId) problems.push(`[${label}] wrong session detail`);
       await geometryAt(page, `${label} bot ${b} row ${r} detail`, problems);
       if (shoot) await capture(page, evidence, `${sample}-agent-${b}-row-${r}-${label}`);
-      if (sample.startsWith("messy-real")) {
-        if (agentId === "messy-cursor-cloud-pr") {
-          const detail = await page.locator(".agent").innerText();
-          if (/Steps|tokens|Cursor cloud/.test(detail)) problems.push(`[${label}] technical data on session detail`);
-          await openStats(page);
-          const stats = await page.locator(".bp").innerText();
-          if (!/PR\s*#12/.test(stats) || !stats.includes("Cursor cloud")) problems.push(`[${label}] missing cloud facts on Stats`);
-          await geometryAt(page, `${label} cloud stats`, problems);
-          await page.keyboard.press("Escape");
-        }
+      const detail = await sessionGeometry(page, label + " " + agentId, problems);
+      if (agentId === "messy-cursor-cloud-pr") {
+        if (/Steps/.test(detail) || !/PR\s*#12/.test(detail) || !detail.includes("Cursor cloud")) problems.push(`[${label}] wrong cloud facts on session`);
       }
       await page.keyboard.press("Enter");
       try {
@@ -3998,6 +4146,9 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems, agen
           await page.locator(".hr.sel").waitFor({ timeout: 2000 });
           if (await page.locator(".hr.sel").getAttribute("data-child") !== child.id) throw new Error("wrong selected subagent");
           await page.keyboard.press("Enter");
+          if (await page.locator(".agent").getAttribute("data-agent") !== child.id) throw new Error("wrong subagent session");
+          await sessionGeometry(page, label + " " + child.id, problems);
+          await page.keyboard.press("Enter");
           if (await page.locator(".lg").getAttribute("data-agent") !== child.id) throw new Error("wrong subagent log");
           const done = child.steps?.filter(step => step.status === "done").length;
           if (done && await page.locator(".lg-sum").innerText() !== `✓ ${done} step${done === 1 ? "" : "s"} done`) throw new Error("missing subagent step summary");
@@ -4005,6 +4156,9 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems, agen
           if (shoot) await capture(page, evidence, `${sample}-log-${b}-row-${helperIndex}-${label}`);
           opened.push(helperIndex++);
           await page.keyboard.press("Escape");
+          if (await page.locator(".agent").getAttribute("data-agent") !== child.id) throw new Error("log BACK skipped child");
+          await page.keyboard.press("Escape");
+          if (await page.locator(".agent").getAttribute("data-agent") !== agentId) throw new Error("child BACK skipped parent");
           await page.mouse.move(0, 0);
         }
         await page.keyboard.press("Escape");
@@ -4050,6 +4204,10 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems, agen
 }
 
 async function checkFixtureGeometry(ctx) {
+  return ctx.instance.sample === "demo" ? withDemoCast(ctx, () => driveGeometry(ctx)) : driveGeometry(ctx);
+}
+
+async function driveGeometry(ctx) {
   await ctx.page.locator(".lcd").waitFor({ timeout: 15000 });
   const sample = ctx.instance.sample.replace(/^fixture-/, "");
   const problems = [];
@@ -4173,8 +4331,12 @@ async function checkGlance({ page, evidence, instance }, scenario) {
       await expectText(garden.locator(".sentence"), "Found 2 failing checks");
       await expectText(garden.locator(".age").first(), "Last update 6 min ago");
       await expectText(garden.locator(".progress"), "2 of 4 subagents done");
-      if ((await garden.locator(".block-label").allTextContents()).join() !== "GOAL,NOW,PROGRESS,RECENT" ||
-          !(await garden.locator(".event").last().innerText()).includes("Found 2 failing checks")) throw new Error(await garden.innerText());
+      if ((await garden.locator(".block-label").allTextContents()).join() !== "GOAL,NOW,PROGRESS,SUBAGENTS") throw new Error(await garden.innerText());
+      await shot("garden");
+      await scrollToDetail(page, ":nth-match(.event, 3)");
+      await expectText(garden.locator(".block-label").last(), "ACTIVITY");
+      await expectText(garden.locator(".event-text").first(), "Found 2 failing checks");
+      await expectText(garden.locator(".event .time").first(), "6m");
       await shot("helpers");
       const pet = await open("pet");
       await expectText(pet.locator(".sentence"), "Found 3 broken buttons");
@@ -4302,7 +4464,8 @@ const CHECKS = [
   { feature: "drill-in", id: "overview-agent", when: "--server mock --sample demo", applies: demo, browser: "page", run: ctx => checkOverview(ctx, "agent") },
   { feature: "drill-in", id: "drill-activity", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkActivity },
   { feature: "drill-in", id: "drill-log", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkLog },
-  { feature: "drill-in", id: "drill-model", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkModel },
+  { feature: "drill-in", id: "drill-scroll", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkSessionScroll },
+  { feature: "drill-in", id: "drill-subagents", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkSessionChildren },
   { feature: "drill-in", id: "drill-model-labels", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkModelLabels },
   { feature: "drill-in", id: "drill-tokens", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkDrillTokens },
   { feature: "offline", id: "offline-screen", when: "--server mock --sample down", applies: down, browser: "page", run: checkOffline },

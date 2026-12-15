@@ -188,6 +188,8 @@ fn fixtures_subagent_tree() {
     assert_eq!(epicurus.nickname.as_deref(), Some("Epicurus"));
     assert_eq!(epicurus.agent_path.as_deref(), Some("/root/verify"));
     assert_eq!(epicurus.depth, 1);
+    assert_eq!(epicurus.tokens.total, 857_555);
+    assert_eq!(agent(&s, HELMHOLTZ).tokens.total, 1_393_883);
     assert_eq!(epicurus.status, epicurus.state.as_status());
     assert!(!epicurus.plain_activity.is_empty());
     assert!(!epicurus.started_at.is_empty());
@@ -884,7 +886,7 @@ fn untitled_subagent_uses_its_latest_concrete_action() {
             "Ran cargo test -p codex-live-server",
             "Ran git push origin feat/live-tree",
             "Read summary.rs",
-            "Searched \"friends_authorize\" in app/src",
+            "Searched for \"friends_authorize\" in app/src",
             "Spawned Ada",
             "Edited rollout.rs, phrase.rs",
         ]
@@ -970,7 +972,7 @@ fn commentary_keeps_its_time_while_file_activity_changes() {
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();
     let note = json!({"type":"item_completed","completed_at_ms":NOW_MS-600_000,"item":{
-        "type":"AgentMessage","phase":"commentary","content":[{"type":"Text","text":"Checking   /workspace/demo/feed.rs\nwith sk-testFAKE123. Discard this."}]}});
+        "type":"AgentMessage","phase":"commentary","content":[{"type":"Text","text":"Checking   /workspace/demo/feed.rs\nwith sk-testFAKE123. Testing next."}]}});
     let answer = json!({"type":"item_completed","item":{"type":"AgentMessage","phase":"final_answer",
         "content":[{"type":"Text","text":"Discard final."}]}});
     let edit = json!({"type":"item_completed","item":{"type":"FileChange","changes":{
@@ -981,7 +983,7 @@ fn commentary_keeps_its_time_while_file_activity_changes() {
     let wire = json!(row);
     assert_eq!(
         wire["note"],
-        json!({"text":"Checking feed.rs with [REDACTED].","at_ms":NOW_MS-600_000})
+        json!({"text":"Checking feed.rs with [REDACTED]. Testing next.","at_ms":NOW_MS-600_000})
     );
     assert_eq!(
         wire["progress"],
@@ -1197,7 +1199,7 @@ fn claude_links_task_descriptions_and_reports_current_and_final_text() {
         r#"{"toolUseId":"b","agentType":"demo"}"#,
     )
     .unwrap();
-    fs::write(children.join("agent-demo.jsonl"),r#"{"type":"assistant","sessionId":"root","cwd":"/workspace/demo","timestamp":"2026-12-04T21:49:59Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Checked sk-testFAKE. Discard this."}]}}"#).unwrap();
+    fs::write(children.join("agent-demo.jsonl"),r#"{"type":"assistant","sessionId":"root","cwd":"/workspace/demo","timestamp":"2026-12-04T21:49:59Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Checked sk-testFAKE. All done."}]}}"#).unwrap();
     let bots = codex_live_server::naming::BotMap::defaults();
     let src = ClaudeSource {
         root: dir.path().into(),
@@ -1224,7 +1226,10 @@ fn claude_links_task_descriptions_and_reports_current_and_final_text() {
         json!(child.progress),
         json!({"kind":"finished","summary":"Checked [REDACTED]."})
     );
-    assert_eq!(child.note.as_ref().unwrap().text, "Checked [REDACTED].");
+    assert_eq!(
+        child.note.as_ref().unwrap().text,
+        "Checked [REDACTED]. All done."
+    );
     assert!(!json!(s).to_string().contains("Discard"));
 
     fs::write(
@@ -1241,7 +1246,7 @@ fn long_plan_counts_every_step_and_note_clips_on_a_character_boundary() {
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();
     let note = json!({"type":"item_completed","item":{"type":"AgentMessage","phase":"commentary",
-        "content":[{"type":"Text","text":"é".repeat(140)}]}});
+        "content":[{"type":"Text","text":"é".repeat(440)}]}});
     let mut steps = vec![json!({"step":"Demo check","status":"completed"}); 12];
     steps.push(json!({"step":"Verify","status":"in_progress"}));
     let plan = json!({"type":"function_call","name":"update_plan",
@@ -1254,5 +1259,92 @@ fn long_plan_counts_every_step_and_note_clips_on_a_character_boundary() {
         json!(row.progress),
         json!({"kind":"steps","done":12,"total":13,"current":"Verify"})
     );
-    assert_eq!(row.note.as_ref().unwrap().text, "é".repeat(119) + "…");
+    assert_eq!(row.note.as_ref().unwrap().text, "é".repeat(399) + "…");
+}
+
+#[test]
+fn now_keeps_complete_sentences_and_redacts_before_word_wrapping() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = "The initial review is complete. I am checking token counts and the ordinary password reset flow before running the remaining integration tests";
+    let check = |text: String| {
+        glance_rollout(
+            dir.path(),
+            &[json!({"type":"item_completed","item":{
+                "type":"AgentMessage","phase":"commentary","content":[{"type":"Text","text":text}]
+            }})],
+        );
+        let s = summarize(source(None, Some(dir.path().into())));
+        agent(&s, PARENT).note.as_ref().unwrap().text.clone()
+    };
+    assert_eq!(
+        check(format!("{prefix} with sk-proj-fake123456. More soon.")),
+        format!("{prefix} with [REDACTED]. More soon.")
+    );
+    assert_eq!(
+        check("word ".repeat(79) + "final"),
+        "word ".repeat(79) + "final"
+    );
+    assert_eq!(
+        check("word ".repeat(79) + "longer ending"),
+        "word ".repeat(79).trim_end().to_owned() + "…"
+    );
+}
+
+#[test]
+fn claude_matches_concurrent_results_and_keeps_only_safe_metadata() {
+    use codex_live_server::source::claude::ClaudeSource;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("projects/demo");
+    fs::create_dir_all(&project).unwrap();
+    let event = |role, content| {
+        json!({"type":role, "sessionId":"demo", "cwd":"/workspace/demo",
+        "timestamp":"2026-12-04T21:49:59Z","message":{"content":content}})
+        .to_string()
+    };
+    let calls = event(
+        "assistant",
+        json!([
+            {"type":"tool_use","id":"a","name":"Bash","input":{"command":"node --test"}},
+            {"type":"tool_use","id":"b","name":"Bash","input":{"command":"cargo check --token fakeValue123"}},
+            {"type":"tool_use","id":"c","name":"Read","input":{"file_path":"src/rollout.rs"}},
+            {"type":"tool_use","id":"d","name":"Edit","input":{"files":["src/phrase.rs","src/redact.rs"],"new_string":"PRIVATE"}},
+            {"type":"tool_use","id":"e","name":"Grep","input":{"pattern":"ordinary"}}
+        ]),
+    );
+    let results = event(
+        "user",
+        json!([
+            {"type":"tool_result","tool_use_id":"b","is_error":true,"content":"Exit code 1\nPRIVATE"},
+            {"type":"tool_result","tool_use_id":"a","content":[{"type":"text","text":"PRIVATE\nℹ pass 96\nℹ fail 0"}]},
+            {"type":"tool_result","tool_use_id":"c","content":"PRIVATE\nTests 50 passed"},
+            {"type":"text","text":"PRIVATE"}
+        ]),
+    );
+    fs::write(project.join("demo.jsonl"), format!("{calls}\n{results}")).unwrap();
+    let bots = codex_live_server::naming::BotMap::defaults();
+    let src = ClaudeSource {
+        root: dir.path().into(),
+        workspace: "/workspace".into(),
+        proc_root: None,
+        bots: bots.clone(),
+    };
+    let s = build_summary(&[Box::new(src)], &request(), &bots);
+    let row = agent(&s, "demo");
+    assert_eq!(
+        row.recent_log
+            .iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Ran node --test, 96 passed",
+            "Ran cargo check [REDACTED], failed, exit 1",
+            "Read rollout.rs",
+            "Edited phrase.rs, redact.rs",
+            "Searched for \"ordinary\""
+        ]
+    );
+    let wire = json!(row).to_string();
+    assert!(!wire.contains("PRIVATE") && !wire.contains("fakeValue123"));
 }

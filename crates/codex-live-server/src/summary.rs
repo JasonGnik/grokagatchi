@@ -58,7 +58,7 @@ fn task_summary(log: &[codex_live_types::LogEntry]) -> String {
     if actions.is_empty() {
         actions.push("Coding task");
     }
-    crate::redact::truncate(&crate::redact::redact(&actions.join(" · ")), 80)
+    crate::task::short(&actions.join(" · "))
 }
 
 fn scratch(cwd: &str) -> bool {

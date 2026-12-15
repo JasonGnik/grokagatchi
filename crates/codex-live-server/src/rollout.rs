@@ -1,6 +1,6 @@
 //! Rollout JSONL boundary. Checks fork metadata, then reads a bounded tail and maps a whitelist of event
-//! types into typed data. User/developer/system messages, instructions and tool output text
-//! are never extracted; every emitted string passes through [`redact::clean`].
+//! types into typed data. Prompts and tool output text never enter the summary.
+//! Tool outcomes provide only numeric status and test counts.
 
 mod exec;
 
@@ -9,15 +9,14 @@ use crate::redact::clean;
 use crate::state::{LastEvent, TurnState};
 use crate::time::{iso_from_ms, parse_iso_ms, timestamp_from_epoch};
 use codex_live_types::{Credits, LogEntry, LogKind, Provider, RateLimits, RateWindow};
-use regex::Regex;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 
 pub const TAIL_BYTES: u64 = 256 * 1024;
-pub const LOG_CAP: usize = 20;
+pub const LOG_CAP: usize = crate::phrase::ACTIVITY_CAP;
 const DEDUPE_WINDOW_MS: i64 = 5_000;
 const WEEKLY_MINUTES: u64 = 10_080;
 const FIVE_HOUR_MINUTES: u64 = 300;
@@ -236,8 +235,10 @@ struct Accumulator {
     last_event: Option<LastEvent>,
     last_event_ms: Option<i64>,
     last_text: Option<String>,
-    pending_calls: HashSet<String>,
-    anonymous_pending: usize,
+    // Indices stay stable until finish trims the log.
+    pending_calls: HashMap<String, usize>,
+    wrapper: Option<String>,
+    anonymous_pending: Vec<usize>,
     usage: Option<TokenUsage>,
     rate: Option<RateObservation>,
     model: Option<String>,
@@ -300,28 +301,43 @@ impl Accumulator {
         }
     }
 
-    fn tool_started(&mut self, e: &Event, call_id: Option<&str>, text: &str) {
+    fn tool_started(&mut self, e: &Event, call_id: Option<&str>, text: String) -> Step {
+        self.mark(e, LastEvent::ToolRunning, Some(text.clone()));
         match call_id {
             Some(id) => {
-                self.pending_calls.insert(id.to_string());
+                if self.pending_calls.contains_key(id) {
+                    return Step::Ignore;
+                }
+                self.pending_calls.insert(id.to_string(), self.log.len());
             }
-            None => self.anonymous_pending += 1,
+            None => self.anonymous_pending.push(self.log.len()),
         }
-        self.mark(e, LastEvent::ToolRunning, Some(text.to_string()));
+        Step::Log(LogKind::Tool, text)
     }
 
-    fn tool_finished(&mut self, e: &Event, call_id: Option<&str>) {
-        let removed = call_id.is_some_and(|id| self.pending_calls.remove(id));
-        if !removed {
-            self.anonymous_pending = self.anonymous_pending.saturating_sub(1);
+    fn tool_finished(&mut self, e: &Event, call_id: Option<&str>) -> Option<usize> {
+        let index = match call_id {
+            Some(id) => self.pending_calls.remove(id),
+            None => self.anonymous_pending.pop(),
+        };
+        if call_id == self.wrapper.as_deref() {
+            self.wrapper = None;
         }
-        let still_running = !self.pending_calls.is_empty() || self.anonymous_pending > 0;
+        let still_running = !self.pending_calls.is_empty() || !self.anonymous_pending.is_empty();
         let event = if still_running {
             LastEvent::ToolRunning
         } else {
             LastEvent::ToolFinished
         };
         self.mark(e, event, None);
+        index
+    }
+
+    fn result(&mut self, e: &Event, p: &Value) -> Step {
+        let text = p
+            .get("command")
+            .map(|cmd| shell_line(&command_text(Some(cmd))));
+        self.complete(e, p, p["call_id"].as_str(), text)
     }
 
     fn turn_context(&mut self, e: &Event, p: &Value) -> Step {
@@ -348,7 +364,8 @@ impl Accumulator {
             "task_started" | "turn_started" => {
                 self.turn = TurnState::Open;
                 self.pending_calls.clear();
-                self.anonymous_pending = 0;
+                self.wrapper = None;
+                self.anonymous_pending.clear();
                 self.observation = Observation {
                     note: self.observation.note.take(),
                     ..Default::default()
@@ -391,6 +408,11 @@ impl Accumulator {
             }
             "agent_message" => match str_at(p, &["message"]) {
                 Some(m) => {
+                    if p["phase"] == "commentary" {
+                        if let Some(note) = crate::redact::note(m) {
+                            self.observation.record_note(note, e.ms);
+                        }
+                    }
                     let text = clean(m);
                     self.observation.note_thinking();
                     self.mark(e, LastEvent::AssistantMessage, Some(text.clone()));
@@ -401,7 +423,7 @@ impl Accumulator {
             "agent_reasoning" | "agent_reasoning_raw_content" => {
                 self.observation.note_thinking();
                 self.mark(e, LastEvent::Reasoning, None);
-                Step::Log(LogKind::Reasoning, "reasoning".into())
+                Step::Ignore
             }
             "exec_approval_request" | "apply_patch_approval_request" | "request_user_input" => {
                 self.observation
@@ -425,7 +447,7 @@ impl Accumulator {
                         .filter_map(|part| part["text"].as_str())
                         .collect::<Vec<_>>()
                         .join(" ");
-                    if let Some(text) = crate::redact::sentence(&text) {
+                    if let Some(text) = crate::redact::note(&text) {
                         self.observation.record_note(text, at_ms);
                         self.observation.note_thinking();
                         self.mark(e, LastEvent::AssistantMessage, None);
@@ -439,14 +461,9 @@ impl Accumulator {
                 self.observation
                     .note_command(Provider::Codex, "exec_command", &cmd);
                 let text = shell_line(&cmd);
-                self.tool_started(e, str_at(p, &["call_id"]), &text);
-                Step::Log(LogKind::Tool, text)
+                self.tool_started(e, str_at(p, &["call_id"]), text)
             }
-            "exec_command_end" => {
-                self.tool_finished(e, str_at(p, &["call_id"]));
-                let code = p.get("exit_code").and_then(Value::as_i64);
-                Step::Log(LogKind::ToolResult, exit_text(code))
-            }
+            "exec_command_end" => self.result(e, p),
             _ => Step::Ignore,
         }
     }
@@ -456,7 +473,11 @@ impl Accumulator {
             Some("CommandExecution" | "command_execution" | "commandExecution") => {
                 let cmd = command_text(item.get("command"));
                 if cmd.is_empty() {
-                    return Step::Ignore;
+                    return if started {
+                        Step::Ignore
+                    } else {
+                        self.complete(e, item, item["id"].as_str(), None)
+                    };
                 }
                 self.observation
                     .note_command(Provider::Codex, "exec_command", &cmd);
@@ -512,11 +533,54 @@ impl Accumulator {
         };
         let id = str_at(item, &["id"]);
         if started {
-            self.tool_started(e, id, &text);
-        } else {
-            self.tool_finished(e, id);
+            return self.tool_started(e, id, text);
         }
-        Step::Log(LogKind::Tool, text)
+        self.complete(e, item, id, Some(text))
+    }
+
+    fn complete(
+        &mut self,
+        e: &Event,
+        item: &Value,
+        id: Option<&str>,
+        text: Option<String>,
+    ) -> Step {
+        let index = self.tool_finished(e, id).or_else(|| {
+            // An exec wrapper can emit a CommandExecution with a different id
+            // before its own output. Reuse its row for the first matching action.
+            let text = text.as_ref()?;
+            let &i = self.pending_calls.get(self.wrapper.as_ref()?)?;
+            let prior = &self.log[i];
+            if prior.text != *text && prior.text != "shell: Ran a command" {
+                return None;
+            }
+            self.wrapper = None;
+            Some(i)
+        });
+        let detail = parsed_action(item).or(text);
+        let index = match (index, detail) {
+            (Some(i), detail) => {
+                if let Some(text) = detail {
+                    self.log[i].text = text;
+                }
+                i
+            }
+            (None, Some(text)) => {
+                self.push_log(e, LogKind::Tool, text);
+                self.log.len() - 1
+            }
+            (None, None) => {
+                // The bounded tail may start after the corresponding command.
+                return match item["exit_code"].as_i64() {
+                    Some(code) if code != 0 => {
+                        Step::Log(LogKind::Error, format!("Command failed, exit {code}"))
+                    }
+                    _ => Step::Ignore,
+                };
+            }
+        };
+        crate::outcome::complete(&mut self.log[index], item, item["status"] == "failed");
+        Step::Ignore
     }
 
     fn response_item(&mut self, e: &Event, ptype: &str, p: &Value) -> Step {
@@ -525,15 +589,18 @@ impl Accumulator {
                 let text = p
                     .get("content")
                     .and_then(Value::as_array)
-                    .and_then(|parts| {
-                        parts.iter().find_map(|part| {
-                            matches!(str_at(part, &["type"]), Some("output_text" | "text"))
-                                .then(|| str_at(part, &["text"]))
-                                .flatten()
-                        })
-                    })
-                    .map(clean)
-                    .unwrap_or_default();
+                    .into_iter()
+                    .flatten()
+                    .filter(|part| matches!(part["type"].as_str(), Some("output_text" | "text")))
+                    .filter_map(|part| part["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if p["phase"] == "commentary" {
+                    if let Some(note) = crate::redact::note(&text) {
+                        self.observation.record_note(note, e.ms);
+                    }
+                }
+                let text = clean(&text);
                 if text.is_empty() {
                     return Step::Ignore;
                 }
@@ -544,26 +611,29 @@ impl Accumulator {
             "reasoning" => {
                 self.observation.note_thinking();
                 self.mark(e, LastEvent::Reasoning, None);
-                Step::Log(LogKind::Reasoning, "reasoning".into())
+                Step::Ignore
             }
             "function_call" => {
                 let name = str_at(p, &["name"]).unwrap_or("tool");
-                let args = str_at(p, &["arguments"]).unwrap_or_default();
-                let parsed = serde_json::from_str::<Value>(args).unwrap_or(Value::Null);
-                self.observation.note_tool(Provider::Codex, name, &parsed);
+                let args = &p["arguments"];
+                let decoded = args
+                    .as_str()
+                    .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+                let parsed = decoded.as_ref().unwrap_or(args);
+                self.observation.note_tool(Provider::Codex, name, parsed);
                 let text = if crate::runline::is_shell_tool(name) {
-                    shell_line(&crate::runline::command_blob(&parsed).unwrap_or_default())
+                    shell_line(&crate::runline::command_blob(parsed).unwrap_or_default())
                 } else {
-                    crate::redact::log_line(&crate::runline::tool_line(name, &parsed))
+                    crate::redact::log_line(&crate::runline::tool_line(name, parsed))
                 };
-                self.tool_started(e, str_at(p, &["call_id"]), &text);
-                Step::Log(LogKind::Tool, text)
+                self.tool_started(e, str_at(p, &["call_id"]), text)
             }
             "custom_tool_call" => {
                 let name = str_at(p, &["name"]).unwrap_or("tool");
                 let input = str_at(p, &["input"]).unwrap_or_default();
 
                 let text = if name == "exec" {
+                    self.wrapper = p["call_id"].as_str().map(str::to_owned);
                     exec::observe(input, &mut self.observation)
                 } else {
                     self.observation.note_patch(Provider::Codex, name, input);
@@ -575,28 +645,20 @@ impl Accumulator {
                             .join(", "),
                     )
                 };
-                self.tool_started(e, str_at(p, &["call_id"]), &text);
-                Step::Log(LogKind::Tool, text)
+                self.tool_started(e, str_at(p, &["call_id"]), text)
             }
             "local_shell_call" => {
                 let cmd = command_text(p.get("action").and_then(|a| a.get("command")));
                 self.observation
                     .note_command(Provider::Codex, "shell", &cmd);
                 let text = tool_text("shell", &cmd);
-                self.tool_started(e, str_at(p, &["call_id"]), &text);
-                Step::Log(LogKind::Tool, text)
+                self.tool_started(e, str_at(p, &["call_id"]), text)
             }
             "web_search_call" => {
                 self.mark(e, LastEvent::ToolFinished, Some("web_search".into()));
                 Step::Log(LogKind::Tool, "web_search".into())
             }
-            "function_call_output" | "custom_tool_call_output" => {
-                self.tool_finished(e, str_at(p, &["call_id"]));
-                Step::Log(
-                    LogKind::ToolResult,
-                    exit_text(output_exit_code(p.get("output"))),
-                )
-            }
+            "function_call_output" | "custom_tool_call_output" => self.result(e, p),
             _ => Step::Ignore,
         }
     }
@@ -626,26 +688,21 @@ impl Accumulator {
                 .and_then(|l| l.get("input_tokens"))
                 .and_then(Value::as_u64),
         };
-        let text = format!(
-            "tokens {} total ({} cached input)",
-            group(usage.total),
-            group(usage.cached_input)
-        );
         self.usage = Some(usage);
         self.mark(e, LastEvent::None, None);
         if self.last_event == Some(LastEvent::None) {
             self.last_event = Some(LastEvent::AwaitingModel);
         }
-        Step::Log(LogKind::Tokens, text)
+        Step::Ignore
     }
 
     fn push_log(&mut self, e: &Event, kind: LogKind, text: String) {
-        if kind == LogKind::Tokens && self.log.last().is_some_and(|l| l.kind == LogKind::Tokens) {
-            self.log.pop();
-            self.log_ms.pop();
-        } else if let Some(i) = self.log.iter().rposition(|l| l.kind == kind) {
-            if self.log[i].text == text && e.ms - self.log_ms[i] <= DEDUPE_WINDOW_MS {
-                return;
+        // Never collapse concurrent calls with identical text before their results arrive.
+        if kind != LogKind::Tool {
+            if let Some(i) = self.log.iter().rposition(|l| l.kind == kind) {
+                if self.log[i].text == text && e.ms - self.log_ms[i] <= DEDUPE_WINDOW_MS {
+                    return;
+                }
             }
         }
         self.log.push(LogEntry {
@@ -760,28 +817,22 @@ fn patch_files(input: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-static EXIT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)exit(?:ed with)? code:?\s*(-?\d+)").expect("valid regex"));
-
-fn output_exit_code(output: Option<&Value>) -> Option<i64> {
-    match output? {
-        Value::String(s) => match serde_json::from_str::<Value>(s) {
-            Ok(v @ Value::Object(_)) => output_exit_code(Some(&v)),
-            _ => EXIT_RE.captures(s).and_then(|c| c[1].parse().ok()),
-        },
-        Value::Object(map) => map
-            .get("metadata")
-            .and_then(|m| m.get("exit_code"))
-            .or_else(|| map.get("exit_code"))
-            .and_then(Value::as_i64),
+/// Prefer structured metadata over shell syntax, never the raw parsed command.
+fn parsed_action(item: &Value) -> Option<String> {
+    let actions = item["parsed_cmd"].as_array()?;
+    let first = actions.first()?;
+    match first["type"].as_str()? {
+        "read" => {
+            let files = actions
+                .iter()
+                .filter(|a| a["type"] == "read")
+                .filter_map(|a| a["path"].as_str().or_else(|| a["name"].as_str()))
+                .filter_map(crate::phrase::basename)
+                .collect::<Vec<_>>();
+            (!files.is_empty()).then(|| tool_text("read", &files.join(", ")))
+        }
+        "search" if first["query"].is_string() => Some(crate::runline::tool_line("search", first)),
         _ => None,
-    }
-}
-
-fn exit_text(code: Option<i64>) -> String {
-    match code {
-        Some(c) => format!("exit {c}"),
-        None => "tool returned".into(),
     }
 }
 
@@ -791,18 +842,6 @@ fn str_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
 
 fn u64_at(v: &Value, key: &str) -> u64 {
     v.get(key).and_then(Value::as_u64).unwrap_or(0)
-}
-
-fn group(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 #[cfg(test)]
@@ -960,6 +999,121 @@ mod tests {
     }
 
     #[test]
+    fn outcomes_follow_call_ids_and_never_include_output() {
+        let mut lines = Vec::new();
+        let ts = "2026-12-04T10:00:00Z";
+        let cases = [
+            ("cargo test -p server", json!({"metadata":{"exit_code":0},"output":"PRIVATE\ntest result: ok. 170 passed; 0 failed\ntest result: ok. 3 passed; 0 failed"}).to_string(), "Ran cargo test -p server, 173 passed"),
+            ("node --test", "Tests 12 passed\nPRIVATE".into(), "Ran node --test, 12 passed"),
+            ("python3 -m pytest", "Process exited with code 1\nPRIVATE\n10 passed, 2 failed".into(), "Ran pytest, 2 failed, exit 1"),
+            ("curl -u user:PRIVATE https://example.org", "Exit code: 1\nTests 45 passed".into(), "Ran curl, failed, exit 1"),
+            ("git status", "Exit code: 0\nTests 45 passed".into(), "Ran git status"),
+        ];
+        for (id, (cmd, _, _)) in cases.iter().enumerate() {
+            lines.push(line(
+                ts,
+                "response_item",
+                json!({
+                    "type":"function_call","name":"exec_command","call_id":id.to_string(),
+                    "arguments":json!({"cmd":cmd}).to_string()
+                }),
+            ));
+        }
+        for (id, (_, output, _)) in cases.iter().enumerate().rev() {
+            lines.push(line(
+                ts,
+                "response_item",
+                json!({"type":"function_call_output","call_id":id.to_string(),"output":output}),
+            ));
+        }
+        let parsed = parse(&lines);
+        assert!(!format!("{parsed:?}").contains("PRIVATE"));
+        let log = crate::phrase::activity_log(parsed.log);
+        assert_eq!(
+            log.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+            cases.map(|(_, _, expected)| expected)
+        );
+    }
+
+    #[test]
+    fn command_items_enrich_the_wrapper_once_and_keep_file_metadata() {
+        let ts = "2026-12-04T10:00:00Z";
+        let events = [
+            line(
+                ts,
+                "response_item",
+                json!({"type":"custom_tool_call","name":"exec","input":"tools.exec_command({cmd:'npm test'})","call_id":"outer"}),
+            ),
+            line(
+                ts,
+                "event_msg",
+                json!({"type":"item_completed","item":{"type":"CommandExecution","id":"inner","command":["bash","-lc","npm test"],"aggregated_output":"ℹ pass 96 ℹ fail 0\nPRIVATE","exit_code":0}}),
+            ),
+            line(
+                ts,
+                "response_item",
+                json!({"type":"custom_tool_call_output","call_id":"outer","output":[{"type":"input_text","text":"ℹ pass 96 ℹ fail 0"}]}),
+            ),
+            line(
+                ts,
+                "event_msg",
+                json!({"type":"item_completed","item":{"type":"CommandExecution","command":"cat src/foo.rs","parsed_cmd":[{"type":"read","path":"src/foo.rs"}],"aggregated_output":"PRIVATE","exit_code":0}}),
+            ),
+            line(
+                ts,
+                "event_msg",
+                json!({"type":"item_completed","item":{"type":"CommandExecution","command":"rg ordinary","parsed_cmd":[{"type":"search","query":"ordinary"}],"exit_code":0}}),
+            ),
+            line(
+                ts,
+                "event_msg",
+                json!({"type":"exec_command_begin","call_id":"cmd","command":["cargo","test"]}),
+            ),
+            line(
+                ts,
+                "event_msg",
+                json!({"type":"exec_command_end","call_id":"cmd","exit_code":101,"output":"test result: FAILED. 0 passed; 2 failed\nPRIVATE"}),
+            ),
+        ];
+        let log = crate::phrase::activity_log(parse(&events).log);
+        assert_eq!(
+            log.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+            [
+                "Ran npm test, 96 passed",
+                "Read foo.rs",
+                "Searched for \"ordinary\"",
+                "Ran cargo test, 2 failed, exit 101"
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_thirty_actions_across_token_and_result_events() {
+        let ts = "2026-12-04T10:00:00Z";
+        let mut lines = vec![];
+        for i in 0..35 {
+            lines.push(line(
+                ts,
+                "response_item",
+                json!({
+                    "type":"function_call","name":"read_file","call_id":i.to_string(),
+                    "arguments":json!({"path":format!("src/file{i}.rs")}).to_string()
+                }),
+            ));
+            lines.push(token_count(ts, 100, "primary"));
+            lines.push(line(
+                ts,
+                "response_item",
+                json!({"type":"function_call_output","call_id":i.to_string(),"output":"PRIVATE"}),
+            ));
+        }
+        let log = crate::phrase::activity_log(parse(&lines).log);
+        assert_eq!(log.len(), 30);
+        assert_eq!(log[0].text, "Read file5.rs");
+        assert_eq!(log[29].text, "Read file34.rs");
+    }
+
+    #[test]
     fn pending_tool_survives_token_count_until_output() {
         let call = line(
             "2026-12-04T10:00:00.000Z",
@@ -977,7 +1131,9 @@ mod tests {
         assert_eq!(running.last_text.as_deref(), Some("shell: Ran cargo test"));
         let finished = parse(&[call, tc, out]);
         assert_eq!(finished.last_event, LastEvent::ToolFinished);
-        assert_eq!(finished.log.last().unwrap().text, "exit 101");
+        let recent = crate::phrase::activity_log(finished.log);
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].text, "Ran cargo test, failed, exit 101");
     }
 
     #[test]
@@ -1052,7 +1208,9 @@ mod tests {
             ];
             let result = parse(&events);
             assert_eq!(result.last_event, expected);
-            assert_eq!(result.log.last().unwrap().kind, LogKind::Tool);
+            let entry = result.log.last().unwrap();
+            assert_eq!(entry.kind, LogKind::Run);
+            assert_eq!(entry.text, "Ran cargo test, failed");
 
             events.push(line(
                 "2026-12-04T10:00:01.000Z",
@@ -1090,7 +1248,7 @@ mod tests {
 
     #[test]
     fn log_is_capped_newest_last() {
-        let lines: Vec<String> = (0..30)
+        let lines: Vec<String> = (0..40)
             .map(|i| {
                 line(
                     &format!("2026-12-04T10:00:{i:02}.000Z"),
@@ -1101,7 +1259,8 @@ mod tests {
             .collect();
         let s = parse(&lines);
         assert_eq!(s.log.len(), LOG_CAP);
-        assert_eq!(s.log.last().unwrap().text, "msg 29");
+        assert_eq!(s.log[0].text, "msg 10");
+        assert_eq!(s.log.last().unwrap().text, "msg 39");
     }
 
     #[test]

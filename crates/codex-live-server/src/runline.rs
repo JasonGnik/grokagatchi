@@ -281,7 +281,8 @@ pub fn tool_line(name: &str, input: &Value) -> String {
                 .as_str()
                 .map(|p| format!(" in {}", ROOT.replace_all(&redact(p), "")))
                 .unwrap_or_default();
-            return log_line(&format!("{name}: \"{}\"{path}", redact(query)));
+            let pattern = crate::redact::truncate(&redact(query), 48);
+            return log_line(&format!("{name}: \"{pattern}\"{path}"));
         }
     }
     let files = crate::phrase::files_from(input);

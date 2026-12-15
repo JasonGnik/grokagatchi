@@ -7,7 +7,7 @@ The popup must fit the actual feed a person sees. Fixture geometry drives real s
 - `fonts-bundled` verifies bundled faces and browser loading for every visible LCD font and both IBM Plex Mono weights.
 - `text-overlap` compares text and sprite boxes at 240×300 and scale 0.6 on Bubble and Lemon Pop.
 - `fallback-font` repeats that sweep with wider monospace text and extra letter spacing.
-- `geometry-fixture` captures a demo or fixture-backed mock popup and runs the automatic geometry gate at 70%, 100%, 200%, and screen-only.
+- `geometry-fixture` captures a demo or fixture-backed mock popup and runs the automatic geometry gate at 70%, 100%, 200%, and screen-only, including every scroll position in each session and subagent. The demo holds the rotating reviewer in the feed throughout the walk.
 
 ## How to get to it (user POV)
 
@@ -28,5 +28,5 @@ Preconditions:
 
 - This check uses the real popup DOM and browser layout. Do not replace it with string snapshots or element counts.
 - Finished and cloud fixture data may have no plan rows. That absence is valid; geometry still has to pass.
-- Count agents from the mock summary. The visible buttons cover only one window. On messy, open History and Live and drive seven distinct sessions and both nested subagent logs on their Agent screens at each size. The selected row must be visible and clickable, and its ID must match the opened log.
+- Count agents from the mock summary. The visible buttons cover only one window. On messy, open History and Live and drive seven distinct sessions and both subagent sessions and their logs at each size. The selected row must be visible and clickable, and its ID must match the opened log.
 - Screen-only uses the bridge's screen mode. After capturing the ordinary screenshots, the drive moves the browser clock from 9m 59s to 10m after the OpenCode worker's last activity and checks the warning without a new feed event. The extra screenshot ends in `quiet-10m-screen.png`.

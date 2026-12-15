@@ -43,10 +43,14 @@ test("BACK restores the selected helper and tile on sheet two, HOME clears both"
   const first = press(selected, "up", ctx);
   assert.equal(first.helper, "sub-1");
   assert.equal(press(first, "up", ctx).helper, undefined);
-  const log = press(press(selected, "open", ctx), "page", ctx);
+  const session = press(selected, "open", ctx);
+  assert.equal(session.selected, "sub-2");
+  assert.equal(session.helper, undefined);
+  const log = press(press(session, "open", ctx), "page", ctx);
   assert.equal(log.log, "sub-2");
   assert.equal(log.logPage, 1);
-  assert.deepEqual(press(log, "back", ctx), selected);
+  assert.deepEqual(press(log, "back", ctx), session);
+  assert.deepEqual(press(session, "back", ctx), selected);
   assert.deepEqual(press(selected, "back", ctx), tile);
   assert.deepEqual(press(log, "home", ctx), device());
 });

@@ -62,7 +62,7 @@ createServer((req, res) => {
     req.on("end", () => {
       const payload = JSON.parse(Buffer.concat(chunks).toString() || "{}");
       hold = true;
-      summary = payload.layout === "glance" ? glanceCast(Date.now(), payload.finishedOnly) : payload.layout === "overview" ? overviewSummary(payload.poll) : payload.layout === "stress"
+      summary = payload.layout === "demo" ? demo(2) : payload.layout === "glance" ? glanceCast(Date.now(), payload.finishedOnly) : payload.layout === "overview" ? overviewSummary(payload.poll) : payload.layout === "stress"
         ? stressSummary(payload.attention === "error" ? "error" : "needs_you", payload.reason !== false, payload.activity)
         : castSummary(Number(payload.count));
       if (payload.indexed !== undefined) {
@@ -167,6 +167,11 @@ function demo(step) {
     const a = agent(`${parent.id}-${n}`, parent.bot, state, [Math.round(total * 0.9), Math.round(total * 0.08), Math.round(total * 0.02), Math.round(total * 0.01)], {
       reasoning_effort: "low", parent_id: parent.id, nickname, depth: 1, agent_path: `/root/${nickname}`, started_at: iso(now - 13 * 60e3 + startOffset * 1000),
       plain_activity: activity,
+      goal: ["Review test output", "Fix the parser", "Check date filters", "Review the changes"][n - 1],
+      goal_source: "helper_task",
+      note: activity ? { text: activity + (nickname === "worker-1" ? " to keep the newest entry on duplicate dates" : ""), at_ms: now - 12000 } : null,
+      progress: state === "done" ? { kind: "finished" } : { kind: "steps", done: 1, total: 3, current: activity },
+      recent_log: feed([[3, "read", "Read filter.rs"], [1, "run", "Ran cargo test, 28 passed"]]),
     });
     parent.children.push(a.id);
     return a;
@@ -177,6 +182,8 @@ function demo(step) {
   const web = agent("demo-web", "Web App", "working", [2105900, 188700, 54210, 40630], {
     reasoning_effort: "medium", current_activity: "running exec_command: cargo test -p swarm",
     plain_activity: "Running tests",
+    goal: "Web App weekly digest filters", goal_source: "codex_goal",
+    note: { text: "Running tests on the weekly digest. The parser now keeps the first matching post when several arrive with the same date. I am checking the last two failing cases against a fresh batch of sample posts and comparing the saved digest with the preview before I send the change to the reviewer for a final look.", at_ms: now - 8000 },
     attention: "none",
     steps: [
       { label: "Read the feed", status: "done" },
@@ -193,7 +200,7 @@ function demo(step) {
     [19, "reasoning", "thinking about box.local"],
     [18, "start", ""],
     [17, "read", "12 job posts"],
-    [16, "write", "a short summary of the twelve filtered job posts for review"],
+    [16, "write", "Wrote digest.md"],
     [15, "search", "the feed"],
     [14, "plan", "the parser change"],
     [13, "edit", "the job filter"],
@@ -205,11 +212,11 @@ function demo(step) {
     [7, "fix", "2 failing tests"],
     [6, "edit", "job_filter.rs"],
     [5, "retry", ""],
-    [4, "run", "cargo test"],
+    [4, "run", "Ran a command"],
     [3, "tokens", "1200 tokens"],
-    [2, "read", "alloc.rs"],
-    [1, "edit", "alloc.rs"],
-    [0, "run", "cargo test -p swarm"],
+    [2, "read", "Read rollout.rs"],
+    [1, "edit", "Edited alloc.rs"],
+    [0, "run", "Ran cargo test, 173 passed"],
   ]);
   sub(web, 1, "explorer", "done", 312400, 0, "Reading test output");
   sub(web, 2, "worker-1", "working", 401900, 60, "Editing the parser");
@@ -219,6 +226,7 @@ function demo(step) {
   const apiQuiet = now - 31 * 60e3;
   const api = agent("demo-api", "Api Server", "working", [1284300, 96420, 31870, 18240], {
     plain_activity: "Waiting for approval",
+    progress: { kind: "helpers", done: 1, total: 2 },
     attention: "needs_you",
     last_activity_at: iso(apiQuiet),
     last_activity_ms: apiQuiet,
@@ -229,8 +237,11 @@ function demo(step) {
     [2, "ask", "approve the reply"],
     [0, "edit", "the reply"],
   ]);
-  sub(api, 1, "researcher", "done", 402300, 0, "Reading the brief");
+  sub(api, 1, "researcher", "done", 402300, 0, "Reading the brief").goal = "Review the brief";
+  api.goal = "Prepare a reply";
+  api.goal_source = "codex_goal";
   const drafter = sub(api, 2, "drafter", "thinking", 188900, 60, "Drafting the reply");
+  drafter.goal = "Draft a reply";
   drafter.started_at = iso(now - 4 * 60e3);
   drafter.recent_log = feed([
     [3, "read", "the brief"],
@@ -241,7 +252,13 @@ function demo(step) {
     model: "claude-sonnet-4.5", reasoning_effort: null,
     plain_activity: "Editing README.md",
   });
-  sub(docs, 1, "indexer", "working", 301400, 0, "Reading the index");
+  const indexer = sub(docs, 1, "indexer", "working", 301400, 0, "Reading the index");
+  indexer.goal = "Check the reference index";
+  indexer.note = {
+    text: "Checking the generated reference for WeeklyDigestSubscriptionNotificationPreferences. The old index linked to the editor twice and skipped the preview.",
+    at_ms: now - 12000,
+  };
+  indexer.recent_log = feed([[2, "read", "Read WeeklyDigestSubscriptionNotificationPreferences.ts"], [1, "run", "Ran npm test, 42 passed"]]);
   agent("demo-time", "Time Tracker", "idle", [476000, 39500, 14300, 7700]);
   const quiet = now - 30 * 60e3;
   const asleep = { last_activity_at: iso(quiet), last_activity_ms: quiet, liveness: "inactive", pid: null, ended_at: iso(quiet) };
@@ -436,7 +453,7 @@ function overviewSummary(poll) {
     const finished = index >= 4;
     const last = Date.now() - (index === poll ? 12000 : 30000);
     const run = {
-      ...seed, id, bot: "Api Server", display_label: label, git_branch: "feat/" + label,
+      ...seed, id, goal: null, goal_source: null, note: null, bot: "Api Server", display_label: label, git_branch: "feat/" + label,
       started_at: new Date(now - (finished ? 30 + index : 5 - index) * 60000).toISOString(),
       last_activity_ms: last, last_activity_at: new Date(last).toISOString(),
       state: finished ? "done" : "thinking", status: finished ? "done" : "thinking",

@@ -4,6 +4,8 @@ use std::sync::LazyLock;
 
 pub const MAX_TEXT_CHARS: usize = 80;
 pub const LOG_LIMIT: usize = 116;
+pub(crate) const SUMMARY_LIMIT: usize = 240;
+const NOTE_LIMIT: usize = 400;
 
 static RULES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
@@ -93,8 +95,21 @@ pub fn clean(text: &str) -> String {
     truncate(&redact(text), MAX_TEXT_CHARS)
 }
 
+/// Prefer whole words, with a character-safe fallback for a single long token.
+pub(crate) fn words(text: &str, max: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let prefix: String = flat.chars().take(max).collect();
+    match prefix.rsplit_once(' ') {
+        Some((head, _)) => format!("{head}…"),
+        None => truncate(&flat, max),
+    }
+}
+
 /// Redact before splitting sentences or shortening paths, even across line breaks.
-pub(crate) fn sentence(raw: &str) -> Option<String> {
+fn plain_text(raw: &str) -> String {
     static PREFIX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?m)^[ \t]*(?:(?:[-*]|[0-9]+\.|#{1,6})[ \t]+)+").unwrap());
     static STARS: LazyLock<Regex> =
@@ -110,12 +125,22 @@ pub(crate) fn sentence(raw: &str) -> Option<String> {
     let plain = plain.replace('`', "");
     // Removing formatting can join fragments into a credential.
     let safe = if plain == safe { safe } else { redact(&plain) };
-    let line = PATH.replace_all(&safe, |cap: &regex::Captures| {
+    PATH.replace_all(&safe, |cap: &regex::Captures| {
         let token = &cap[0];
         let path = token.trim_end_matches(['.', ',', '!', '?', ':', ';']);
         let file = crate::phrase::basename(path).unwrap_or_default();
         file + &token[path.len()..]
-    });
+    })
+    .into_owned()
+}
+
+pub(crate) fn note(raw: &str) -> Option<String> {
+    let text = words(&plain_text(raw), NOTE_LIMIT);
+    text.chars().any(char::is_alphanumeric).then_some(text)
+}
+
+pub(crate) fn sentence(raw: &str) -> Option<String> {
+    let line = plain_text(raw);
     let mut end = 0;
     for word in line.split_inclusive(char::is_whitespace) {
         end += word.len();
@@ -126,13 +151,28 @@ pub(crate) fn sentence(raw: &str) -> Option<String> {
             break;
         }
     }
-    let text = truncate(&line[..end], 120);
+    let text = words(&line[..end], SUMMARY_LIMIT);
     text.chars().any(char::is_alphanumeric).then_some(text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_keeps_a_long_first_sentence_within_240_characters() {
+        let first = "Review token counts ".repeat(10) + "with sk-proj-fake123.";
+        assert_eq!(
+            sentence(&(first + " Next.")).unwrap(),
+            "Review token counts ".repeat(10) + "with [REDACTED]."
+        );
+        let long = sentence(&"Review token counts ".repeat(14)).unwrap();
+        assert_eq!(
+            long,
+            "Review token counts ".repeat(12).trim_end().to_owned() + "…"
+        );
+        assert_eq!(long.chars().count(), 240);
+    }
 
     #[test]
     fn sentence_strips_markdown_before_finding_the_end() {

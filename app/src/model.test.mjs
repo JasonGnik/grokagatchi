@@ -7,7 +7,7 @@ const vite = await createServer({ configFile: false, server: { middlewareMode: t
 after(() => vite.close());
 const { bots, preview, limits, providerUsage } = await vite.ssrLoadModule("/src/model.ts");
 const { busiest } = await vite.ssrLoadModule("/src/shell.ts");
-const { device, applyControl, canGoBack, jumpPage, openInlineAdvanced, openLog } = await vite.ssrLoadModule("/src/machine.ts");
+const { device, applyControl, canGoBack, jumpPage, openInlineAdvanced, openLog, openSession } = await vite.ssrLoadModule("/src/machine.ts");
 const { deviceView, notification } = await vite.ssrLoadModule("/src/view.ts");
 
 const now = Date.UTC(2026, 0, 1);
@@ -30,12 +30,12 @@ function activityViews(entries) {
   const snap = { summary: { agents: [agent] } };
   const detail = { ...device(), drill: agent.id, selected: agent.id, bot: agent.bot, panel: "agent" };
   const body = device => deviceView(snap, { ...input, device }).sections.body;
-  const recent = body(detail).split(">RECENT</div>")[1];
+  const recent = deviceView(snap, { ...input, wide: true, device: detail }).sections.body.split(">ACTIVITY</div>")[1];
   const log = body(openLog(detail, agent.id));
   return { recent, log };
 }
 
-test("legacy and current spawn entries show subagents in RECENT and the full log", () => {
+test("legacy and current spawn entries show subagents in Activity and the full log", () => {
   for (const text of ["Spawned a helper", "a helper", "Started a helper", "Spawned a subagent"]) {
     const { recent, log } = activityViews([["spawn", text]]);
     assert.match(recent, />Started a subagent</);
@@ -50,7 +50,26 @@ test("legacy and current spawn entries show subagents in RECENT and the full log
   }
 });
 
-test("RECENT and the activity log use short labels without command arguments", () => {
+// A "Ran ..." line the server already shortened and redacted is shown as sent;
+// the table below covers raw or older shapes that must still collapse to a label.
+const sentAsReported = text => /^Ran \S/.test(text) && !/[|;&<>]|^Ran (?:python3?|node|bash|sh|zsh) -$|authorization|password|token/i.test(text);
+
+test("server-reported Ran, Read and Search lines keep their command and file names", () => {
+  for (const [kind, text] of [
+    ["run", "Ran cargo test -p codex-live-server, 173 passed"],
+    ["run", "Ran git log --format=%h -5"],
+    ["read", "Read rollout.rs, phrase.rs"],
+    ["search", 'Searched for "ordinary" in docs'],
+    ["spawn", "Spawned review"],
+  ]) {
+    const { recent, log } = activityViews([[kind, text]]);
+    const flat = html => html.replace(/<[^>]*>/g, " ").replace(/&(?:quot|#34);/g, '"').replace(/\s+/g, " ");
+    assert.ok(flat(recent).includes(text), text);
+    assert.ok(flat(log).includes(text), text);
+  }
+});
+
+test("Activity and the activity log use short labels without command arguments", () => {
   const commands = [
     ["Ran git rev-list --all | xargs git show", "Checked git history"],
     ["git -C /fixture log --oneline", "Checked git history"],
@@ -102,11 +121,8 @@ test("RECENT and the activity log use short labels without command arguments", (
     [`Ran /${"long/path/".repeat(30)}fixture --data '<b>fixture</b>'`, "Ran a command"],
   ];
   const cases = [
-    ...commands.map(([text, label]) => ["run", text, label]),
-    ["read", "Read fixture", "Read a file"],
-    ["edit", "Edited fixture, other", "Edited a file"],
+    ...commands.filter(([text]) => !sentAsReported(text)).map(([text, label]) => ["run", text, label]),
     ["write", "/fixture/output", "Wrote a file"],
-    ["search", "Searched fixture", "Searched the code"],
     ["lint", "fixture", "Checked the code"],
     ["fix", "fixture", "Made a fix"],
     ["retry", "fixture", "Tried again"],
@@ -133,34 +149,34 @@ test("RECENT and the activity log use short labels without command arguments", (
   for (const [kind, text, label] of cases) {
     const { recent, log } = activityViews([[kind, text]]);
     const description = `${kind} ${text}`;
-    const labels = [...recent.matchAll(/<span class="one">([^<]*)<\/span>/g)].map(m => m[1]);
+    const labels = [...recent.matchAll(/<span class="text-line one">([^<]*)<\/span>/g)].map(m => m[1]);
     assert.deepEqual(labels, [label], description);
     assert.ok(labels[0].length <= 24, description);
     const privateText = /fixture|long\/path|--token|--password|Authorization/i;
     assert.doesNotMatch(recent, privateText, description);
     if (["run", "tool", "message", "activity"].includes(kind)) {
-      assert.ok(log.includes(`<span class="lg-tx one">${label}</span>`), description);
+      assert.ok(log.includes(`<span class="lg-tx"><span class="text-line one">${label}</span></span>`), description);
       assert.doesNotMatch(log, privateText, description);
     }
   }
 });
 
-test("RECENT summarizes a write while the full log keeps its capped description", () => {
+test("Activity summarizes a write while the full log keeps its capped description", () => {
   const description = "a short summary ".repeat(6).trim();
   const { recent, log } = activityViews([["write", description]]);
   assert.match(recent, /Wrote a file/);
-  assert.ok(log.includes("Wrote " + description.slice(0, 80).trim()));
-  assert.ok(!log.includes(description));
+  assert.ok(log.replace(/<[^>]+>/g, "").includes("Wrote " + description.slice(0, 80).trim()));
+  assert.ok(!log.replace(/<[^>]+>/g, "").includes(description));
 });
 
-test("RECENT keeps the last three meaningful events, times and alert markers", () => {
+test("Activity keeps all meaningful events newest first, times and alert markers", () => {
   const { recent, log } = activityViews([
     ["run", "git log"], ["message", "Found 2 failing checks"], ["error", "Failed"],
     ["ask", "Needs you"], ["run", "........"], ["edit", "xxxxxxxx"], ["unknown", "fixture"],
   ]);
-  assert.deepEqual([...recent.matchAll(/<span class="time">([^<]*)<\/span>/g)].map(m => m[1]), ["5m", "4m", "3m"]);
-  assert.match(recent, /Found 2 failing checks[\s\S]*event err[\s\S]*glyph x[\s\S]*event ask/);
-  assert.doesNotMatch(recent, /Checked git history|fixture|Edited a file|Ran a command/);
+  assert.deepEqual([...recent.matchAll(/<span class="time">([^<]*)<\/span>/g)].map(m => m[1]), ["3m", "4m", "5m", "6m"]);
+  assert.match(recent, /event ask[\s\S]*event err[\s\S]*glyph x[\s\S]*Found 2 failing checks[\s\S]*Checked git history/);
+  assert.doesNotMatch(recent, /fixture|Edited a file|Ran a command/);
   assert.match(log, /lg-ic ask[\s\S]*lg-ic err[\s\S]*Found 2 failing checks[\s\S]*Checked git history/);
 });
 
@@ -346,7 +362,7 @@ for (const enabled of [false, true]) {
 }
 
 test("BACK retraces helper, session and bot, HOME clears every level", () => {
-  const ctx = { ids: ["one", "two"], nameOf: id => id, rows: ["first", "second"], helpers: [], maxOffset: 3 };
+  const ctx = { ids: ["one", "two"], nameOf: id => id, rows: ["first", "second"], helpers: [], helperOffsets: [], maxOffset: 3, nextOffset: 3 };
   const press = (state, key) => applyControl(state, key, ctx).device;
   const main = press(device(), "right");
   assert.equal(main.index, 1);
@@ -359,21 +375,20 @@ test("BACK retraces helper, session and bot, HOME clears every level", () => {
   assert.equal(detail.panel, "agent");
   assert.equal(detail.selected, "second");
   assert.equal(detail.offset, 1);
-  const helper = openLog(detail, "child");
-  assert.equal(helper.log, "child");
+  const helper = openSession(detail, "child");
+  assert.equal(helper.selected, "child");
   assert.deepEqual(press(helper, "back"), detail);
   assert.deepEqual(press(detail, "back"), bot);
   assert.deepEqual(press(bot, "back"), main);
-  const stats = press(detail, "page");
-  assert.equal(stats.panel, "stats");
-  assert.deepEqual(press(stats, "back"), detail);
-  assert.deepEqual(press(press(stats, "page"), "back"), stats);
+  const scrolled = press(detail, "page");
+  assert.equal(scrolled.offset, 3);
+  assert.deepEqual(press(scrolled, "back"), bot);
   const history = press(bot, "page");
   assert.equal(history.panel, "history");
   assert.deepEqual(press(history, "back"), bot);
   assert.deepEqual(press(history, "page"), bot);
   assert.deepEqual(press(press(history, "open"), "back"), history);
-  for (const state of [bot, history, detail, helper, stats]) {
+  for (const state of [bot, history, detail, helper, scrolled]) {
     assert.equal(canGoBack(state), true);
     assert.deepEqual(press(state, "home"), device());
   }

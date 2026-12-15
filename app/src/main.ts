@@ -9,7 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import { applyChrome, type WindowState } from "./chrome";
 import {
   PAGE_ORDER, SCALE_MIN, SCALE_MAX, applyControl, botHistory, canGoBack, controlFor,
-  device as fresh, goBack, jumpPage, openInlineAdvanced, openLog, selectRow, stepScale,
+  device as fresh, goBack, jumpPage, openInlineAdvanced, openSession, selectRow, stepScale,
   turnLog, turnSheet, type Control, type Device,
 } from "./machine";
 import { demoSnapshot } from "./demo";
@@ -146,11 +146,14 @@ function render() {
   if (ui.drill && snap.summary) {
     if (!snap.summary.agents.some(a => a.bot === ui.bot && !a.parent_id)) ui = fresh();
     else {
+      while (ui.panel === "agent" && ui.parent && !snap.summary.agents.some(a => a.id === ui.selected)) {
+        ui = goBack(ui);
+      }
       const ctx = controlContext(snap, screen());
       const anchored = ctx.rows.indexOf(ui.selected ?? "");
       const row = anchored >= 0 ? anchored : Math.min(ui.row, Math.max(0, ctx.rows.length - 1));
       ui = { ...ui, row, selected: ctx.rows[row], offset: Math.min(ui.offset ?? 0, ctx.maxOffset) };
-      if (!ctx.rows.length && (ui.panel === "agent" || ui.panel === "stats")) {
+      if (!ctx.rows.length && ui.panel === "agent") {
         ui = botHistory(ui);
         ui.selected = controlContext(snap, screen()).rows[0];
       }
@@ -546,8 +549,8 @@ document.addEventListener("click", async (event) => {
     return;
   }
   const child = target.closest<HTMLElement>("[data-child]")?.dataset.child;
-  if (child && ui.panel === "agent") {
-    ui = openLog(ui, child);
+  if (child && ui.drill && !ui.log) {
+    ui = openSession({ ...ui, helper: child }, child);
     return render();
   }
   const rowPick = target.closest<HTMLElement>(".ag-row")?.dataset.row;
@@ -630,20 +633,19 @@ root.addEventListener("wheel", (event) => {
 document.addEventListener("pointermove", (event) => {
   const target = event.target as HTMLElement;
   if (!target.closest) return;
-  const helper = ui.panel === "agent" ? target.closest<HTMLElement>("[data-child]")?.dataset.child : undefined;
-  if (ui.drill && !ui.log && helper !== ui.helper) {
-    ui = { ...ui, helper };
-    render();
-  }
-  if (helper) return;
+  const helper = target.closest<HTMLElement>("[data-child]")?.dataset.child;
   const row = target.closest<HTMLElement>(".ag-row");
-  if (row && ui.drill && !ui.log && ui.panel !== "agent" && ui.panel !== "stats") {
+  if (row && ui.drill && !ui.log && ui.panel !== "agent") {
     const next = Number(row.dataset.row);
-    if (Number.isFinite(next) && ui.row !== next) {
-      ui = selectRow(ui, next, controlContext(snap, screen()).rows);
+    if (Number.isFinite(next) && (ui.row !== next || helper !== ui.helper)) {
+      ui = { ...selectRow(ui, next, controlContext(snap, screen()).rows), helper };
       render();
     }
     return;
+  }
+  if (ui.drill && !ui.log && helper !== ui.helper) {
+    ui = { ...ui, helper };
+    render();
   }
   const pick = target.closest<HTMLElement>("[data-pick]")?.dataset.pick;
   if (pick && ui.page === "settings" && !ui.notice) {

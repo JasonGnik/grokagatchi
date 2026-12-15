@@ -341,7 +341,7 @@ pub fn subjects_in_window(points: &[CommitPoint], start_ms: i64, end_ms: i64) ->
 
 /// The pull request title, when it is a single safe line.
 pub fn pr_title(body: &Value) -> Option<String> {
-    safe_line(body.get("title")?.as_str()?, 80)
+    safe_line(body.get("title")?.as_str()?, crate::redact::SUMMARY_LIMIT)
 }
 
 fn safe_line(text: &str, max: usize) -> Option<String> {
