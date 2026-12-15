@@ -112,10 +112,20 @@
           ]
         },
         "goal": {
-          "description": "Pull request title. The bot page shows it as this agent's goal. Local sessions leave it unset.",
+          "description": "Explicit objective, helper assignment or pull request title.",
           "type": [
             "string",
             "null"
+          ]
+        },
+        "goal_source": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GoalSource"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "id": {
@@ -145,6 +155,17 @@
             "null"
           ]
         },
+        "note": {
+          "description": "Latest status in the agent's own words, timestamped at the source.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Note"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "parent_id": {
           "description": "Parent agent id; null for top-level sessions.",
           "type": [
@@ -170,6 +191,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "progress": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Progress"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "provider": {
@@ -388,6 +419,15 @@
         }
       }
     },
+    "GoalSource": {
+      "type": "string",
+      "enum": [
+        "codex_goal",
+        "claude_task",
+        "helper_task",
+        "pull_request"
+      ]
+    },
     "Health": {
       "description": "Body of `GET /health`.",
       "type": "object",
@@ -523,6 +563,22 @@
         }
       ]
     },
+    "Note": {
+      "type": "object",
+      "required": [
+        "at_ms",
+        "text"
+      ],
+      "properties": {
+        "at_ms": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
     "ProcessInfo": {
       "description": "A running agent process. Only pid, cwd and elapsed time; never the command line.",
       "type": "object",
@@ -554,6 +610,121 @@
           "$ref": "#/definitions/Provider"
         }
       }
+    },
+    "Progress": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "done",
+            "kind",
+            "total"
+          ],
+          "properties": {
+            "current": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "done": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0.0
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "steps"
+              ]
+            },
+            "total": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 1.0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "done",
+            "kind",
+            "total"
+          ],
+          "properties": {
+            "done": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0.0
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "helpers"
+              ]
+            },
+            "total": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 1.0
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "finished"
+              ]
+            },
+            "summary": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "stopped"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "started_at_ms"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "elapsed"
+              ]
+            },
+            "started_at_ms": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        }
+      ]
     },
     "Provider": {
       "description": "Where an agent's session came from. One parser per variant. A missing install is omitted from the feed, not reported as an error.",

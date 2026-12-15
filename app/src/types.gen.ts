@@ -10,12 +10,44 @@
  */
 export type Attention = "none" | "finished" | "error" | "needs_you" | "unknown";
 /**
+ * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
+ * via the `definition` "GoalSource".
+ */
+export type GoalSource = "codex_goal" | "claude_task" | "helper_task" | "pull_request";
+/**
  * Coarse recency bucket from the spec's live/active rule; independent of [`AgentState`].
  *
  * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
  * via the `definition` "Liveness".
  */
 export type Liveness = ("inactive" | "unknown") | "live" | "recent";
+/**
+ * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
+ * via the `definition` "Progress".
+ */
+export type Progress =
+  | {
+      current?: string | null;
+      done: number;
+      kind: "steps";
+      total: number;
+    }
+  | {
+      done: number;
+      kind: "helpers";
+      total: number;
+    }
+  | {
+      kind: "finished";
+      summary?: string | null;
+    }
+  | {
+      kind: "stopped";
+    }
+  | {
+      kind: "elapsed";
+      started_at_ms: number;
+    };
 /**
  * Where an agent's session came from. One parser per variant. A missing install is omitted from the feed, not reported as an error.
  *
@@ -180,9 +212,10 @@ export interface Agent {
   ended_at?: string | null;
   git_branch?: string | null;
   /**
-   * Pull request title. The bot page shows it as this agent's goal. Local sessions leave it unset.
+   * Explicit objective, helper assignment or pull request title.
    */
   goal?: string | null;
+  goal_source?: GoalSource | null;
   id: string;
   /**
    * ISO-8601 UTC of the newest of: last rollout event, rollout mtime, DB updated_at.
@@ -196,6 +229,10 @@ export interface Agent {
    */
   nickname?: string | null;
   /**
+   * Latest status in the agent's own words, timestamped at the source.
+   */
+  note?: Note | null;
+  /**
    * Parent agent id; null for top-level sessions.
    */
   parent_id?: string | null;
@@ -208,6 +245,7 @@ export interface Agent {
    * Pull request URL from a cloud run. Local sessions leave this unset.
    */
   pr_url?: string | null;
+  progress?: Progress | null;
   provider: Provider;
   reasoning_effort?: string | null;
   /**
@@ -244,6 +282,14 @@ export interface Agent {
    * Path below the bot folder, e.g. "wt-live-tree".
    */
   worktree?: string | null;
+}
+/**
+ * This interface was referenced by `CodexLiveFeed`'s JSON-Schema
+ * via the `definition` "Note".
+ */
+export interface Note {
+  at_ms: number;
+  text: string;
 }
 /**
  * One redacted, truncated line of agent activity. Never contains prompt or instruction text.

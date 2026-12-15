@@ -54,6 +54,7 @@ pub struct RolloutSummary {
     pub mtime_ms: Option<i64>,
     /// Latest event, reduced to a tool name, a command, and file basenames.
     pub observation: Observation,
+    pub(crate) assignments: HashMap<String, String>,
 }
 
 /// True for `rollout-*.jsonl` file names; anything else is refused before opening.
@@ -242,6 +243,7 @@ struct Accumulator {
     model: Option<String>,
     effort: Option<String>,
     observation: Observation,
+    assignments: HashMap<String, String>,
 }
 
 enum Step {
@@ -282,6 +284,13 @@ impl Accumulator {
         {
             self.turn = TurnState::Open;
         }
+        // Late cleanup can update the timestamp without replacing a terminal outcome.
+        if self.turn == TurnState::Finished
+            && !matches!(event, LastEvent::TurnComplete | LastEvent::Aborted)
+        {
+            self.last_event_ms = Some(e.ms);
+            return;
+        }
         if event != LastEvent::None || self.last_event.is_none() {
             self.last_event = Some(event);
         }
@@ -307,11 +316,7 @@ impl Accumulator {
             self.anonymous_pending = self.anonymous_pending.saturating_sub(1);
         }
         let still_running = !self.pending_calls.is_empty() || self.anonymous_pending > 0;
-        // Command cleanup can arrive after the terminal turn event. Keep its
-        // timestamp and log entry without replacing the outcome.
-        let event = if self.turn == TurnState::Finished {
-            LastEvent::None
-        } else if still_running {
+        let event = if still_running {
             LastEvent::ToolRunning
         } else {
             LastEvent::ToolFinished
@@ -344,19 +349,26 @@ impl Accumulator {
                 self.turn = TurnState::Open;
                 self.pending_calls.clear();
                 self.anonymous_pending = 0;
-                self.observation = Observation::default();
+                self.observation = Observation {
+                    note: self.observation.note.take(),
+                    ..Default::default()
+                };
                 self.mark(e, LastEvent::AwaitingModel, None);
                 Step::Log(LogKind::Turn, "task started".into())
             }
             "task_complete" | "turn_complete" => {
                 self.turn = TurnState::Finished;
                 self.observation.note_settled();
+                self.observation.summary = p["last_agent_message"]
+                    .as_str()
+                    .and_then(crate::redact::sentence);
                 self.mark(e, LastEvent::TurnComplete, None);
                 Step::Log(LogKind::Complete, "task complete".into())
             }
             "turn_aborted" => {
                 self.turn = TurnState::Finished;
                 self.observation.note_settled();
+                self.observation.summary = None;
                 let reason = str_at(p, &["reason"]).map(clean);
                 let text = match reason {
                     Some(r) => format!("turn aborted: {r}"),
@@ -401,6 +413,26 @@ impl Accumulator {
                 );
                 Step::Log(LogKind::Turn, "waiting for approval".into())
             }
+            "item_completed" if p["item"]["type"] == "AgentMessage" => {
+                let item = &p["item"];
+                if item["phase"] == "commentary" {
+                    let at_ms = p["completed_at_ms"].as_i64().unwrap_or(e.ms);
+                    let text = item["content"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|part| part["type"] == "Text")
+                        .filter_map(|part| part["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if let Some(text) = crate::redact::sentence(&text) {
+                        self.observation.record_note(text, at_ms);
+                        self.observation.note_thinking();
+                        self.mark(e, LastEvent::AssistantMessage, None);
+                    }
+                }
+                Step::Ignore
+            }
             "item_started" | "item_completed" => self.item(e, &p["item"], ptype == "item_started"),
             "exec_command_begin" => {
                 let cmd = command_text(p.get("command"));
@@ -432,11 +464,10 @@ impl Accumulator {
             }
             Some("FileChange" | "file_change" | "fileChange") => {
                 let files: Vec<_> = item["changes"]
-                    .as_array()
+                    .as_object()
                     .into_iter()
-                    .flatten()
-                    .filter_map(|change| change["path"].as_str())
-                    .filter_map(crate::phrase::basename)
+                    .flat_map(|changes| changes.keys())
+                    .filter_map(|path| crate::phrase::basename(path))
                     .collect();
                 self.observation.note_tool(
                     Provider::Codex,
@@ -445,21 +476,37 @@ impl Accumulator {
                 );
                 tool_text("apply_patch", &files.join(", "))
             }
-            Some(
-                "SubAgentActivity"
-                | "subagent_activity"
-                | "subAgentActivity"
-                | "collabAgentToolCall"
-                | "CollabAgentToolCall",
-            ) => {
-                let tool = match item["tool"].as_str() {
-                    Some("spawn_agent" | "spawnAgent" | "SpawnAgent" | "spawn") => "spawn_agent",
-                    Some("wait_agent" | "waitAgent" | "WaitAgent" | "wait") => "wait_agent",
+            Some("SubAgentActivity") if !started => {
+                let Some(id) = item["agent_thread_id"].as_str().filter(|id| !id.is_empty()) else {
+                    return Step::Ignore;
+                };
+                if let Some(task) = item["agent_path"].as_str().and_then(helper_task) {
+                    self.assignments.insert(id.to_owned(), task);
+                }
+                let tool = match item["kind"].as_str() {
+                    Some("started") => {
+                        self.observation
+                            .helpers
+                            .entry(id.to_owned())
+                            .or_insert(false);
+                        "spawn_agent"
+                    }
+                    Some("completed") => {
+                        self.observation.helpers.insert(id.to_owned(), true);
+                        if self.observation.helpers.values().all(|done| *done) {
+                            self.observation.note_thinking();
+                            self.mark(e, LastEvent::ToolFinished, None);
+                            return Step::Ignore;
+                        }
+                        "wait_agent"
+                    }
+                    Some("interacted") => "wait_agent",
                     _ => return Step::Ignore,
                 };
                 self.observation
                     .note_tool(Provider::Codex, tool, &Value::Null);
-                tool.to_string()
+                self.mark(e, LastEvent::ToolFinished, None);
+                return Step::Log(LogKind::Tool, tool.to_string());
             }
             _ => return Step::Ignore,
         };
@@ -624,8 +671,17 @@ impl Accumulator {
             effort: self.effort,
             mtime_ms: None,
             observation: self.observation,
+            assignments: self.assignments,
         }
     }
+}
+
+pub(crate) fn helper_task(path: &str) -> Option<String> {
+    let leaf = path.trim_end_matches('/').rsplit('/').next()?;
+    if leaf == "root" {
+        return None;
+    }
+    crate::redact::sentence(leaf)
 }
 
 fn parse_rate_limits(rl: &Value, observed_at: &str) -> RateLimits {
@@ -1138,15 +1194,15 @@ mod fork_tests {
                 "Running tests",
             ),
             (
-                json!({"type":"FileChange","changes":[{"path":"src/feed.rs","diff":"discard"}]}),
+                json!({"type":"FileChange","changes":{"/workspace/demo/feed.rs":{"type":"update","unified_diff":"discard","move_path":null}}}),
                 "Editing feed.rs",
             ),
             (
-                json!({"type":"SubAgentActivity","tool":"spawn_agent","prompt":"discard"}),
+                json!({"type":"SubAgentActivity","kind":"started","id":"demo","agent_thread_id":"00000000-0000-4000-8000-000000000001","agent_path":"/root/verifier","model":null,"reasoning_effort":null}),
                 "Spawning a subagent",
             ),
             (
-                json!({"type":"collabAgentToolCall","tool":"wait"}),
+                json!({"type":"SubAgentActivity","kind":"interacted","id":"demo","agent_thread_id":"00000000-0000-4000-8000-000000000001","agent_path":"/root/verifier","model":null,"reasoning_effort":null}),
                 "Waiting for subagents",
             ),
         ] {

@@ -88,6 +88,31 @@ pub fn clean(text: &str) -> String {
     truncate(&redact(text), MAX_TEXT_CHARS)
 }
 
+/// Redact before splitting sentences or shortening paths, even across line breaks.
+pub(crate) fn sentence(raw: &str) -> Option<String> {
+    static PATH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"[^\s`"'()<>]*[/\\][^\s`"'()<>]*"#).unwrap());
+    let safe = redact(raw);
+    let line = PATH.replace_all(&safe, |cap: &regex::Captures| {
+        let token = &cap[0];
+        let path = token.trim_end_matches(['.', ',', '!', '?', ':', ';']);
+        let file = crate::phrase::basename(path).unwrap_or_default();
+        file + &token[path.len()..]
+    });
+    let mut end = 0;
+    for word in line.split_inclusive(char::is_whitespace) {
+        end += word.len();
+        let bare = word
+            .trim_end()
+            .trim_end_matches(['"', '\'', '’', '”', ')', ']', '`']);
+        if bare.ends_with(['.', '?', '!']) {
+            break;
+        }
+    }
+    let text = truncate(&line[..end], 120);
+    text.chars().any(char::is_alphanumeric).then_some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

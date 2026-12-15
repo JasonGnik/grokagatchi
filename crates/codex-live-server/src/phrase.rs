@@ -9,8 +9,11 @@
 
 use crate::redact::clean;
 use crate::runline::{self, RunLine};
-use codex_live_types::{AgentState, Attention, LogEntry, LogKind, Provider, Step, StepStatus};
+use codex_live_types::{
+    AgentState, Attention, LogEntry, LogKind, Note, Progress, Provider, Step, StepStatus,
+};
 use serde_json::Value;
+use std::num::NonZeroUsize;
 
 const LABEL_MAX: usize = 60;
 const STEP_MAX: usize = 12;
@@ -36,18 +39,87 @@ pub struct Observation {
     pub thinking: bool,
     pub waiting: bool,
     pub steps: Vec<Step>,
+    pub note: Option<Note>,
+    pub(crate) helpers: std::collections::HashMap<String, bool>,
+    pub(crate) summary: Option<String>,
+    pub(crate) active_form: Option<String>,
 }
 
 impl Observation {
+    pub(crate) fn record_note(&mut self, text: String, at_ms: i64) {
+        if self.note.as_ref().is_none_or(|n| n.at_ms <= at_ms) {
+            self.note = Some(Note { text, at_ms });
+        }
+    }
+
+    pub(crate) fn describe_session(
+        &self,
+        provider: Provider,
+        state: AgentState,
+        last: crate::state::LastEvent,
+        live: bool,
+        started_at_ms: i64,
+    ) -> (String, Vec<Step>, Attention, Progress) {
+        let progress = self.progress(provider, last, live, started_at_ms);
+        let (mut phrase, steps, attention) = describe(provider, self, state);
+        if progress == Progress::Stopped {
+            phrase = "Stopped".into();
+        }
+        (phrase, steps, attention, progress)
+    }
+
+    fn progress(
+        &self,
+        provider: Provider,
+        last: crate::state::LastEvent,
+        live: bool,
+        started_at_ms: i64,
+    ) -> Progress {
+        use crate::state::LastEvent::{Aborted, AssistantMessage, TurnComplete};
+        match (provider, last, live) {
+            (_, Aborted, _) => return Progress::Stopped,
+            (_, TurnComplete, _) | (Provider::Claude, AssistantMessage, false) => {
+                return Progress::Finished {
+                    summary: self.summary.clone(),
+                };
+            }
+            (Provider::Codex | Provider::Claude, _, false) => return Progress::Stopped,
+            (_, _, false) => return Progress::Finished { summary: None },
+            _ => {}
+        }
+        if let Some(total) = NonZeroUsize::new(self.steps.len()) {
+            let done = self
+                .steps
+                .iter()
+                .filter(|s| s.status == StepStatus::Done)
+                .count();
+            let current = self.active_form.clone().or_else(|| {
+                self.steps
+                    .iter()
+                    .find(|s| s.status == StepStatus::Current)
+                    .and_then(|s| crate::redact::sentence(&s.label))
+            });
+            return Progress::Steps {
+                done,
+                total,
+                current,
+            };
+        }
+        match NonZeroUsize::new(self.helpers.len()) {
+            Some(total) => Progress::Helpers {
+                done: self.helpers.values().filter(|&&done| done).count(),
+                total,
+            },
+            None => Progress::Elapsed { started_at_ms },
+        }
+    }
+
     /// A tool call whose arguments are already a JSON object (or null).
     pub fn note_tool(&mut self, provider: Provider, name: &str, input: &Value) {
         let class = class_for(provider, name);
         match class {
             Class::Plan => {
-                let steps = steps_from(input);
-                if !steps.is_empty() {
-                    self.steps = steps;
-                }
+                (self.steps, self.active_form) = steps_from(input);
             }
             Class::Approval => {
                 self.waiting = true;
@@ -115,8 +187,9 @@ pub fn describe(
     obs: &Observation,
     state: AgentState,
 ) -> (String, Vec<Step>, Attention) {
+    let steps = obs.steps.iter().take(STEP_MAX).cloned().collect();
     if state == AgentState::Stopped {
-        return ("Stopped".into(), obs.steps.clone(), Attention::None);
+        return ("Stopped".into(), steps, Attention::None);
     }
     let attention = if obs.waiting {
         Attention::NeedsYou
@@ -137,7 +210,7 @@ pub fn describe(
             _ => phrase_for(provider, obs, state),
         }
     };
-    (phrase, obs.steps.clone(), attention)
+    (phrase, steps, attention)
 }
 
 fn phrase_for(provider: Provider, obs: &Observation, state: AgentState) -> String {
@@ -343,16 +416,29 @@ pub(crate) fn basename(raw: &str) -> Option<String> {
     Some(base)
 }
 
-fn steps_from(input: &Value) -> Vec<Step> {
-    let Some(map) = object(input) else {
-        return Vec::new();
-    };
-    for key in ["plan", "steps", "todos", "items"] {
-        if let Some(Value::Array(items)) = map.get(key) {
-            return items.iter().filter_map(step_from).take(STEP_MAX).collect();
+fn steps_from(input: &Value) -> (Vec<Step>, Option<String>) {
+    let mut steps = Vec::new();
+    let mut active = None;
+    if let Some(map) = object(input) {
+        for key in ["plan", "steps", "todos", "items"] {
+            let Some(Value::Array(items)) = map.get(key) else {
+                continue;
+            };
+            for item in items {
+                let Some(step) = step_from(item) else {
+                    continue;
+                };
+                if step.status == StepStatus::Current && active.is_none() {
+                    active = item["activeForm"]
+                        .as_str()
+                        .and_then(crate::redact::sentence);
+                }
+                steps.push(step);
+            }
+            break;
         }
     }
-    Vec::new()
+    (steps, active)
 }
 
 fn step_from(item: &Value) -> Option<Step> {

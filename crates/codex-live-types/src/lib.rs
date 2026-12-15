@@ -225,6 +225,42 @@ impl Tokens {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Note {
+    pub text: String,
+    pub at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Progress {
+    Steps {
+        done: usize,
+        total: std::num::NonZeroUsize,
+        current: Option<String>,
+    },
+    Helpers {
+        done: usize,
+        total: std::num::NonZeroUsize,
+    },
+    Finished {
+        summary: Option<String>,
+    },
+    Stopped,
+    Elapsed {
+        started_at_ms: i64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalSource {
+    CodexGoal,
+    ClaudeTask,
+    HelperTask,
+    PullRequest,
+}
+
 /// One normalized agent (top-level session or sub-agent).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Agent {
@@ -290,7 +326,14 @@ pub struct Agent {
     /// Pull request URL from a cloud run. Local sessions leave this unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
-    /// Pull request title. The bot page shows it as this agent's goal. Local sessions leave it unset.
+    /// Latest status in the agent's own words, timestamped at the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<Note>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Progress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal_source: Option<GoalSource>,
+    /// Explicit objective, helper assignment or pull request title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
     pub agent_path: Option<String>,
@@ -601,6 +644,7 @@ mod tests {
         let summary: Summary = serde_json::from_str(json).unwrap();
         assert_eq!(summary.counts.by_state.stopped, 0);
         let agent = &summary.agents[0];
+        assert!(agent.note.is_none() && agent.progress.is_none() && agent.goal_source.is_none());
         assert_eq!(agent.provider, Provider::Unknown);
         assert_eq!(agent.source, SessionOrigin::Unknown);
         assert_eq!(agent.state, AgentState::Unknown);

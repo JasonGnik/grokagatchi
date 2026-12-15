@@ -6,7 +6,7 @@
 //! Each line is one event (`type`, `timestamp`, `cwd`, `message`). Assistant `message.usage`
 //! is per API call: `input_tokens` is fresh input, `cache_read_input_tokens` is cached input,
 //! `cache_creation_input_tokens` is a cache write. Cache writes are not reported as cached
-//! input and are not priced. Message text is never copied into the feed.
+//! input and are not priced. Only cleaned assistant status and task descriptions enter glance fields.
 //!
 //! Claude Code does not store a usage-limit window in these transcripts, so this source
 //! reports token counts only.
@@ -27,7 +27,7 @@ use codex_live_types::{
 };
 use serde::Deserialize;
 use serde_json::{value::RawValue, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -59,15 +59,37 @@ impl SessionSource for ClaudeSource {
         }
         let (proc_ok, procs) = procfs::tool_processes(self.proc_root.as_deref(), &["claude"]);
         let mut rows = Vec::new();
+        let mut tasks = HashMap::new();
+        let mut calls = HashMap::new();
         let mut files = 0u32;
         walk_jsonl(&projects, 0, &mut |path| {
             files += 1;
-            if let Some(row) = parse_file(path) {
+            if let Some(Parsed {
+                row,
+                assignments,
+                tool_use_id,
+            }) = parse_file(path)
+            {
+                if !assignments.is_empty() {
+                    tasks.insert(row.id.clone(), assignments);
+                }
+                if let Some(call) = tool_use_id {
+                    calls.insert(row.id.clone(), call);
+                }
                 rows.push(row);
             }
         });
+        let mut siblings = HashMap::<_, Vec<_>>::new();
+        for row in &rows {
+            if let Some(parent) = &row.parent_id {
+                siblings
+                    .entry(parent.clone())
+                    .or_default()
+                    .push(row.nickname.clone());
+            }
+        }
         assign_live(&mut rows, &procs);
-        let agents = finish(
+        let mut agents = finish(
             Provider::Claude,
             rows,
             req,
@@ -75,6 +97,37 @@ impl SessionSource for ClaudeSource {
             &self.workspace,
             proc_ok,
         );
+        for child in &mut agents {
+            let Some(parent) = child.parent_id.as_ref() else {
+                continue;
+            };
+            let Some(assignments) = tasks.get(parent) else {
+                continue;
+            };
+            // Older transcripts have no toolUseId. Only link a unique pair.
+            let task = if let Some(call) = calls.get(&child.id) {
+                assignments.iter().find(|a| a.id.as_ref() == Some(call))
+            } else if assignments.len() == 1 && siblings[parent].len() == 1 {
+                assignments.first()
+            } else if child.nickname.is_some()
+                && siblings[parent]
+                    .iter()
+                    .filter(|n| **n == child.nickname)
+                    .count()
+                    == 1
+            {
+                let mut matches = assignments
+                    .iter()
+                    .filter(|a| a.agent_type == child.nickname);
+                matches.next().filter(|_| matches.next().is_none())
+            } else {
+                None
+            };
+            if let Some(task) = task {
+                child.goal = Some(task.description.clone());
+                child.goal_source = Some(codex_live_types::GoalSource::ClaudeTask);
+            }
+        }
         SourceSnapshot {
             present: true,
             threads_total: files,
@@ -173,6 +226,7 @@ struct Event<'a> {
 
 #[derive(Deserialize)]
 struct Message<'a> {
+    stop_reason: Option<String>,
     id: Option<String>,
     model: Option<String>,
     usage: Option<Value>,
@@ -183,6 +237,8 @@ struct Message<'a> {
 
 #[derive(Deserialize)]
 struct Block {
+    id: Option<String>,
+    text: Option<String>,
     r#type: String,
     name: Option<String>,
     #[serde(default)]
@@ -192,6 +248,7 @@ struct Block {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentMeta {
+    tool_use_id: Option<String>,
     agent_type: Option<String>,
     parent_agent_id: Option<String>,
 }
@@ -207,6 +264,7 @@ fn nonempty(value: Option<String>) -> Option<String> {
 }
 
 struct Identity {
+    tool_use_id: Option<String>,
     id: String,
     parent_id: Option<String>,
     nickname: Option<String>,
@@ -241,19 +299,34 @@ fn identity(
             .map(|p| format!("{session}:{p}"))
             .unwrap_or_else(|| session.clone());
         return Some(Identity {
+            tool_use_id: meta.tool_use_id,
             id: format!("{session}:{agent}"),
             parent_id: Some(parent_id),
             nickname: nonempty(meta.agent_type).or(Some(agent)),
         });
     }
     Some(Identity {
+        tool_use_id: None,
         id: session.unwrap_or_else(|| stem.to_owned()),
         parent_id: parent,
         nickname: agent,
     })
 }
 
+struct Assignment {
+    agent_type: Option<String>,
+    id: Option<String>,
+    description: String,
+}
+
+struct Parsed {
+    row: Observed,
+    assignments: Vec<Assignment>,
+    tool_use_id: Option<String>,
+}
+
 struct Acc {
+    assignments: Vec<Assignment>,
     cwd: String,
     branch: Option<String>,
     model: Option<String>,
@@ -298,10 +371,11 @@ fn read_transcript(path: &Path) -> Option<(String, String)> {
     Some((String::from_utf8(head).ok()?, String::from_utf8(tail).ok()?))
 }
 
-fn parse_file(path: &Path) -> Option<Observed> {
+fn parse_file(path: &Path) -> Option<Parsed> {
     let (head, text) = read_transcript(path)?;
     let (mut session, mut parent, mut agent) = (None, None, None);
     let mut acc = Acc {
+        assignments: Vec::new(),
         cwd: String::new(),
         branch: None,
         model: None,
@@ -359,11 +433,20 @@ fn parse_file(path: &Path) -> Option<Observed> {
             acc.last = acc.last.max(ms);
         }
         if let Some(message) = event.message {
-            if event.r#type.as_deref() == Some("assistant") {
+            let assistant = event.r#type.as_deref() == Some("assistant");
+            if event.r#type.as_deref() == Some("user") {
+                acc.last_event = LastEvent::AwaitingModel;
+                acc.observation.summary = None;
+            }
+            if assistant {
                 note_usage(&mut acc, &message);
             }
             if let Some(content) = message.content {
-                note_content(&mut acc, content, &ts);
+                note_content(&mut acc, content, &ts, ms, assistant);
+            }
+            if assistant && message.stop_reason.as_deref() == Some("end_turn") {
+                acc.last_event = LastEvent::TurnComplete;
+                acc.observation.note_settled();
             }
         }
     }
@@ -375,38 +458,42 @@ fn parse_file(path: &Path) -> Option<Observed> {
     }
     let identity = identity(path, head_session.or(session), parent, agent)?;
     let mtime = mtime_ms(path).filter(|m| *m > 0);
-    Some(Observed {
-        id: identity.id,
-        parent_id: identity.parent_id,
-        cwd: acc.cwd,
-        nickname: identity.nickname.map(|n| clean(&n)),
-        model: acc.model,
-        git_branch: acc.branch,
-        started_ms: acc.started.unwrap_or(acc.last),
-        last_activity_ms: acc.last,
-        mtime_ms: mtime,
-        last_event: acc.last_event,
-        last_text: acc.last_text,
-        log: acc.log,
-        observation: acc.observation,
-        tokens: if acc.used {
-            Tokens {
-                cached_input: acc.cached,
-                uncached_input: acc.fresh,
-                output: acc.output,
-                reasoning: acc.reasoning,
-                total: acc.cached + acc.fresh + acc.output,
-                context_window: None,
-                last_turn_input: acc.last_context,
-                source: TokenSource::Rollout,
-                new_tokens: 0,
-            }
-            .finish()
-        } else {
-            empty_tokens()
+    Some(Parsed {
+        assignments: acc.assignments,
+        tool_use_id: identity.tool_use_id,
+        row: Observed {
+            id: identity.id,
+            parent_id: identity.parent_id,
+            cwd: acc.cwd,
+            nickname: identity.nickname.map(|n| clean(&n)),
+            model: acc.model,
+            git_branch: acc.branch,
+            started_ms: acc.started.unwrap_or(acc.last),
+            last_activity_ms: acc.last,
+            mtime_ms: mtime,
+            last_event: acc.last_event,
+            last_text: acc.last_text,
+            log: acc.log,
+            observation: acc.observation,
+            tokens: if acc.used {
+                Tokens {
+                    cached_input: acc.cached,
+                    uncached_input: acc.fresh,
+                    output: acc.output,
+                    reasoning: acc.reasoning,
+                    total: acc.cached + acc.fresh + acc.output,
+                    context_window: None,
+                    last_turn_input: acc.last_context,
+                    source: TokenSource::Rollout,
+                    new_tokens: 0,
+                }
+                .finish()
+            } else {
+                empty_tokens()
+            },
+            live: false,
+            pid: None,
         },
-        live: false,
-        pid: None,
     })
 }
 
@@ -438,7 +525,7 @@ fn note_usage(acc: &mut Acc, message: &Message<'_>) {
     acc.used = true;
 }
 
-fn note_content(acc: &mut Acc, content: &RawValue, ts: &str) {
+fn note_content(acc: &mut Acc, content: &RawValue, ts: &str, ms: i64, assistant: bool) {
     if !content.get().starts_with('[') {
         return;
     }
@@ -447,10 +534,28 @@ fn note_content(acc: &mut Acc, content: &RawValue, ts: &str) {
     };
     for block in blocks {
         match block.r#type.as_str() {
-            "tool_use" => {
+            "tool_use" if assistant => {
+                acc.observation.summary = None;
                 let name = block.name.as_deref().unwrap_or("tool");
                 let input = block.input;
                 acc.observation.note_tool(Provider::Claude, name, &input);
+                if matches!(name, "Task" | "Agent") {
+                    if let Some(description) = input["description"]
+                        .as_str()
+                        .and_then(crate::redact::sentence)
+                    {
+                        acc.assignments.push(Assignment {
+                            agent_type: input["subagent_type"].as_str().map(clean),
+                            id: block.id,
+                            description,
+                        });
+                    }
+                }
+                if name == "TodoWrite" {
+                    if let Some(text) = acc.observation.active_form.clone() {
+                        acc.observation.record_note(text, ms);
+                    }
+                }
                 let text = crate::runline::tool_line(name, &input);
                 acc.push(LogKind::Tool, &text, ts, LastEvent::ToolRunning);
             }
@@ -458,11 +563,16 @@ fn note_content(acc: &mut Acc, content: &RawValue, ts: &str) {
                 acc.observation.note_thinking();
                 acc.push(LogKind::ToolResult, "done", ts, LastEvent::ToolFinished);
             }
+
             "thinking" => {
                 acc.observation.note_thinking();
                 acc.push(LogKind::Reasoning, "thinking", ts, LastEvent::Reasoning);
             }
-            "text" => {
+            "text" if assistant => {
+                acc.observation.summary = block.text.as_deref().and_then(crate::redact::sentence);
+                if let Some(text) = acc.observation.summary.clone() {
+                    acc.observation.record_note(text, ms);
+                }
                 acc.observation.note_thinking();
                 acc.push(LogKind::Message, "reply", ts, LastEvent::AssistantMessage);
             }
@@ -587,7 +697,7 @@ mod tests {
         )
         .unwrap();
 
-        let row = parse_file(&path).unwrap();
+        let row = parse_file(&path).unwrap().row;
         assert_eq!(row.id, "tail");
         assert_eq!(row.cwd, "/workspace/demo-tail");
     }

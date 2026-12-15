@@ -98,3 +98,18 @@ pub(crate) fn absent(provider: Provider) -> SourceSnapshot {
         },
     }
 }
+
+fn cloud_progress(
+    live: bool,
+    state: codex_live_types::AgentState,
+    started: Option<i64>,
+) -> Option<codex_live_types::Progress> {
+    use codex_live_types::{AgentState, Progress};
+    if live {
+        started.map(|started_at_ms| Progress::Elapsed { started_at_ms })
+    } else if state == AgentState::Done {
+        Some(Progress::Finished { summary: None })
+    } else {
+        None
+    }
+}

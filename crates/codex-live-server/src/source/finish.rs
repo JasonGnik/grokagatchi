@@ -3,7 +3,7 @@
 
 use super::SnapshotRequest;
 use crate::naming::BotMap;
-use crate::phrase::{describe, Observation};
+use crate::phrase::Observation;
 use crate::state::{current_activity, derive_state, LastEvent, StateInput};
 use crate::time::iso_from_ms;
 use codex_live_types::{Agent, Liveness, LogEntry, Provider, SessionOrigin, Tokens};
@@ -158,7 +158,9 @@ fn to_agent(
     let kids = children.remove(&row.id).unwrap_or_default();
     let parent_id = row.parent_id.filter(|p| p != &row.id);
     let depth = u32::from(parent_id.is_some());
-    let (plain_activity, steps, attention) = describe(provider, &row.observation, state);
+    let (plain_activity, steps, attention, progress) =
+        row.observation
+            .describe_session(provider, state, row.last_event, row.live, row.started_ms);
     Agent {
         id: row.id,
         parent_id,
@@ -194,6 +196,9 @@ fn to_agent(
         agent_task: None,
         git_branch: row.git_branch,
         pr_url: None,
+        note: row.observation.note,
+        progress: Some(progress),
+        goal_source: None,
         goal: None,
         agent_path: None,
         depth,
