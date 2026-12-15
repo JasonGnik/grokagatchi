@@ -38,7 +38,7 @@ struct WorkingIntent: AppIntent {
         guard let glance = SharedSnapshotStore.shared.glance else {
             return .result(dialog: "Open Grokagatchi to check your feed first.")
         }
-        return .result(dialog: "At the last check, \(glance.working) sessions and \(glance.helpers) subagents were working.")
+        return .result(dialog: "At the last check, \(glance.working) sessions and \(glance.helpers) \(subagentNoun(glance.helpers)) \(glance.helpers == 1 ? "was" : "were") working.")
     }
 }
 

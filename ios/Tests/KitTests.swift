@@ -4,6 +4,12 @@ import XCTest
 final class KitTests: XCTestCase {
     private func fixture() throws -> Summary { try Resources.load("summary.demo") }
 
+    func testSubagentNounPluralises() {
+        XCTAssertEqual(subagentNoun(0), "subagents")
+        XCTAssertEqual(subagentNoun(1), "subagent")
+        XCTAssertEqual(subagentNoun(3), "subagents")
+    }
+
     func testSchemaAndFutureValues() throws {
         let summary = try fixture()
         XCTAssertEqual(summary.schemaVersion, 6)

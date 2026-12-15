@@ -43,7 +43,7 @@ public struct WidgetFace: View {
         Group {
             switch family {
             case .accessoryInline:
-                Label("\(glance.working) working · \(glance.helpers) subagents", systemImage: "sparkles")
+                Label("\(glance.working) working · \(glance.helpers) \(subagentNoun(glance.helpers))", systemImage: "sparkles")
             case .accessoryCircular:
                 ZStack {
                     AccessoryWidgetBackground()
@@ -57,7 +57,7 @@ public struct WidgetFace: View {
                     pet.frame(width: 36)
                     VStack(alignment: .leading) {
                         Text("\(glance.working) working").bold()
-                        Text("\(glance.helpers) subagents").font(.caption)
+                        Text("\(glance.helpers) \(subagentNoun(glance.helpers))").font(.caption)
                         Text(glance.checkedAt, style: .time).font(.caption2)
                     }
                 }
@@ -70,7 +70,7 @@ public struct WidgetFace: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             default:
                 VStack(alignment: .leading, spacing: 7) {
-                    Text("\(glance.working) working · \(glance.helpers) subagents")
+                    Text("\(glance.working) working · \(glance.helpers) \(subagentNoun(glance.helpers))")
                         .font(family == .systemLarge ? .title2.bold() : .headline)
                         .padding(.trailing, 28)
                     ForEach(glance.tiles.prefix(family == .systemLarge ? 4 : 2)) { tile in
@@ -158,7 +158,7 @@ public struct ActivityFace: View {
                 Text("Open app to refresh").font(.headline)
                 Text(state.checkedAt, style: .time).font(.caption)
             } else {
-                Text("\(state.working) working · \(state.helpers) subagents").font(.headline)
+                Text("\(state.working) working · \(state.helpers) \(subagentNoun(state.helpers))").font(.headline)
                 Text(state.now).font(.subheadline).lineLimit(2)
                 Text("\(state.tokens.formatted(.number.notation(.compactName))) tokens")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -166,3 +166,6 @@ public struct ActivityFace: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+/// "subagent" or "subagents" for a count, so one reads "1 subagent".
+public func subagentNoun(_ count: Int) -> String { count == 1 ? "subagent" : "subagents" }

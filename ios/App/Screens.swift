@@ -89,7 +89,7 @@ struct Home: View {
                         Text("\(data.glance.working) working")
                             .font(.system(.largeTitle, design: .rounded, weight: .bold))
                             .contentTransition(.numericText())
-                        Text("\(data.bots.count) bots  ·  \(data.glance.helpers) active subagents")
+                        Text("\(data.bots.count) bots  ·  \(data.glance.helpers) active \(subagentNoun(data.glance.helpers))")
                             .font(.subheadline)
                             .contentTransition(.numericText())
                     }
