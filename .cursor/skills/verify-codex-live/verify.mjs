@@ -1039,7 +1039,7 @@ async function scrollToHelper(page, id) {
     await page.keyboard.press("ArrowDown");
     if (await row.isVisible()) return;
   }
-  throw new Error("missing helper " + id);
+  throw new Error("missing subagent " + id);
 }
 
 async function openAgent(page) {
@@ -1087,7 +1087,7 @@ async function checkOverview(ctx, screen) {
       await page.locator(".ag-row.sel .copy .age", { hasText: /^1m$/ }).waitFor({ timeout: 2500 });
       await page.clock.setFixedTime(new Date());
       if (await page.locator(".live-count").innerText() !== "4 live" ||
-          await page.locator(".live-pill").innerText() !== "6 helpers") throw new Error("session or helper count");
+          await page.locator(".live-pill").innerText() !== "6 subagents") throw new Error("session or subagent count");
       if (await page.locator(".ag-row.sel .sentence").innerText() !== "Reviewing changes") throw new Error("missing session action");
       const sessions = new Set();
       for (let i = 0; i < 4; i++) {
@@ -1103,7 +1103,7 @@ async function checkOverview(ctx, screen) {
       await tile.click();
       const pill = await page.locator(".live-pill").innerText();
       const sessions = await page.locator(".live-count").innerText();
-      if (sessions !== "4 live" || pill !== "6 helpers") throw new Error(`${sessions} · ${pill}`);
+      if (sessions !== "4 live" || pill !== "6 subagents") throw new Error(`${sessions} · ${pill}`);
       const first = page.locator(".ag-row.sel");
       if (await first.getAttribute("data-id") !== "session-0" || await first.locator(".hr").count() !== 4 ||
           !/Bitbug · Providers[\s\S]*Quillbit · Drafts[\s\S]*Zipzap · Forms[\s\S]*Tickbit · Checks/.test(await first.innerText())) throw new Error(await first.innerText());
@@ -1175,7 +1175,7 @@ async function checkOverview(ctx, screen) {
       await capture(page, evidence, "overview-nine");
       await docs.click();
       if (await page.locator(".ag-row.sel .sentence").innerText() !== "Editing a file") throw new Error("Docs activity");
-      if (await page.locator(".live-count").innerText() !== "1 live" || await page.locator(".live-pill").innerText() !== "1 helper" ||
+      if (await page.locator(".live-count").innerText() !== "1 live" || await page.locator(".live-pill").innerText() !== "1 subagent" ||
           await page.locator(".hr").count() !== 1) throw new Error("Docs tree counts");
     }
     return "four live sessions and six live sidekicks · " + screen;
@@ -1210,7 +1210,7 @@ async function checkSubs(ctx) {
   );
   for (const name of wanted) {
     const row = labels.find((label) => label.name === name);
-    if (!row) throw new Error(`bot page has no helper ${name}; saw ${labels.map((label) => label.name).join(", ")}`);
+    if (!row) throw new Error(`bot page has no subagent ${name}; saw ${labels.map((label) => label.name).join(", ")}`);
     if (row.extra.includes("$")) throw new Error(`${name} token label ${row.extra}`);
     const agent = body.agents.find((item) => item.nickname === name);
     const shown = rows.find((item) => item.name === name);
@@ -3027,7 +3027,7 @@ async function checkDeviceKeys(ctx) {
   const helper = (await page.locator(".hr.sel .grow").innerText()).trim();
   if ((await hintText(page)) !== `Enter: open ${helper} log`) throw new Error(await hintText(page));
   await page.keyboard.press("ArrowLeft");
-  if (!(await page.locator(".hr.sel").count())) throw new Error("ArrowLeft left the helper list");
+  if (!(await page.locator(".hr.sel").count())) throw new Error("ArrowLeft left the subagent list");
   await page.keyboard.press("Space");
   await page.locator(".v-t", { hasText: "LOG" }).waitFor({ timeout: 15000 });
   if (await hintText(page)) throw new Error(`log hint ${await hintText(page)}`);
@@ -3293,7 +3293,7 @@ async function checkDeviceLog(ctx) {
       await page.locator(".hint", { hasText: "Enter: open scout log" }).waitFor({ timeout: 3000 });
       const row = await page.locator(".hr.sel").getAttribute("data-row");
       await page.keyboard.press("ArrowDown");
-      if ((await page.locator(".hr.sel").getAttribute("data-row")) !== row) throw new Error("ArrowDown wrapped the helpers");
+      if ((await page.locator(".hr.sel").getAttribute("data-row")) !== row) throw new Error("ArrowDown wrapped the subagents");
       await assertBackClear(page);
       await assertHintFits(page);
       const helper = await page.locator(".hr", { hasText: "scout" }).evaluate((node) => {
@@ -3322,7 +3322,7 @@ async function checkDeviceLog(ctx) {
         };
       });
       if (helper.missing || helper.text !== "Writing the draft" || helper.clipped) {
-        throw new Error(`helper activity ${JSON.stringify(helper)}`);
+        throw new Error(`subagent activity ${JSON.stringify(helper)}`);
       }
       if (helper.font < 16) throw new Error(`status type shrunk to ${helper.font}`);
       if (!helper.tight || helper.wordHidden || !helper.dotOn) throw new Error(`missing icon or word ${JSON.stringify(helper)}`);
@@ -3380,7 +3380,7 @@ async function checkDeviceLog(ctx) {
       };
     });
     if (swapped.text !== "Writing the draft notes now" || swapped.clipped || swapped.wordHidden || !swapped.dot || swapped.font < 16) {
-      throw new Error(`tight helper ${JSON.stringify(swapped)}`);
+      throw new Error(`tight subagent ${JSON.stringify(swapped)}`);
     }
   } finally {
     await fetch(`${ctx.instance.serverUrl}/cast`, { method: "DELETE" }).catch(() => {});
@@ -3724,7 +3724,7 @@ async function checkCloudActiveNap(ctx) {
   await openCloudBot(ctx.page, "Grokagatchi");
   const tree = await ctx.page.locator(".lcd").innerText();
   if (await ctx.page.locator(".live-count").innerText() !== "2 live" ||
-      await ctx.page.locator(".live-pill").innerText() !== "0 helpers" || await ctx.page.locator(".hr, .tok").count()) throw new Error(tree);
+      await ctx.page.locator(".live-pill").innerText() !== "0 subagents" || await ctx.page.locator(".hr, .tok").count()) throw new Error(tree);
   await ctx.page.locator('.ag-row[data-id="grok:bc-working"] .run-title').click();
   const detail = await ctx.page.locator(".agent").innerText();
   await openStats(ctx.page);
@@ -3943,15 +3943,15 @@ async function walkGeometry(page, label, evidence, sample, shoot, problems, agen
         for (const child of agents.filter(a => a.parent_id === agentId)) {
           await scrollToHelper(page, child.id);
           const button = page.locator(`.hr[data-child="${child.id}"]`);
-          if (!await button.isVisible() || !helpers.delete(child.id)) throw new Error("missing or duplicate helper");
+          if (!await button.isVisible() || !subagents.delete(child.id)) throw new Error("missing or duplicate subagent");
           await button.hover();
           await page.locator(".hr.sel").waitFor({ timeout: 2000 });
-          if (await page.locator(".hr.sel").getAttribute("data-child") !== child.id) throw new Error("wrong selected helper");
+          if (await page.locator(".hr.sel").getAttribute("data-child") !== child.id) throw new Error("wrong selected subagent");
           await page.keyboard.press("Enter");
-          if (await page.locator(".lg").getAttribute("data-agent") !== child.id) throw new Error("wrong helper log");
+          if (await page.locator(".lg").getAttribute("data-agent") !== child.id) throw new Error("wrong subagent log");
           const done = child.steps?.filter(step => step.status === "done").length;
-          if (done && await page.locator(".lg-sum").innerText() !== `✓ ${done} step${done === 1 ? "" : "s"} done`) throw new Error("missing helper step summary");
-          await geometryAt(page, `${label} bot ${b} helper ${helperIndex} log`, problems);
+          if (done && await page.locator(".lg-sum").innerText() !== `✓ ${done} step${done === 1 ? "" : "s"} done`) throw new Error("missing subagent step summary");
+          await geometryAt(page, `${label} bot ${b} subagent ${helperIndex} log`, problems);
           if (shoot) await capture(page, evidence, `${sample}-log-${b}-row-${helperIndex}-${label}`);
           opened.push(helperIndex++);
           await page.keyboard.press("Escape");
@@ -4085,13 +4085,13 @@ async function checkGlance({ page, evidence, instance }, scenario) {
       }
       if (!await row("recipe").locator(".alert.ask").isVisible() ||
           await page.locator(".goal,.sentence,.age,.progress,.event,.lg,.half,.pips").count() ||
-          /Started 4 helpers|Button too small|Gift notes|Save failed|Last:|%/.test(await page.locator("#app").innerText())) throw new Error("incorrect Home tile");
+          /Started 4 subagents|Button too small|Gift notes|Save failed|Last:|%/.test(await page.locator("#app").innerText())) throw new Error("incorrect Home tile");
       await shot("home");
     } else if (scenario === "tree") {
       for (const [id, goal, age, progress, icon, sentence, color] of [
         ["recipe", "Add dark mode to Settings", "4m", "Running 38 min", "ask", "WAITING FOR YOU", "rgb(255, 43, 214)"],
         ["pet", "Working on Pet Shop Site", "1m", "3 of 6", "dot", "Found 3 broken buttons", "rgb(182, 255, 59)"],
-        ["garden", "Fix the login bug", "6m", "2 of 4 helpers done", "clock", "Found 2 failing checks", "rgb(255, 225, 74)"],
+        ["garden", "Fix the login bug", "6m", "2 of 4 subagents done", "clock", "Found 2 failing checks", "rgb(255, 225, 74)"],
         ["invoice", "Working on Invoice Tool", "11m", "Running 47 min", "warn", "Searching the web", orange],
       ]) {
         await row(id).click();
@@ -4122,7 +4122,7 @@ async function checkGlance({ page, evidence, instance }, scenario) {
       const garden = await open("garden");
       await expectText(garden.locator(".sentence"), "Found 2 failing checks");
       await expectText(garden.locator(".age").first(), "Last update 6 min ago");
-      await expectText(garden.locator(".progress"), "2 of 4 helpers done");
+      await expectText(garden.locator(".progress"), "2 of 4 subagents done");
       if ((await garden.locator(".block-label").allTextContents()).join() !== "GOAL,NOW,PROGRESS,RECENT" ||
           !(await garden.locator(".event").last().innerText()).includes("Found 2 failing checks")) throw new Error(await garden.innerText());
       await shot("helpers");

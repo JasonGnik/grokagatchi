@@ -1,14 +1,14 @@
 # Playground
 
-Home shows one status row per bot. Open the bot to see its sessions and helpers.
+Home shows one status row per bot. Open the bot to see its sessions and subagents.
 
 ## Sub-features
 
 - `playground-states` shows working, thinking and error rows on Home.
 - `playground-sprites` checks 12×12 sprite coordinates and working and thinking faces.
-- `playground-subs` checks helper names, activities and statuses in session detail.
+- `playground-subs` checks subagent names, activities and statuses in session detail.
 - `playground-limit` checks the weekly usage ring, its accessible label and the absence of the server host.
-- `playground-live` checks helper status changes after the next feed event.
+- `playground-live` checks subagent status changes after the next feed event.
 
 ## How to get to it (user POV)
 
@@ -24,13 +24,13 @@ Preconditions:
 - The demo cast includes every state and the nicknames explorer, worker-1, and worker-2.
 
 - **States and sprites.** Run `node .cursor/skills/verify-codex-live/verify.mjs drive playground`. Check the working and thinking sprites, their 12×12 view boxes and the error row.
-- **Sub-agents.** The same drive finds explorer, worker-1, and worker-2 in `.hr`, matching nicknames in `GET /summary`. The middle column is that helper's `plain_activity`, blank when the field is empty. The count under each name has no `$`.
+- **Sub-agents.** The same drive finds explorer, worker-1, and worker-2 in `.hr`, matching nicknames in `GET /summary`. The middle column is that subagent's `plain_activity`, blank when the field is empty. The count under each name has no `$`.
 - **Weekly limit.** Check the provider count, remaining allowance and arc on the Codex ring.
-- **Live update.** A helper changes status without a reload. Inspect `playground.png` and `playground.txt`.
+- **Live update.** A subagent changes status without a reload. Inspect `playground.png` and `playground.txt`.
 
 ## Gotchas
 
 - The older finished demo bot is in Sleeping. The error stays on Home.
 - `samples/summary.fixtures.json` is every agent `done`. Driving the playground against it does not cover the states. The drive SKIP lines say to launch `--sample demo`.
-- Scroll down to see helper activities below Recent. Wait for a helper to change status.
+- Scroll down to see subagent activities below Recent. Wait for a subagent to change status.
 - The Linux drive renders the Vite webview. The macOS tray, the missing Dock icon, and hide-on-blur are a different entry point and this map does not cover them.

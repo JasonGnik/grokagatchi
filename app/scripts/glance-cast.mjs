@@ -30,7 +30,7 @@ export function glanceCast(now = Date.now(), finishedOnly = false) {
   });
   const garden = add("garden", "Garden Planner", 6, 35, "Found 2 failing checks", {
     goal: "Fix the login bug", goal_source: "codex_goal", progress: { kind: "helpers", done: 2, total: 4 },
-    recent_log: ["Started 4 helpers", "Checked the sign-in form", "Found 2 failing checks"]
+    recent_log: ["Started 4 subagents", "Checked the sign-in form", "Found 2 failing checks"]
       .map((text, i) => ({ ts: iso(8 - i), kind: "message", text })),
   });
   for (const [i, nickname] of ["Ada", "Kepler", "Noether", "Turing"].entries()) {

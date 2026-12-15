@@ -1,12 +1,12 @@
 # Glance status
 
-Home shows one tile per awake bot with live session and helper counts. Opening a bot reveals sessions, notes, results and helpers. Opening a session reveals recent actions.
+Home shows one tile per awake bot with live session and subagent counts. Opening a bot reveals sessions, notes, results and subagents. Opening a session reveals recent actions.
 
 ## Sub-features
 
 - `glance-home` checks the tile grid, names, counts, sprites and waiting badge. Logs, status lines and results stay off Home.
-- `glance-tree` checks both Garden Planner sessions and four helpers with two completed.
-- `glance-detail` checks the four blocks, helper faces, halfway message, waiting, and the fallback without a note or goal.
+- `glance-tree` checks both Garden Planner sessions and four subagents with two completed.
+- `glance-detail` checks the four blocks, subagent faces, halfway message, waiting, and the fallback without a note or goal.
 - `glance-stale` checks the orange chip and worried face at 11 minutes and the tinted warning at 27 minutes.
 - `glance-terminal` checks Sleeping, finished summary, stopped duration and red error icon.
 - `glance-motion` checks the bob, waiting text and current pip with motion enabled and reduced.
