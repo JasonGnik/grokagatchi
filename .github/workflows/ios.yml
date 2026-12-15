@@ -1,0 +1,93 @@
+name: iOS
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check sprite parity
+        run: cmp app/src/sprites.json ios/Shared/Resources/sprites.json
+      - run: brew install xcodegen
+      - run: xcodegen generate
+        working-directory: ios
+      - name: Select iPhone
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available
+          mkdir -p "$RUNNER_TEMP/shots"
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          runtimes = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))["devices"]
+          choices = []
+          for runtime, devices in runtimes.items():
+              match = re.search(r"\.iOS-([\d-]+)$", runtime)
+              if not match:
+                  continue
+              version = tuple(map(int, match[1].split("-")))
+              for device in devices:
+                  name = device["name"]
+                  if version[0] >= 17 and name.startswith("iPhone") and device.get("isAvailable", True):
+                      choices.append((version, bool(re.match(r"iPhone 1\d", name)), name, device["udid"]))
+          if not choices:
+              raise SystemExit("No iPhone on iOS 17+\n" + json.dumps(runtimes, indent=2))
+          choice = max(choices)
+          print(choice)
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print("UDID=" + choice[-1], file=env)
+          PY
+      - name: Boot simulator
+        run: |
+          xcrun simctl boot "$UDID" || xcrun simctl list devices booted | grep -F "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Build and run unit and UI tests
+        working-directory: ios
+        run: |
+          TEST_RUNNER_SCREENSHOT_DIR="$RUNNER_TEMP/shots" \
+          xcodebuild test -project Grokagatchi.xcodeproj -scheme Grokagatchi \
+            -configuration Debug -destination "platform=iOS Simulator,id=$UDID" \
+            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM="" \
+            TEST_RUNNER_SCREENSHOT_DIR="$RUNNER_TEMP/shots"
+      - name: Capture demo launch
+        if: always() && env.UDID != ''
+        run: |
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/Grokagatchi.app"
+          test -d "$app" || exit 0
+          xcrun simctl install "$UDID" "$app"
+          xcrun simctl launch --terminate-running-process "$UDID" com.jasongnik.grokagatchi -demo
+          sleep 6
+          xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/10-launch.png"
+      - name: Recover attachments when runner cannot write host files
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/Tests.xcresult" && ! -f "$RUNNER_TEMP/shots/09-home-dark.png" ]]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Tests.xcresult" \
+              --output-path "$RUNNER_TEMP/shots/attachments" || echo "::warning::See xcresult for screenshots"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-xcresult
+          path: ${{ runner.temp }}/Tests.xcresult
+          if-no-files-found: warn
