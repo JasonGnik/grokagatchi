@@ -13,15 +13,20 @@ static RULES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r#"(?i)\b(?:docker\s+login|mysql(?:dump)?|sshpass)\b[^\n]*"#,
         r#"(?i)(?:-u|--user)\s*(?:"[^"]*:[^"]*"|'[^']*:[^']*'|\S*:\S+)"#,
         r#"(?i)(?:\b[a-z][a-z0-9+.-]*://[^\s"'<>]*[@?]|\S+:[^\s/]+@|[?&](?:token|access_token|sig|signature|x-(?:amz|goog)-[\w-]+)=)[^\s"'<>]*"#,
-        r#"(?ix)--?(?:password|token|api[-_]key|key|secret|access-token)(?:\s+|=)\s*(?:bearer\s+)?
+        // A flag can start after whitespace or punctuation, never inside a hyphenated word.
+        r#"(?ix)\B--?(?:password|token|api[-_]key|key|secret|access-token)(?:\s+|=)\s*(?:bearer\s+)?
           (?:"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)|(?:\\.|[^\s])+)"#,
         r#"(?ix)
           (?:
             \b(?:[\w-]*(?:key|token|secret|password|passwd|pat|auth|signature|credentials?)|private\skey|api\skey)["']?\s*[:=]
             | \b(?-i:[A-Z_][A-Z0-9_]*)\s*=
-            | \b(?:bearer|password|passwd|api[-_\s]?key|secret|(?:access[-_\s]?|refresh[-_\s]?)?token|private[-_\s]?key|credentials?)\s+(?:is\s+)?
+            | \bbearer\s+(?:is\s+)?
           )\s*(?:bearer\s+)?
           (?:"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)|(?:\\.|[^\s])+)"#,
+        // Without an assignment or flag, require a quoted or mixed alphanumeric
+        // value. Ordinary prose like "token counts" is not a credential.
+        r#"(?ix)\b(?:password|passwd|api[-_\s]?key|secret|(?:access[-_\s]?|refresh[-_\s]?)?token|private[-_\s]?key|credentials?)\s+(?:is\s+)?
+          (?:"(?:\\.|[^"\\])*(?:"|$)|'[^']*(?:'|$)|(?:[a-z_+/-]+[0-9]|[0-9]+[a-z])\S*)"#,
         r"(?i)\S*(?:auth\.json|oauth_creds\.json|google_accounts\.json|\.codex[/\\]auth|\.env[\w.-]*|\.netrc|\.npmrc|\.ssh\b|[/\\]credentials\b|\bcredentials(?:\.json|[/\\])|id_rsa|id_ed25519|\.pem\b)\S*",
         r"eyJ[\w-]*\.[\w-]+\.[\w.-]+",
     ].into_iter().map(|s| Regex::new(s).expect("valid secret pattern")).collect()
@@ -253,6 +258,56 @@ mod tests {
             "Authorization:\nBearer hunter2",
         ] {
             assert!(!redact(raw).contains("hunter2"));
+        }
+    }
+
+    #[test]
+    fn ordinary_activity_survives_redaction_and_sentence_extraction() {
+        for text in [
+            "Checking token counts and token budgets.",
+            "Reviewing non-secret files and secret storage.",
+            "The key is ready and the token is missing.",
+            "Testing the API key parser and credential handling.",
+            "The secret is in the key management guide.",
+            "Checking password reset and access token expiry.",
+            "Reading token_counts.rs and key-map-v2.json for v1.2.3.",
+            "Updated commit abc1234.",
+            "Tracking job 00000000-0000-4000-8000-000000000002.",
+        ] {
+            assert_eq!(redact(text), text);
+            assert_eq!(sentence(text).as_deref(), Some(text));
+        }
+        assert_eq!(redact("src/key/v2/token.rs"), "src/key/v2/token.rs");
+    }
+
+    #[test]
+    fn masks_credentials_even_in_otherwise_ordinary_activity() {
+        let value = "Demo9".repeat(3);
+        for secret in [
+            format!("sk-{value}"),
+            format!("ghp_{value}"),
+            format!("xoxb-{value}"),
+            format!("AKIA{}", "ABCD".repeat(4)),
+            format!("eyJ{value}.payload.signature"),
+            format!(
+                "-----BEGIN {}-----\n{value}\n-----END PRIVATE KEY-----",
+                "PRIVATE KEY"
+            ),
+            format!("Authorization: Bearer {value}"),
+            format!("password={}", "example"),
+            format!("password is {value}"),
+            format!("secret \"{value} words\""),
+            format!("api_key={}", "abcdef01".repeat(5)),
+            format!("--token {}", "abcdef01".repeat(5)),
+            format!("{}{}", "sk-", "abcdef01".repeat(5)),
+            format!("--token {}", "example"),
+            format!("-secret {}", "example"),
+            format!("https://demo:{value}@example.org/"),
+        ] {
+            let input = format!("Checking token counts with {secret}");
+            let expected = "Checking token counts with [REDACTED]";
+            assert_eq!(redact(&input), expected);
+            assert_eq!(sentence(&input).as_deref(), Some(expected));
         }
     }
 

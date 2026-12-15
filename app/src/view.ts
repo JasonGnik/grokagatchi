@@ -114,7 +114,7 @@ export function controlContext(snap: FeedSnapshot | undefined, input: ScreenInpu
   const sessions = group ? listRows(group, input.device) : [];
   const rows = sessions.map(session => session.run.id);
   const maxOffset = input.device.panel === "agent" && sessions[0]
-    ? detailLines(sessions[0], input).max : 0;
+    ? detailLines(sessions[0], input, snap?.summary?.agents).max : 0;
   return {
     ids,
     signedOut: !!input.social && !snap?.demo && !input.social.me,
@@ -567,7 +567,7 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
   const nav = arrows(device.row, rows.length);
   const top = botHeader(selected, glance(selected, now), input, nav, "open");
   const blocks = rows.map(({ run, descendants }, index) => {
-    const g = glance(run, now);
+    const g = glance(run, now, snap.summary?.agents);
     const limit = input.wide ? 13 : 6;
     const pos = descendants.findIndex(child => child.run.id === device.helper);
     const start = Math.max(0, pos - limit + 1);
@@ -602,8 +602,8 @@ function wrapped(text: string, width: number) {
   return [chars.slice(0, cut).join(""), chars.slice(cut).join("").trimStart()];
 }
 
-function detailLines({ run, descendants }: Session, input: ScreenInput) {
-  const g = glance(run, input.now);
+function detailLines({ run, descendants }: Session, input: ScreenInput, agents?: readonly Agent[]) {
+  const g = glance(run, input.now, agents);
   const lines: { html: string; slots: number }[] = [];
   const line = (html: string) => lines.push({ html, slots: 1 });
   const label = (word: string) => `<div class="block-label">${word}</div>`;
@@ -655,7 +655,7 @@ function agentView(snap: FeedSnapshot, session: Session, input: ScreenInput, hin
     return { mode: "v bot", sections: { head: header("STATS", snap, input.now),
       body: `<div class="bp ag-body"><button class="run-title one" data-act="back">${esc(run.bot)}</button>${run.source === "cloud" ? cloudDetail(run).join("") : ""}${statsBody(run)}</div>`, foot: footer(hint, "bot") } };
   }
-  const { g, blocks, lines, offset, max } = detailLines(session, input);
+  const { g, blocks, lines, offset, max } = detailLines(session, input, snap.summary?.agents);
   const top = botHeader(run, g, input, arrows(offset, max + 1), "page");
   const body = `<div class="bp agent" data-refresh="${g.refreshAt}" data-agent="${esc(run.id)}">${top}${blocks}
     <div class="recent"><div class="block-label">RECENT</div><div class="detail-lines">${lines.join("")}</div></div></div>`;
