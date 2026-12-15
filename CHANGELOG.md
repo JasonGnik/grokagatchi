@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.8
+
+### Changed
+
+- The session screen is one scrolling page: goal, the full Now text (no more cut-off), progress, model and effort, tokens, a Subagents list with each subagent's current line and tokens, then Activity. A subagent opens its own page with the same layout.
+- The Tokens page is gone. Tokens are on the session page, with new and cached input kept separate and no prices.
+- Activity shows the actual (shortened) command and its outcome when known, for example "Ran cargo test, 173 passed", and file names.
+- Sessions and subagents show their model and reasoning effort.
+- "Helpers" is now "subagents" everywhere.
+
+### Fixed
+
+- The progress bar could say "0 of 1" while a session had three subagents when spawn events fell outside the part of the log the server reads. It now counts the real subagents, and the app corrects the count from older servers.
+- Ordinary words after "token" or "secret", and hyphenated words such as "signing-secret", no longer show as [REDACTED]. Real secrets are still masked.
+
+The newer activity, full Now text and corrected counts need the matching 0.1.8 server; the app still works with the 0.1.7 server.
+
 ## 0.1.7
 
 ### Changed
