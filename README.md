@@ -5,7 +5,7 @@ Click a pet to see its agents, the subagents they spawn, and what each one is do
 
 Try Demo offline or watch your own sessions through a read-only feed.
 
-<p align="center"><img src="docs/media/grokagatchi-demo.gif" width="400" alt="Grokagatchi Demo moving from two working pets to the Api Server tree and a session’s live log"></p>
+<p align="center"><img src="docs/media/grokagatchi-demo.gif" width="400" alt="Grokagatchi demo: a tile grid of working pets, a bot with plain-English status lines, a session with its live log, then BACK and HOME"></p>
 
 ## Quick Start
 
