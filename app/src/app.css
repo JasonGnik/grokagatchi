@@ -545,6 +545,10 @@ textarea:focus { outline: 1px solid var(--soft); }
 #app.v .hint[data-act], #app.v .lg[data-act] { cursor: pointer; }
 #app.v.vlog { min-height: 100%; }
 #app.v .lg { position: absolute; left: 2px; right: 2px; top: 32px; bottom: 26px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+#app.v .model-label { display: block; flex: none; color: #a9b1c2; font: 16px/16px "VT323", monospace; }
+/* Reclaim five pixels above the log to keep all ten entries visible. */
+#app.v.vlog:has(.model-label) .v-hd { height: 23px; padding-block: 0; }
+#app.v .lg:has(.model-label) { top: 27px; }
 #app.v .lg-h { display: flex; align-items: center; gap: 6px; height: 24px; flex: none; padding: 0 2px; min-width: 0; overflow: hidden; }
 #app.v .lg-id { min-width: 0; flex: 1; display: flex; align-items: center; overflow: hidden; }
 #app.v .lg-nm { font: 8px/10px "Press Start 2P", monospace; color: var(--c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -734,7 +738,7 @@ body[data-panel="advanced"] #device { display: none; }
 #app.glance .live-pill { color: #ffe14a; }
 #app.glance .ag-row { padding: 3px 5px; border-bottom: 1px dashed #2b3040; cursor: pointer; }
 #app.glance .ag-row.sel { background: rgba(255,225,74,.06); }
-#app.glance .ag-row .run-title { display: block; text-align: left; width: 100%; height: 49px; }
+#app.glance .ag-row .run-title { display: block; height: 49px; text-align: left; width: 100%; }
 #app.glance .hr, #app.glance .more-kids { display: flex; align-items: center; height: 17px; width: 100%; gap: 5px; color: #a9b1c2; text-align: left; }
 #app.glance .hr { padding-left: var(--indent); }
 #app.glance .hr.sel { outline: 1px dashed #ffe14a; outline-offset: -1px; }
@@ -744,6 +748,10 @@ body[data-panel="advanced"] #device { display: none; }
 #app.glance .hr .hn { color: #f4f1e8; }
 #app.glance .hr .ch { flex: none; }
 #app.glance .block { padding: 2px 3px 1px; border-bottom: 1px dashed #2b3040; }
+/* Share the two blocks' six pixels of vertical padding with the taller GOAL heading. */
+#app.glance .goal-heading { display: flex; align-items: center; gap: 6px; }
+#app.glance .goal-heading .model-label { flex: 1; text-align: right; }
+#app.glance .block:has(.goal-heading), #app.glance .block:has(.goal-heading) + .status { padding-block: 0; }
 #app.glance .block-label { color: #8a92a6; font: 8px/10px var(--fp); }
 #app.glance .status { border-left: 3px solid var(--accent); padding-left: 6px; }
 #app.glance .escalated { background: rgba(255,107,44,.1); }

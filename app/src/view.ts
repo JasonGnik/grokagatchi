@@ -1,5 +1,5 @@
 import { commandLabel, messageLabel, shortError } from "./activity";
-import { glance, plain, shortAge, type Glance } from "./glance";
+import { glance, modelLabel, plain, shortAge, type Glance } from "./glance";
 // The LCD. It renders a snapshot. It does not read provider events.
 // A missing field is left out. Nothing on this screen is invented to fill a gap.
 import type { Device } from "./machine";
@@ -291,6 +291,11 @@ function progressLine(p: NonNullable<Glance["progress"]>) {
   return `<span class="progress ${p.kind}">${image}<span class="one step-count">${esc(p.label)}</span></span>`;
 }
 
+function modelLine(agent: Agent) {
+  const label = modelLabel(agent);
+  return label ? `<span class="model-label one">${esc(label)}</span>` : "";
+}
+
 function summaryLines(g: Glance) {
   const terminal = g.kind === "finished" || g.kind === "stopped";
   const progress = terminal ? `<span class="end-mark">${esc(g.age || "Duration unknown")}</span>`
@@ -579,8 +584,8 @@ function treeView(snap: FeedSnapshot, bot: BotView, input: ScreenInput, hint: st
         <button class="run-title" data-refresh="${g.refreshAt}">${summaryLines(g)}</button>${kids.map(child => sidekick(child, input).html).join("")}${more}</div>`,
     };
   });
-  let start = 0, used = 0;
   const budget = input.wide ? 296 : 190;
+  let start = 0, used = 0;
   for (let i = 0; i <= device.row && i < blocks.length; i++) {
     used += blocks[i].height;
     while (used > budget && start < i) used -= blocks[start++].height;
@@ -619,7 +624,9 @@ function detailLines({ run, descendants }: Session, input: ScreenInput) {
   // The 266px LCD leaves 210px below the header and above the footer.
   const available = (input.wide ? 316 : 210) - goalHeight - nowHeight - progressHeight - 14;
   const slots = Math.max(1, Math.floor(available / 16));
-  const blocks = `<div class="block">${label("GOAL")}<div class="big-goal">${sentence(goal)}</div></div>
+  const model = modelLine(run);
+  const heading = model ? `<div class="goal-heading">${label("GOAL")}${model}</div>` : label("GOAL");
+  const blocks = `<div class="block">${heading}<div class="big-goal">${sentence(goal)}</div></div>
     <div class="block status ${g.kind}${g.warning ? " escalated" : ""}">
       ${label(terminal ? g.kind === "finished" ? "FINISHED" : "STATUS" : "NOW")}
       <div class="action" data-k="now">${glyph(g.icon)}<div class="sentence">${sentence(text)}</div></div>
@@ -747,7 +754,7 @@ function logView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
     `<div class="lg" data-refresh="${nextMinute}" data-act="back" data-agent="${esc(agent.id)}" style="--c:${sprite.color}">` +
     `<div class="lg-h"><span class="t-pet">${character(sprite, 20, g.face, "", false)}</span>` +
     `<div class="lg-id"><span class="lg-nm">${esc(title)}</span>` +
-    `${parent ? `<span class="lg-of">${esc(parent.nickname || parent.bot)}</span>` : ""}</div>${collapsed}</div>` +
+    `${parent ? `<span class="lg-of">${esc(parent.nickname || parent.bot)}</span>` : ""}</div>${collapsed}</div>${modelLine(agent)}` +
     `<div class="lg-sub${status.cls ? ` ${status.cls}` : ""}">${esc(plain(status.text))}</div>` +
     `<div class="lg-list">${rows}</div></div>`;
   const mid = !input.wide && pages > 1 ? logPager(page, pages) : "";
