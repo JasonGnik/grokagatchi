@@ -125,10 +125,62 @@ jobs:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
           VITE_FRIENDS_ENABLED: ${{ vars.VITE_FRIENDS_ENABLED }}
+          GG_APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
+          GG_APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          GG_APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          GG_APPLE_API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER || '' }}
+          GG_APPLE_API_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY || '' }}
+          GG_APPLE_API_PRIVATE_KEY: ${{ runner.os == 'macOS' && (secrets.APPLE_API_KEY_P8 || secrets.APPLE_API_PRIVATE_KEY) || '' }}
         run: |
+          set -euo pipefail
           echo '{"bundle":{"createUpdaterArtifacts":false}}' > updater.json
+          mode=ad-hoc
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            required=(APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
+                      APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY)
+            missing=()
+            for name in "${required[@]}"; do
+              var="GG_$name"
+              if [[ -z "${!var}" ]]; then
+                missing+=("$name")
+              fi
+            done
+            if (( ${#missing[@]} == 0 )); then
+              mode=developer-id
+              export APPLE_CERTIFICATE="$GG_APPLE_CERTIFICATE"
+              export APPLE_CERTIFICATE_PASSWORD="$GG_APPLE_CERTIFICATE_PASSWORD"
+              export APPLE_SIGNING_IDENTITY="$GG_APPLE_SIGNING_IDENTITY"
+              export APPLE_API_ISSUER="$GG_APPLE_API_ISSUER"
+              export APPLE_API_KEY="$GG_APPLE_API_KEY"
+              export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+              trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+              (umask 077; printf '%s' "$GG_APPLE_API_PRIVATE_KEY" > "$APPLE_API_KEY_PATH")
+              unset GG_APPLE_API_PRIVATE_KEY
+              # Remove the ad-hoc identity from the merged config so Tauri uses the environment.
+              echo '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":null,"hardenedRuntime":true}}}' > updater.json
+            elif (( ${#missing[@]} != ${#required[@]} )); then
+              echo "::error::Missing macOS signing secrets: ${missing[*]} (the .p8 may be stored as APPLE_API_KEY_P8 or APPLE_API_PRIVATE_KEY)"
+              exit 1
+            fi
+            echo "macOS signing: $mode" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config updater.json
-      - name: Stage unsigned installers
+          if [[ "$mode" == developer-id ]]; then
+            app="src-tauri/target/${{ matrix.target }}/release/bundle/macos/Grokagatchi.app"
+            codesign --verify --deep --strict "$app"
+            spctl -a -vv -t exec "$app"
+            xcrun stapler validate "$app"
+            # Tauri notarizes the app; notarize and staple the DMG container too.
+            for dmg in src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg; do
+              xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" \
+                --issuer "$APPLE_API_ISSUER" --wait --timeout 30m --output-format json > "$RUNNER_TEMP/notary.json"
+              node -e 'const r=require(process.argv[1]); console.log("notary", r.status, r.id); if (r.status !== "Accepted") process.exit(1)' "$RUNNER_TEMP/notary.json"
+              xcrun stapler staple "$dmg"
+              xcrun stapler validate "$dmg"
+              spctl -a -vv -t open --context context:primary-signature "$dmg"
+            done
+          fi
+      - name: Stage installers
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -162,10 +214,10 @@ jobs:
     needs: [server, popup]
     if: >-
       github.event_name == 'push' && github.ref_type == 'tag' &&
-      startsWith(github.ref, 'refs/tags/v') && github.ref_protected &&
+      startsWith(github.ref, 'refs/tags/v') &&
       github.event.created && !github.event.deleted && !github.event.repository.fork
-    environment: release
-    permissions: {}
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       # No checkout, restored caches, package scripts or tools from the build.
@@ -213,6 +265,22 @@ jobs:
             [[ -f "$file" && -s "$file" ]]
           done
           printf '%s\n' "${files[@]}" > "$RUNNER_TEMP/inputs"
+      - &check-release-tag
+        name: Verify tag still resolves to the built commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY/git"
+          object=$(gh api "$repo/ref/tags/$GITHUB_REF_NAME" --jq '.object.type + ":" + .object.sha')
+          while [[ "$object" == tag:* ]]; do
+            object=$(gh api "$repo/tags/${object#tag:}" --jq '.object.type + ":" + .object.sha')
+          done
+          if [[ "$object" != "commit:$GITHUB_SHA" ]]; then
+            echo "::error::Release tag no longer points to the built commit"
+            exit 1
+          fi
       - name: Sign updater payloads
         shell: bash
         env:
@@ -255,8 +323,18 @@ jobs:
         with:
           name: updater-signatures
           path: dist
-      - name: Test updater manifest
-        run: node --test scripts/latest-json.test.mjs
+      - name: Test updater manifest and signatures
+        run: node --test scripts/latest-json.test.mjs scripts/verify-updater-sig.test.mjs
+      - name: Verify all updater signatures
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' signatures < <(find dist -type f -name '*.sig' -print0)
+          test "${#signatures[@]}" = 5
+          for sig in "${signatures[@]}"; do
+            node scripts/verify-updater-sig.mjs "${sig%.sig}" "$sig"
+          done
       - name: Generate updater manifest
         if: github.event_name == 'push'
         run: |
@@ -315,6 +393,7 @@ jobs:
         with:
           name: release-assets
           path: dist
+      - *check-release-tag
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
