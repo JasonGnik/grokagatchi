@@ -174,17 +174,26 @@ spawn_detached() {
   # exec replaces the subshell, so $! is the detached process.
   if command -v setsid >/dev/null 2>&1; then
     (
-      exec 9>&- 2>/dev/null || true
+      exec 9>&-
       exec setsid "$@"
     ) >>"$log" 2>&1 </dev/null &
   else
     (
-      exec 9>&- 2>/dev/null || true
+      exec 9>&-
       exec nohup "$@"
     ) >>"$log" 2>&1 </dev/null &
   fi
   printf '%s\n' "$!" > "$pidfile"
   disown "$!" 2>/dev/null || true
+}
+
+cap_log() {
+  local file=$1 max=$2 size
+  [[ -f $file && ! -L $file && ! -L $file.1 ]] || return 0
+  size=$(stat -c %s -- "$file") || return 1
+  [[ $max =~ ^[0-9]+$ ]] && (( size > 10#$max )) || return 0
+  # Keep the inode used by the daemon's append descriptor.
+  cp -- "$file" "$file.1" && chmod 600 "$file" "$file.1" && : > "$file"
 }
 
 stop_ours() {
@@ -228,6 +237,10 @@ normalize_bind() {
   (( BIND_PORT <= 65535 ))
 }
 
+normalize_probe_peer() {
+  [[ ${TS_PROBE_PEER:-} =~ ^[0-9a-fA-F:.]{2,45}$ ]] || TS_PROBE_PEER=
+}
+
 load_env() {
   local key value
   state_is_ours || return 1
@@ -235,9 +248,10 @@ load_env() {
   # read removes the backslash escapes produced by printf %q for printable paths.
   while IFS='=' read key value; do
     case $key in
-      CODEX_HOME|WORKSPACE|BIND|HOSTNAME|TUNNEL) printf -v "$key" '%s' "$value" ;;
+      CODEX_HOME|WORKSPACE|BIND|HOSTNAME|TUNNEL|TS_PROBE_PEER) printf -v "$key" '%s' "$value" ;;
     esac
   done < "$(env_file)"
+  normalize_probe_peer
   normalize_bind || return 1
   [[ $TUNNEL =~ ^[01]$ && $HOSTNAME =~ ^[a-z0-9-]{1,63}$ && -n $WORKSPACE && -n $CODEX_HOME ]] || return 1
   runtime_paths
@@ -245,6 +259,7 @@ load_env() {
 
 write_env_if_changed() {
   local tmp file
+  normalize_probe_peer
   file=$(env_file)
   mkdir -p "$(dirname "$file")"
   tmp=$(mktemp "$file.XXXXXX")
@@ -261,6 +276,7 @@ write_env_if_changed() {
     printf 'SERVE_TARGET=%q\n' "$SERVE_TARGET"
     printf 'HOSTNAME=%q\n' "$HOSTNAME"
     printf 'TUNNEL=%q\n' "$TUNNEL"
+    if [[ -n $TS_PROBE_PEER ]]; then printf 'TS_PROBE_PEER=%q\n' "$TS_PROBE_PEER"; fi
     printf 'GROKAGATCHI_STATE=%q\n' "$GROKAGATCHI_STATE"
   } > "$tmp"
   if [[ -f $file ]] && cmp -s "$tmp" "$file"; then
@@ -336,8 +352,42 @@ sys.stdout.write(tailnet + "\n")
 '
 }
 
+vm_fork_marker() {
+  local marker
+  marker=$(set -o pipefail
+    dmesg 2>/dev/null | awk '/virtual machine fork/ {last=$0} END {print last}' 2>/dev/null) || return 0
+  [[ -z $marker ]] || printf '%s\n' "$marker"
+}
+
+tailscale_metric() {
+  local value
+  local -a limit=()
+  if command -v timeout >/dev/null 2>&1; then limit=(timeout 5); fi
+  value=$(set -o pipefail
+    "${limit[@]}" "$TAILSCALE_BIN" --socket="$TS_SOCKET" debug metrics 2>/dev/null |
+      awk -v name="$1" '$1 == name && $2 ~ /^[0-9]+$/ {value=$2} END {print value}') || return 0
+  [[ -z $value ]] || printf '%s\n' "$value"
+}
+
+parse_peer_online() {
+  python3 -c '
+import json, sys
+for peer in (json.load(sys.stdin).get("Peer") or {}).values():
+    if sys.argv[1] in (peer.get("TailscaleIPs") or []):
+        print("true" if peer.get("Online") is True else "false")
+        break
+' "$1" 2>/dev/null || true
+}
+
+ping_peer() {
+  local -a limit=()
+  if command -v timeout >/dev/null 2>&1; then limit=(timeout 10); fi
+  "${limit[@]}" "$TAILSCALE_BIN" --socket="$TS_SOCKET" ping --c 1 --until-direct=false --timeout 5s "$1" >/dev/null 2>&1
+}
+
 read_tailscale() {
   local raw parsed
+  TS_PEER_ONLINE=""
   TS_BACKEND=""
   TS_ONLINE=""
   TS_DNS=""
@@ -350,13 +400,16 @@ read_tailscale() {
   else
     raw=$("$TAILSCALE_BIN" --socket="$TS_SOCKET" status --json 2>/dev/null) || return 1
   fi
-  parsed=$(printf '%s' "$raw" | parse_tailscale_status) || return 1
+  parsed=$(printf '%s' "$raw" | parse_tailscale_status 2>/dev/null) || return 1
   TS_BACKEND=$(printf '%s\n' "$parsed" | sed -n '1p')
   TS_ONLINE=$(printf '%s\n' "$parsed" | sed -n '2p')
   TS_DNS=$(printf '%s\n' "$parsed" | sed -n '3p')
   TS_AUTH=$(printf '%s\n' "$parsed" | sed -n '4p')
   TS_ACCOUNT=$(printf '%s\n' "$parsed" | sed -n '5p')
   TS_TAILNET=$(printf '%s\n' "$parsed" | sed -n '6p')
+  if [[ $TS_BACKEND == Running && -n ${1:-} ]]; then
+    TS_PEER_ONLINE=$(parse_peer_online "$1" <<< "$raw")
+  fi
 }
 
 serve_points_at() {

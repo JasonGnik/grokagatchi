@@ -7,10 +7,12 @@
 #
 #   GROKAGATCHI_PREBUILT=/path/to/codex-live-server bash scripts/smoke-install.sh
 #
+#   bash scripts/smoke-install.sh --watchdog-only  # no network or prebuilt required
+#
 # The script uses a fresh HOME under /tmp. It does not log in to Tailscale.
 set -euo pipefail
 if [[ ${1:-} != --isolated ]]; then
-  exec env -i PATH=/usr/bin:/bin GROKAGATCHI_PREBUILT="$GROKAGATCHI_PREBUILT" bash "$0" --isolated
+  exec env -i PATH=/usr/bin:/bin GROKAGATCHI_PREBUILT="${GROKAGATCHI_PREBUILT:-}" bash "$0" --isolated "$@"
 fi
 HOME=$(mktemp -d)
 export HOME
@@ -18,11 +20,13 @@ export TMPDIR="$HOME" WORKSPACE="$HOME/workspace" PROC_ROOT="$HOME/proc" CODEX_C
 mkdir -p "$WORKSPACE" "$PROC_ROOT/1"
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-PREBUILT=${GROKAGATCHI_PREBUILT:?set GROKAGATCHI_PREBUILT to a codex-live-server binary}
-[[ -f $PREBUILT ]] || {
-  printf 'smoke: missing binary %s\n' "$PREBUILT" >&2
-  exit 1
-}
+if [[ ${2:-} != --watchdog-only ]]; then
+  PREBUILT=${GROKAGATCHI_PREBUILT:?set GROKAGATCHI_PREBUILT to a codex-live-server binary}
+  [[ -f $PREBUILT ]] || {
+    printf 'smoke: missing binary %s\n' "$PREBUILT" >&2
+    exit 1
+  }
+fi
 
 # shellcheck disable=SC1091
 source "$ROOT/scripts/platform.sh"
@@ -51,6 +55,115 @@ dropped=$(printf '%s' "$dropped_json" | bash -c 'source "$1"; parse_tailscale_st
 [[ -z "$(nth "$dropped" 5)" ]]
 [[ "$(nth "$dropped" 6)" == "ok.example" ]]
 
+# Exercise the real watchdog and process ownership checks without a listener.
+watchdog_smoke() (
+  export HOME="$HOME/watchdog-home"
+  export GROKAGATCHI_STATE="$HOME/.grokagatchi"
+  local state=$GROKAGATCHI_STATE log=$HOME/child.log daemon wd
+  mkdir -p "$state"/{bin,lib,log,run}
+  cp "$ROOT"/scripts/{runtime,watchdog}.sh "$state/lib/"
+  # shellcheck disable=SC1091
+  source "$state/lib/runtime.sh"
+  BIND=127.0.0.1:12345 HOSTNAME=smoke TUNNEL=1 CODEX_HOME=$HOME/.codex
+  normalize_bind
+  runtime_paths
+  write_install_marker
+  write_env_if_changed
+  if grep -q '^TS_PROBE_PEER=' "$(env_file)"; then exit 1; fi
+  TS_PROBE_PEER=100.64.0.2
+  load_env
+  [[ $TS_PROBE_PEER == 100.64.0.2 ]]
+  write_env_if_changed
+  TS_PROBE_PEER=::1
+  load_env
+  [[ $TS_PROBE_PEER == 100.64.0.2 ]]
+  sed -i 's/^TS_PROBE_PEER=.*/TS_PROBE_PEER=bad-peer/' "$(env_file)"
+  load_env
+  [[ -z $TS_PROBE_PEER ]]
+  write_env_if_changed
+
+  spawn_detached "$HOME/child.pid" "$log" bash -c 'echo out; echo err >&2'
+  for ((i=0; i<40; i++)); do
+    grep -qx err "$log" && break
+    sleep 0.05
+  done
+  [[ $(cat "$log") == $'out\nerr' ]]
+  cap_log "$log" 100
+  [[ $(cat "$log") == $'out\nerr' && ! -e $log.1 ]]
+  exec 8>>"$log"
+  cap_log "$log" 3
+  [[ ! -s $log && $(cat "$log.1") == $'out\nerr' ]]
+  [[ $(stat -c %a "$log") == 600 && $(stat -c %a "$log.1") == 600 ]]
+  echo appended >&8
+  exec 8>&-
+  [[ $(cat "$log") == appended ]]
+
+  local peers='{"Peer":{"nodekey:secret":{"TailscaleIPs":["::1","100.64.0.2"],"Online":true},"nodekey:hidden":{"TailscaleIPs":["100.64.0.3"],"Online":false}}}'
+  [[ $(parse_peer_online 100.64.0.2 <<< "$peers") == true ]]
+  [[ $(parse_peer_online 100.64.0.3 <<< "$peers") == false ]]
+  [[ -z $(parse_peer_online 100.64.0.4 <<< "$peers") ]]
+
+  export PATH="$state/bin:$PATH"
+  printf '#!/bin/bash\nexit 1\n' > "$state/bin/dmesg"
+  printf '%s\n' '#!/bin/bash' "echo '{\"ok\":true}'" > "$state/bin/curl"
+  # Substitute only the daemon arguments so /proc/PID/exe is a real managed binary.
+  cp /bin/sleep "$TAILSCALED_BIN"
+  cat > "$state/bin/setsid" <<'EOF'
+#!/bin/bash
+echo start >> "$HOME/starts"
+exec "$1" 60
+EOF
+  printf '%s\n' "$identity_json" > "$HOME/status.json"
+  cat > "$TAILSCALE_BIN" <<'EOF'
+#!/bin/bash
+[[ $1 == "--socket=$HOME/.grokagatchi/tailscale/tailscaled.sock" ]] || exit 1
+case "$2 $3" in
+  'status --json') cat "$HOME/status.json" ;;
+  'serve status') echo http://127.0.0.1:12345 ;;
+  'debug metrics')
+    echo controlclient_map_response_message_other 99
+    echo controlclient_map_response_message 42
+    [[ -f $HOME/metrics-ok ]] ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod 700 "$state/bin/"*
+  local marker value
+  marker=$(vm_fork_marker)
+  [[ -z $marker ]]
+  value=$(tailscale_metric controlclient_map_response_message)
+  [[ -z $value ]]
+  touch "$HOME/metrics-ok"
+  [[ $(tailscale_metric controlclient_map_response_message) == 42 ]]
+
+  "$TAILSCALED_BIN" 60 &
+  daemon=$!
+  printf '%s\n' "$daemon" > "$(pid_file tailscaled)"
+  log=$state/log/watchdog.log
+  WATCH_INTERVAL=1 TS_CONTROL_STALE_SECS=3 bash "$state/lib/watchdog.sh" >>"$log" 2>&1 &
+  wd=$!
+  trap 'kill "$wd" 2>/dev/null || true; wait "$wd" 2>/dev/null || true; stop_ours tailscaled' EXIT
+  for ((i=0; i<120; i++)); do
+    kill -0 "$wd"
+    grep -q 'suppressed.*reason=control_stale' "$log" && break
+    sleep 0.1
+  done
+  sleep 1.5
+  kill -0 "$wd"
+  [[ $(read_pid tailscaled) != "$daemon" ]]
+  managed_pid tailscaled "$(read_pid tailscaled)"
+  [[ $(cat "$HOME/starts") == start ]]
+  [[ $(grep -c 'restarting tailscaled reason=control_stale' "$log") == 1 ]]
+  [[ $(grep -c 'suppressed.*reason=control_stale' "$log") == 1 ]]
+  if grep -Eq 'nodekey|do-not-print|PublicKey|BackendState' "$log"; then exit 1; fi
+)
+
+watchdog_smoke
+printf 'smoke: daemon logs, rotation, probes, stale control restart and backoff passed\n'
+if [[ ${2:-} == --watchdog-only ]]; then
+  rm -rf "$HOME"
+  exit 0
+fi
 
 release_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
 server_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
