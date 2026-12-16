@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- During feed interruptions, bots sleep in place for up to three minutes. You can still browse cached sessions. The app retries after 1, 2, then every 3 seconds and wakes quietly without replaying missed alerts. Longer outages show RESTING and retry every 10 seconds.
+
 ## 0.1.9
 
 ### Added

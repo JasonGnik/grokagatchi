@@ -45,6 +45,7 @@ Each feature file starts with an H1 and one paragraph of user-visible behavior, 
 - [Feed](./feed.md) covers health, both committed sample shapes, SSE, keepalive, delta, the token split, privacy, the weekly window, cwd bot names, and provider / nickname / model / liveness.
 - [Playground](./playground.md) covers the five states, 12×12 sprites, sub-agent nicknames, the weekly limit, and a live `/events` update.
 - [Drill-in](./drill-in.md) covers the Home counts, live tree, History, scrolling sessions, subagent detail, token splits and the log.
+- [Feed drops](./drop.md) covers cached sleep, quiet recovery and extended outages.
 - [Offline](./offline.md) covers the unreachable server screen and Retry.
 - [Settings](./settings.md) covers the server URL list.
 - [Reduced motion](./motion.md) covers `prefers-reduced-motion`.

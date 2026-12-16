@@ -26,7 +26,7 @@ let servers = initial;
 let mode = "servers";
 writeFileSync(values.config, `${JSON.stringify({ servers }, null, 2)}\n`);
 
-/** @type {Map<string, { status: string, error: string | null, retry_at_ms: number | null, summary: object | null }>} */
+/** @type {Map<string, { status: string, error: string | null, retry_at_ms: number | null, summary: object | null, down_since_ms?: number | null, misses?: number }>} */
 const links = new Map();
 const controllers = new Map();
 const wakes = new Set();
@@ -134,17 +134,14 @@ function publishConfig() {
 
 let holdConnecting = false;
 
-const QUIET_MS = 30_000;
-const BACKOFF_MS = [1000, 2000, 5000, 10000, 15000];
+// Mirror feed.rs. Only the verification bridge can shorten the three-minute grace.
+const FEED_GRACE_MS = Number(process.env.GG_FEED_GRACE_MS ?? 180_000);
+if (!Number.isSafeInteger(FEED_GRACE_MS) || FEED_GRACE_MS <= 0) throw new Error("Invalid GG_FEED_GRACE_MS");
+// With no cached grid, show setup feedback on the third failure.
+const FIRST_CONNECT_MISSES = 3;
 
-function nextBackoff(current) {
-  const index = BACKOFF_MS.indexOf(current);
-  if (index < 0) return BACKOFF_MS[0];
-  return BACKOFF_MS[Math.min(index + 1, BACKOFF_MS.length - 1)];
-}
-
-function inQuiet(downSince, now, hasSummary) {
-  return Boolean(hasSummary) && downSince != null && now - downSince < QUIET_MS;
+function nextBackoff(misses, graceElapsed) {
+  return graceElapsed ? 10_000 : Math.min(misses, 3) * 1000;
 }
 
 function activeServers() {
@@ -154,12 +151,10 @@ function activeServers() {
 function emit() {
   const servers = activeServers();
   if (holdConnecting) return;
-  const now = Date.now();
   const states = servers.map((url) => links.get(url) ?? { status: "connecting", error: null, retry_at_ms: null, summary: null, down_since_ms: null });
   const live = states.some((s) => s.status === "live");
-  const quiet = states.some((s) => s.status !== "live" && inQuiet(s.down_since_ms, now, s.summary));
   const connecting = states.some((s) => s.status === "connecting");
-  const status = live ? "live" : quiet || connecting ? "connecting" : "offline";
+  const status = live ? "live" : connecting ? "connecting" : "offline";
   const error = status === "live" ? null : (states.find((s) => s.error)?.error ?? null);
   const retriesAt = states.map((s) => s.retry_at_ms).filter((n) => n != null);
   const parts = servers.flatMap((url, i) => (states[i].summary ? [{ url, summary: states[i].summary }] : []));
@@ -170,7 +165,7 @@ function emit() {
     error,
     retry_at_ms: status === "offline" && retriesAt.length ? Math.min(...retriesAt) : null,
     summary: mergeSummaries(parts, servers.length > 1),
-    reconnecting: quiet && status !== "live",
+    reconnecting: states.some((s) => s.status === "connecting" && s.summary != null),
   });
 }
 
@@ -232,7 +227,7 @@ async function stream(server, signal, onSummary) {
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   const parser = createSseParser();
-  let summary = links.get(server)?.summary ?? null;
+  let summary = null;
   while (true) {
     const { value, done } = await reader.read();
     if (done) return "server closed the stream";
@@ -264,34 +259,21 @@ async function stream(server, signal, onSummary) {
 
 async function follow(url, gen) {
   polls += 1;
-  let backoff = 1000;
-  let summary = links.get(url)?.summary ?? null;
-  let downSince = links.get(url)?.down_since_ms ?? null;
-  let lastError = links.get(url)?.error ?? null;
+  const previous = links.get(url);
+  let summary = previous?.summary ?? null;
+  let downSince = previous?.down_since_ms ?? null;
+  let misses = previous?.misses ?? 0;
   while (epoch === gen) {
-    const now = Date.now();
-    const quiet = inQuiet(downSince, now, summary);
-    const failed = downSince != null && !quiet;
-    setLink(url, {
-      status: failed ? "offline" : "connecting",
-      error: failed || quiet ? lastError : null,
-      retry_at_ms: null,
-      summary,
-      down_since_ms: downSince,
-    });
     const ctrl = new AbortController();
     controllers.set(url, ctrl);
     let failure = null;
-    let got = false;
     try {
       failure = await stream(url, ctrl.signal, (next) => {
         if (epoch !== gen) return;
         summary = next;
-        got = true;
-        backoff = 1000;
+        misses = 0;
         downSince = null;
-        lastError = null;
-        setLink(url, { status: "live", error: null, retry_at_ms: null, summary, down_since_ms: null });
+        setLink(url, { status: "live", error: null, retry_at_ms: null, summary, misses, down_since_ms: null });
       });
     } catch (error) {
       if (!ctrl.signal.aborted) failure = errorMessage(error);
@@ -299,31 +281,22 @@ async function follow(url, gen) {
     if (controllers.get(url) === ctrl) controllers.delete(url);
     if (epoch !== gen) return;
     if (failure == null) failure = "server closed the stream";
-    if (got) {
-      backoff = 1000;
-      downSince = null;
-    }
     const dropped = Date.now();
-    if (downSince == null) downSince = dropped;
-    lastError = failure;
-    const delay = backoff;
-    setLink(url, { status: "offline", error: failure, retry_at_ms: dropped + delay, summary, down_since_ms: downSince });
-    const woke = await waitBackoff(delay, () => {
-      if (epoch !== gen) return;
-      if (downSince != null && !inQuiet(downSince, Date.now(), summary)) {
-        setLink(url, { status: "offline", error: lastError, retry_at_ms: dropped + delay, summary, down_since_ms: downSince });
-      }
-    });
-    if (epoch !== gen) return;
-    backoff = woke ? 1000 : nextBackoff(delay);
+    downSince ??= dropped;
+    misses++;
+    const graceElapsed = dropped - downSince >= FEED_GRACE_MS;
+    const offline = summary ? graceElapsed : misses >= FIRST_CONNECT_MISSES;
+    const status = offline ? "offline" : "connecting";
+    const delay = nextBackoff(misses, graceElapsed);
+    setLink(url, { status, error: failure, retry_at_ms: dropped + delay, summary, misses, down_since_ms: downSince });
+    await waitBackoff(delay);
   }
 }
 
-async function waitBackoff(ms, onTick) {
+async function waitBackoff(ms) {
   const startWall = Date.now();
   const startMono = performance.now();
   while (Date.now() - startWall < ms) {
-    onTick();
     const left = ms - (Date.now() - startWall);
     if (left <= 0) break;
     const woke = await wait(Math.min(left, 250));
@@ -332,7 +305,6 @@ async function waitBackoff(ms, onTick) {
     const mono = performance.now() - startMono;
     if (wall > mono + 2000) return true;
   }
-  onTick();
   return false;
 }
 
@@ -391,6 +363,7 @@ createServer((req, res) => {
   if (req.method === "GET" && url.pathname === "/health") {
     send(res, 200, {
       ok: true,
+      graceMs: FEED_GRACE_MS,
       server: snap.server,
       status: snap.status,
       error: snap.error,
@@ -446,7 +419,7 @@ createServer((req, res) => {
         }
         fetch(`${url}/health`, { signal: AbortSignal.timeout(5000) })
           .then((probed) => send(res, 200, { result: probed.ok ? "Connected" : `HTTP ${probed.status}` }))
-          .catch(() => send(res, 200, { result: "Can't reach your server" }));
+          .catch(error => send(res, 200, { result: errorMessage(error) }));
         return;
       }
       if (cmd === "clear_servers") {

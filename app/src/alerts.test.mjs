@@ -180,3 +180,19 @@ test("alert line keeps link text and drops markdown marks from a finished summar
   const run = { progress: { kind: "finished", summary: "Merged [the filter change]() into main at **[abc1234](https://example.test)**." } };
   assert.equal(alertLine(run), "Merged the filter change into main at abc1234.");
 });
+
+test("a bot finishing during a feed drop becomes the new baseline on recovery", () => {
+  for (const duration of [3000, 179999, 190000]) {
+    const tracker = new AlertTracker();
+    const cached = feed([run("working")]);
+    assert.deepEqual(tracker.update(cached), []);
+    for (let elapsed = 0; elapsed < duration; elapsed += 3000) {
+      const reconnecting = elapsed < 180000;
+      assert.deepEqual(tracker.update({ ...cached, status: reconnecting ? "connecting" : "offline", reconnecting }), []);
+    }
+    assert.deepEqual(tracker.update(feed([run("done")], duration)), []);
+    assert.deepEqual(tracker.update(feed([run("done")], duration + 1)), []);
+    assert.deepEqual(tracker.update(feed([run("working")], duration + 2)), []);
+    assert.equal(tracker.update(feed([run("done")], duration + 3))[0].kind, "finished");
+  }
+});

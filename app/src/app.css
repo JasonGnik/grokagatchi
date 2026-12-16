@@ -522,6 +522,7 @@ textarea:focus { outline: 1px solid var(--soft); }
 }
 #app.v .vemp .t1, #app.v .lock .t1 { font-size: 20px; line-height: 20px; max-width: 230px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #app.v .t2 { color: var(--soft); font-size: 16px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; min-width: 0; }
+#app.v .vemp [data-k="down"] { white-space: normal; }
 #app.v .slp { position: relative; display: flex; gap: 6px; margin-bottom: 6px; min-height: 28px; padding-right: 18px; }
 #app.v .zz { position: absolute; font: 8px "Press Start 2P", monospace; color: var(--soft); animation: zz 3s steps(8, end) infinite; }
 #app.v .slp .z1 { right: 10px; bottom: 2px; animation: zzrise 2.4s steps(6, end) infinite; }

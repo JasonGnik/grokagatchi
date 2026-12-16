@@ -62,6 +62,7 @@ node .cursor/skills/verify-codex-live/verify.mjs drive alerts
 node .cursor/skills/verify-codex-live/verify.mjs drive playground
 node .cursor/skills/verify-codex-live/verify.mjs drive glance
 node .cursor/skills/verify-codex-live/verify.mjs drive drill-in
+node .cursor/skills/verify-codex-live/verify.mjs drive drop
 node .cursor/skills/verify-codex-live/verify.mjs drive offline
 node .cursor/skills/verify-codex-live/verify.mjs drive settings
 node .cursor/skills/verify-codex-live/verify.mjs drive motion
@@ -76,6 +77,8 @@ node .cursor/skills/verify-codex-live/verify.mjs drive cloud
 node .cursor/skills/verify-codex-live/verify.mjs drive geometry
 ```
 
+For a fast drop drive, prefix the mock demo launch with `GG_FEED_GRACE_MS=8000`. The full run uses this shortened grace for its mock demo.
+
 Each feature file says which launch makes every one of its ids PASS. The script prints `PASS`, `SKIP`, or `FAIL` and the observed text. Exit 0 means every applicable check passed. Exit 1 means a check failed. Exit 2 means the current instance matches none of that feature's checks.
 
 Binary runs pin OPENCODE_DB_PATH to scratch. The debug-only fixture-http feature allows anonymous requests to the loopback dashboard fixture.
@@ -88,7 +91,7 @@ HTTP checks call the server directly. They do not trust the bridge's copy of the
 
 Launch writes `artifacts/verify-codex-live/<run-id>/<sample>/`. A drive adds `<feature>.log`, screenshots, and text snapshots. `run` also writes `transcript.log` and `coverage.json` in the run directory. `delta.json` is the SSE body from the live-sample delta.
 
-Screenshots that this map asks for: `playground.png`, `drill.png`, `offline.png`, `offline-recovered.png`, `settings-error.png`, `settings.png`, `motion.png`, `delta-working.png`, `mixed.png`, `merged.png`, `active.png`, `empty.png`, `recent.png`, `widget.png`, `charm.png`, `cloud.png`, and `<sample>-geometry-{70,100,200,screen}.png` for mock geometry drives.
+Screenshots that this map asks for: `playground.png`, `drill.png`, `drop-sleeping.png`, `drop-recovered.png`, `drop-long.png`, `offline.png`, `offline-recovered.png`, `settings-error.png`, `settings.png`, `motion.png`, `delta-working.png`, `mixed.png`, `merged.png`, `active.png`, `empty.png`, `recent.png`, `widget.png`, `charm.png`, `cloud.png`, and `<sample>-geometry-{70,100,200,screen}.png` for mock geometry drives.
 
 ## Cleanup
 
