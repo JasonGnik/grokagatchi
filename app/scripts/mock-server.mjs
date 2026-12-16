@@ -312,7 +312,7 @@ function demo(step, transition) {
       attention: state === "done" ? "finished" : ["error", "needs_you"].includes(transition.state) ? transition.state : "none",
       plain_activity: {
         stopped: "Stopped the preview build", needs_you: "Review the new filters",
-        error: "Preview build failed", idle: "Waiting for feedback",
+        error: "Preview build failed", idle: "Turn complete",
       }[transition.state] ?? state,
       current_activity: state, note: null,
       progress: state === "done" ? { kind: "finished", summary: "Added digest filters" } : null,

@@ -94,11 +94,10 @@ let shellId = DEFAULT_SHELL;
 /** @type {Record<string, string>} */
 let characters = {};
 let notifications = true;
-/** @type {{ title: string, body: string }[]} */
-let notes = [];
+let alert_sound = true;
 
 function settingsSnapshot() {
-  return { shell: shellId, characters, notifications };
+  return { shell: shellId, characters, notifications, alert_sound };
 }
 
 /** @type {import("./domain.mjs").FeedSnapshot} */
@@ -372,7 +371,6 @@ createServer((req, res) => {
       polls,
       window: { ...windowSnapshot(), drags, fits },
       settings: settingsSnapshot(),
-      notes,
     });
     return;
   }
@@ -452,10 +450,10 @@ createServer((req, res) => {
         const body = args.settings && typeof args.settings === "object" ? args.settings : args;
         if (typeof body.shell === "string" && body.shell.trim()) shellId = body.shell.trim();
         if (body.characters && typeof body.characters === "object") characters = body.characters;
+        if (typeof body.alert_sound === "boolean") alert_sound = body.alert_sound;
         if (typeof body.notifications === "boolean") notifications = body.notifications;
         return send(res, 200, { result: settingsSnapshot() });
       }
-      if (cmd === "attend") return send(res, 200, { result: null });
       if (cmd === "alert_snapshot") return send(res, 200, { result: alert });
       if (cmd === "show_alert" || cmd === "hide_alert") {
         alert = cmd === "show_alert" ? args.payload : null;
@@ -474,10 +472,6 @@ createServer((req, res) => {
         }
         const payload = { key: args.key, id: args.id, chrome: windowSnapshot() };
         writeClients(`event: alert-open\ndata: ${JSON.stringify(payload)}\n\n`);
-        return send(res, 200, { result: null });
-      }
-      if (cmd === "notify") {
-        notes.push({ title: String(args.title ?? ""), body: String(args.body ?? "") });
         return send(res, 200, { result: null });
       }
       if (cmd === "window_state") return send(res, 200, { result: windowSnapshot() });

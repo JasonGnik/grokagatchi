@@ -1,5 +1,4 @@
-import { alertLine, popupChange, type PendingAlert, type Popup } from "./popup";
-import { characterKey } from "./sprites";
+import { alertDelivery, alertSurface, popupHtml, popupChange, type PendingAlert, type PanelAlert } from "./popup";
 import { AlertQueue, AlertTracker, type AlertEvent } from "./alerts";
 import { normalizeFeed } from "./glance";
 import "./design/playground.css";
@@ -24,7 +23,7 @@ const deviceEl = document.getElementById("device")!;
 if (new URLSearchParams(location.search).get("panel") === "advanced") {
   document.body.dataset.panel = "advanced";
 }
-let appearance: LocalSettings = { shell: DEFAULT_SHELL_ID, characters: {}, notifications: true };
+let appearance: LocalSettings = { shell: DEFAULT_SHELL_ID, characters: {}, notifications: true, alert_sound: true };
 installShell(deviceEl, appearance.shell);
 const root = document.getElementById("app")!;
 let snap: FeedSnapshot | undefined;
@@ -53,7 +52,9 @@ let visible = !document.hidden;
 let charmDragged = false;
 const tracker = new AlertTracker();
 const pending = new AlertQueue<PendingAlert>();
-let displayed: Popup | null = null;
+const inlineAlert = document.getElementById("inline-alert")!;
+let displayed: PanelAlert | null = null;
+let inlineHtml = "";
 let popupWrite = Promise.resolve();
 let settingsReady = false;
 
@@ -139,10 +140,14 @@ function render() {
   const enabled = appearance.notifications && !snap?.demo;
   if (!enabled) pending.dismissAll();
   const alert = pending.current();
-  const next = alert ? {
-    ...alert, count: pending.count, shell: appearance.shell,
-    character: characterKey(alert.bot, appearance.characters),
-  } : null;
+  const popup = alert ? { ...alert, count: pending.count, shell: appearance.shell } : null;
+  const surface = alertSurface(chrome.placement, visible && !document.hidden);
+  const html = popup && surface === "inline" ? popupHtml({ ...popup, side: "right" }) : "";
+  if (inlineHtml !== html) {
+    inlineAlert.innerHTML = inlineHtml = html;
+  }
+  const next: PanelAlert | null = popup && surface !== "inline"
+    ? { ...popup, side: surface === "attached" ? "right" : null } : null;
   const change = popupChange(displayed, next, enabled);
   if (change) {
     displayed = next;
@@ -216,7 +221,7 @@ function chirp(kind: AlertEvent["kind"]) {
   try {
     audio ??= new AudioContext();
     if (audio.state !== "running") return;
-    const notes = kind === "finished" ? [784, 1175] : kind === "waiting" ? [660, 784] : [988, 587];
+    const notes = kind === "finished" ? [784, 1175] : [988, 587];
     const tone = audio.createOscillator();
     const envelope = audio.createGain();
     const at = audio.currentTime;
@@ -244,25 +249,12 @@ function unlockAudio() {
 document.addEventListener("pointerdown", unlockAudio);
 document.addEventListener("keydown", unlockAudio);
 
-async function attend() {
-  try {
-    await invoke("attend");
-  } catch {}
-}
-
-async function notify(event: AlertEvent) {
-  try {
-    await invoke("notify", { title: "Grokagatchi", body: event.sentence });
-  } catch {}
-}
-
 function track(feed: FeedSnapshot) {
   for (const event of tracker.update(feed, settingsReady && appearance.notifications)) {
     const run = feed.summary?.agents.find(agent => agent.id === event.id);
-    pending.push({ ...event, line: alertLine(run) });
-    chirp(event.kind);
-    void attend();
-    void notify(event);
+    const delivery = alertDelivery(event, run, appearance.alert_sound);
+    pending.push(delivery.pending);
+    if (delivery.chirp) chirp(delivery.chirp);
   }
 }
 
@@ -510,6 +502,16 @@ function goMain() {
 
 document.addEventListener("click", async (event) => {
   const target = event.target as HTMLElement;
+  if (target.closest("#inline-alert")) {
+    const alert = pending.current();
+    if (!alert) return;
+    if (target.closest(".alert-open")) return openAlertSession(alert.id, alert.key);
+    if (target.closest(".alert-dismiss")) {
+      pending.dismiss(alert.key);
+      render();
+    }
+    return;
+  }
   const answer = target.closest<HTMLElement>("[data-update]")?.dataset.update;
   if (answer) return answerUpdate(answer === "yes");
   if (target.closest("#charm")) return;
@@ -556,10 +558,10 @@ document.addEventListener("click", async (event) => {
     render();
     return;
   }
-  if (act === "notify") {
-    appearance = { ...appearance, notifications: appearance.notifications === false };
-    if (snap) track(snap);
-    installShell(deviceEl, appearance.shell);
+  if (act === "alerts" || act === "sound") {
+    const key = act === "alerts" ? "notifications" : "alert_sound";
+    appearance = { ...appearance, [key]: !appearance[key] };
+    if (snap && act === "alerts") track(snap);
     settingsError = "";
     void saveAppearance();
     render();
@@ -681,7 +683,7 @@ root.addEventListener("input", event => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if ((event.target as HTMLElement).closest("[data-update], [data-act=notify]")) return;
+  if ((event.target as HTMLElement).closest("#inline-alert, [data-update], [data-act=alerts], [data-act=sound]")) return;
   const typing = (event.target as HTMLElement).closest("textarea, input");
   if (typing && !(typing.matches(".sf-input") && ["Enter", "Escape"].includes(event.key))
       && !(ui.notice === "advanced" && event.key === "Escape")) return;
@@ -996,7 +998,7 @@ async function start() {
   }
   try {
     const saved = await invoke<LocalSettings>("get_settings");
-    appearance = { ...saved, notifications: saved.notifications ?? true, characters: saved.characters ?? {} };
+    appearance = { ...saved, notifications: saved.notifications ?? true, alert_sound: saved.alert_sound ?? true, characters: saved.characters ?? {} };
     installShell(deviceEl, appearance.shell);
   } catch {
     // Lemon Pop stays. A missing settings file must not blank the LCD.

@@ -1,0 +1,50 @@
+[
+  {
+    "name": "charm",
+    "main": {"x": 20, "y": 52, "width": 84, "height": 100},
+    "area": {"x": 0, "y": 0, "width": 260, "height": 170},
+    "expected": {"x": 60, "y": 20, "side": "right"}
+  },
+  {
+    "name": "left",
+    "main": {"x": 156, "y": 52, "width": 84, "height": 100},
+    "area": {"x": 0, "y": 0, "width": 260, "height": 170},
+    "expected": {"x": 20, "y": 20, "side": "left"}
+  },
+  {
+    "name": "scaled",
+    "main": {"x": 150, "y": 100, "width": 126, "height": 150},
+    "area": {"x": 0, "y": 0, "width": 650, "height": 340},
+    "expected": {"x": 211, "y": 79, "side": "right"}
+  },
+  {
+    "name": "negative",
+    "main": {"x": -155, "y": -80, "width": 84, "height": 100},
+    "area": {"x": -1280, "y": -200, "width": 1280, "height": 900},
+    "expected": {"x": -291, "y": -112, "side": "left"}
+  },
+  {
+    "name": "top",
+    "main": {"x": 10, "y": 0, "width": 84, "height": 100},
+    "area": {"x": 0, "y": 0, "width": 400, "height": 200},
+    "expected": {"x": 66, "y": 0, "side": "right"}
+  },
+  {
+    "name": "clamped",
+    "main": {"x": 104, "y": 130, "width": 84, "height": 100},
+    "area": {"x": 0, "y": 0, "width": 200, "height": 180},
+    "expected": {"x": 0, "y": 98, "side": "left"}
+  },
+  {
+    "name": "hidden",
+    "main": null,
+    "area": {"x": 0, "y": 0, "width": 260, "height": 170},
+    "expected": {"x": 64, "y": 16, "side": null}
+  },
+  {
+    "name": "second-monitor",
+    "main": null,
+    "area": {"x": 1280, "y": -120, "width": 960, "height": 600},
+    "expected": {"x": 2044, "y": -104, "side": null}
+  }
+]

@@ -951,13 +951,18 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
   const label = social?.stopping ? "OFF pending · retry" : social?.me ? `Sharing ${social.data.sharing ? "ON" : "OFF"} @${social.me}` : "Sign in · GitHub";
   const sharing = social ? `<button class="adv${ids[index] === "__sharing__" ? " sel" : ""}" data-go="__sharing__"><span class="one">${label}</span></button>` : "";
   const advancedOn = ids[index] === "__advanced__";
+  const alerts = input.appearance.notifications !== false;
+  const sound = input.appearance.alert_sound !== false;
   return {
     mode: "v settings",
     sections: {
       head: header("SETTINGS", snap, input.now),
       body:
         `<div class="set-body">` +
-        `<div class="vsl"><span>SHELL</span><button type="button" data-act="notify" aria-pressed="${input.appearance.notifications !== false}">Alerts ${input.appearance.notifications === false ? "OFF" : "ON"}</button></div><div class="vtiles${index === 0 ? " sel" : ""}">${tiles}</div>` +
+        `<div class="vsl"><span>SHELL</span>` +
+        `<button type="button" data-act="alerts" aria-pressed="${alerts}">Alerts ${alerts ? "ON" : "OFF"}</button>` +
+        `<button type="button" data-act="sound" aria-pressed="${sound}" ${alerts ? "" : "disabled"}>Sound ${sound ? "ON" : "OFF"}</button></div>` +
+        `<div class="vtiles${index === 0 ? " sel" : ""}">${tiles}</div>` +
         `<div class="vsl"><span>CHARACTERS</span>${charPager}<em class="one">${POOL.length} to pick from</em></div><div class="vcrs">${rows}</div>` +
         `<div class="set-actions${social ? " social-actions" : ""}">${sharing}${social?.me ? '<button class="adv" data-social="logout">Sign Out</button>' : ""}<button type="button" class="adv${advancedOn ? " sel" : ""}" data-go="__advanced__" data-tauri-drag-region="false">Advanced…</button><button class="adv${ids[index] === "__demo__" ? " sel" : ""}" data-act="demo">${snap.demo ? "Exit Demo" : "Try Demo"}</button></div>` +
         `</div>`,

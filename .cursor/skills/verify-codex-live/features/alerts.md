@@ -1,14 +1,15 @@
 # Session alerts
 
-The bot’s charm pops up beside Grokagatchi with the outcome, time and any queued count. The device stays usable. When hidden, it stays hidden until you open a session. A collapsed charm also pings with a count.
+A compact bubble sits on the upper-right shoulder of the expanded device. It shows the bot, a colored status, one line of the outcome and +N for additional alerts. In screen-only mode the bubble sits above the LCD. A collapsed charm has an attached window that flips left near the right edge. Hiding or minimizing the device leaves a tailless bubble near the top right of the work area.
 
 ## Sub-features
 
-- `alerts-session` checks a silent baseline and helper finish, one Web App finish popup and native message, reduced motion, reload, opening from expanded and collapsed placements, the charm ping, HOME, queued dismissals and the Alerts toggle.
+- `alerts-session` checks a silent baseline, idle turns and helper finishes, all four alert kinds, reduced motion, panel reload, opening sessions, the charm ping, HOME, queued dismissals and both settings. The bridge rejects the removed native notification and attention commands. The drive also checks that the app never calls them.
+- `alerts-attached` checks the rendered device in every skin, screen-only mode, both sides of the charm and the hidden fallback. It checks that the bubble fits inside the main window, clears the LCD, brand and collapse buttons, and points into the egg.
 
 ## How to get to it (user POV)
 
-Leave Alerts ON in Settings. Finish a task and click the popup to open the session. Minimize the device and stop a task. Tap the bouncing charm to expand it, then press HOME to acknowledge. When several alerts arrive, click × to dismiss just the one showing. Turn Alerts OFF to clear the queue.
+Leave Alerts ON in Settings. Finish or stop a task, trigger an error or request input. A helper’s explicit request goes to its parent session. Waiting and idle turns stay silent. Click the bubble to open the session, click × to show the next alert or press HOME to clear the queue. Sound OFF mutes only the chirp. Alerts OFF clears the queue and disables the Sound control while preserving its setting.
 
 ## Driving it with verify-codex-live
 
@@ -22,8 +23,8 @@ node .cursor/skills/verify-codex-live/verify.mjs drive device
 node .cursor/skills/verify-codex-live/verify.mjs cleanup
 ```
 
-Look for WEB APP · FINISHED and “Added digest filters” in `alerts-popup.txt`. The main LCD stays clear in `alerts.png`. Check `alerts-charm.png` for a count of 1. The drive saves finished, stopped, waiting, error, needs_you and queued PNGs in `artifacts/alert-popup/`.
+The alerts drive includes placement. Use `node .cursor/skills/verify-codex-live/verify.mjs drive alerts-attached` for placement alone. Compare `artifacts/attached2/<skin>-{expanded,charm,left,hidden}.png` for Lemon Pop, Smoke and Pearl (`bubble`). Check `screen-only.png`, `settings-sound-on.png`, `settings-sound-off.png` and `settings-alerts-off.png` in the same directory. The popup never draws an extra charm or count badge.
 
 ## Gotchas
 
-The mock serves synthetic data as a live feed. Try Demo in the app suppresses alerts. Only the demo mock accepts the alerts layout on POST /cast. The bridge records notifications and connects a second browser page to the main queue. Check native focus, placement beside a visible device, and top-right placement with the device hidden on a Mac.
+The mock serves synthetic data as a live feed. Try Demo in the app suppresses alerts. The placement drive embeds the real alert page and positions it using the same cases as Rust. On a Mac, drag across monitors, resize and collapse with an alert visible. Check that the window follows and flips without taking focus. Hide and restore the device, then confirm that only one bubble appears and macOS stays quiet.
