@@ -1,3 +1,5 @@
+import { alertLine, popupChange, type PendingAlert, type Popup } from "./popup";
+import { characterKey } from "./sprites";
 import { AlertQueue, AlertTracker, type AlertEvent } from "./alerts";
 import { normalizeFeed } from "./glance";
 import "./design/playground.css";
@@ -16,7 +18,7 @@ import {
 import { demoSnapshot } from "./demo";
 import { connection, duration, isLiveSession, limits, splitBots, type Config, type FeedSnapshot } from "./model";
 import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
-import { updateHeader, advancedHtml, alertBanner, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
+import { updateHeader, advancedHtml, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
 
 const deviceEl = document.getElementById("device")!;
 if (new URLSearchParams(location.search).get("panel") === "advanced") {
@@ -50,11 +52,9 @@ let resultTimer = 0;
 let visible = !document.hidden;
 let charmDragged = false;
 const tracker = new AlertTracker();
-const pending = new AlertQueue();
-const overlay = document.createElement("div");
-overlay.setAttribute("aria-live", "polite");
-root.after(overlay);
-let banner = "";
+const pending = new AlertQueue<PendingAlert>();
+let displayed: Popup | null = null;
+let popupWrite = Promise.resolve();
 let settingsReady = false;
 
 function ticking() {
@@ -136,10 +136,22 @@ function render() {
   const now = Date.now();
   const readings = snap?.summary ? limits(snap.summary, now) : [];
   nextReset = Math.min(...readings.map(row => row.resetsAtMs ?? Infinity));
-  if (!appearance.notifications || snap?.demo) pending.dismissAll();
+  const enabled = appearance.notifications && !snap?.demo;
+  if (!enabled) pending.dismissAll();
   const alert = pending.current();
-  const html = alert ? alertBanner(alert, pending.count, appearance.characters) : "";
-  if (html !== banner) overlay.innerHTML = banner = html;
+  const next = alert ? {
+    ...alert, count: pending.count, shell: appearance.shell,
+    character: characterKey(alert.bot, appearance.characters),
+  } : null;
+  const change = popupChange(displayed, next, enabled);
+  if (change) {
+    displayed = next;
+    popupWrite = popupWrite
+      .then(() => invoke<void>(change.command, { payload: change.payload }))
+      .catch(() => {
+        if (displayed === next) displayed = null;
+      });
+  }
   paintCharm(snap, appearance.characters, now, alert, pending.count, appearance.notifications);
   if (ui.notice === "github" && social?.me) ui = goBack(ui);
   paintAdvanced();
@@ -246,18 +258,17 @@ async function notify(event: AlertEvent) {
 
 function track(feed: FeedSnapshot) {
   for (const event of tracker.update(feed, settingsReady && appearance.notifications)) {
-    pending.push(event);
+    const run = feed.summary?.agents.find(agent => agent.id === event.id);
+    pending.push({ ...event, line: alertLine(run) });
     chirp(event.kind);
     void attend();
     void notify(event);
   }
 }
 
-overlay.addEventListener("click", () => {
-  const event = pending.current();
-  if (!event) return;
-  pending.dismiss(event.key);
-  const run = snap?.summary?.agents.find(agent => agent.id === event.id);
+function openAlertSession(id: string, key: string) {
+  pending.dismiss(key);
+  const run = snap?.summary?.agents.find(agent => agent.id === id);
   if (run) {
     const live = isLiveSession(run);
     const page = jumpPage(live ? "main" : "sleeping");
@@ -266,7 +277,7 @@ overlay.addEventListener("click", () => {
     ui = openSession(openBot(page, run.id, run.bot, !live), run.id);
   }
   render();
-});
+}
 
 let appearanceWrite: Promise<void> = Promise.resolve();
 
@@ -670,7 +681,7 @@ root.addEventListener("input", event => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if ((event.target as HTMLElement).closest("[data-update], .alert-banner, [data-act=notify]")) return;
+  if ((event.target as HTMLElement).closest("[data-update], [data-act=notify]")) return;
   const typing = (event.target as HTMLElement).closest("textarea, input");
   if (typing && !(typing.matches(".sf-input") && ["Enter", "Escape"].includes(event.key))
       && !(ui.notice === "advanced" && event.key === "Escape")) return;
@@ -944,6 +955,17 @@ async function start() {
     render();
   });
   update = await invoke<Update | null>("update_status").catch(() => null);
+  await listen<string>("alert-dismiss", ({ payload }) => {
+    pending.dismiss(payload);
+    render();
+  });
+  await listen<{ id: string; key: string; chrome: WindowState }>("alert-open", ({ payload }) => {
+    chrome = payload.chrome;
+    applyChrome(chrome);
+    visible = true;
+    openAlertSession(payload.id, payload.key);
+  });
+  await invoke("hide_alert");
   await watchDesk();
   applySaved(await invoke<Config>("get_config"));
   if (social) {
@@ -957,7 +979,7 @@ async function start() {
   await listen<boolean>("popup-visible", (event) => {
     visible = event.payload;
     render();
-  });
+  }, { target: "main" });
   await listen<WindowState>("chrome", (event) => {
     chrome = event.payload;
     applyChrome(chrome);

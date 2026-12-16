@@ -1,4 +1,4 @@
-import { ALERT, type AlertEvent } from "./alerts";
+import { ALERT } from "./alerts";
 import { commandLabel, messageLabel, reportedActivity, shortError } from "./activity";
 import { glance, modelLabel, plain, shortAge, type Glance } from "./glance";
 // The LCD. It renders a snapshot. It does not read provider events.
@@ -27,7 +27,7 @@ import type { Social } from "./social";
 import { socialView } from "./social-view";
 import { configured } from "./friends-api";
 import { character } from "./states";
-import { POOL, characterKey, characterLabel, cycleKey, defaultCharacter, spriteByKey, spriteFor, spriteSvg, type Sprite } from "./sprites";
+import { POOL, characterKey, characterLabel, cycleKey, defaultCharacter, spriteByKey, spriteFor, type Sprite } from "./sprites";
 import type { Agent, Provider } from "./types.gen";
 import codexIcon from "./assets/provider-icons/codex.svg?raw";
 import grokIcon from "./assets/provider-icons/grok.svg?raw";
@@ -36,18 +36,6 @@ import geminiIcon from "./assets/provider-icons/gemini.svg?raw";
 import opencodeIcon from "./assets/provider-icons/opencode.svg?raw";
 
 export type Sections = Record<string, string>;
-
-export function alertBanner(event: AlertEvent, count: number, characters: Record<string, string>) {
-  const { bot, label, kind } = event;
-  const { color, face } = ALERT[kind];
-  const sprite = spriteByKey(characterKey(bot, characters)) ?? spriteFor(bot);
-  return `<button type="button" class="alert-banner ${kind}" style="--ac:${color}" data-tauri-drag-region="false">
-    <span class="alert-pet">${spriteSvg(sprite, 60, face)}</span>
-    <span class="alert-name">${esc(bot)}</span>
-    <span class="alert-label">${label}</span>
-    <span class="alert-open">Open session ▸${count > 1 ? ` · +${count - 1} more` : ""}</span>
-  </button>`;
-}
 
 const INK = "#05040a";
 

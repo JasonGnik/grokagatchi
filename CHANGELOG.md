@@ -4,7 +4,7 @@
 
 ### Added
 
-- When a bot's session finishes, stops, errors, or needs you, the Grokagatchi calls for you. A full-screen banner shows the bot's character and what happened, and stays until you click it or press HOME. Collapsed, the charm bounces and pulses with a count. A short chirp plays and the window comes forward without taking keyboard focus. The macOS notification fires on the same event.
+- When a bot finishes, stops, hits an error, needs you, or waits for input, its charm pops up with the latest outcome. It stays beside the device or near the top right of the screen when the device is hidden, without taking keyboard focus. Click to open that session or use × to see the next alert. HOME clears pending alerts. The collapsed charm still bounces with a count. Alerts in Settings controls the popup, chirp, and native notification.
 
 ### Fixed
 

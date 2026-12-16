@@ -5,7 +5,7 @@ import { createServer } from "vite";
 const vite = await createServer({ configFile: false, envFile: false, server: { middlewareMode: true, ws: false, watch: null } });
 after(() => vite.close());
 const { AlertTracker, AlertQueue } = await vite.ssrLoadModule("/src/alerts.ts");
-const { alertBanner } = await vite.ssrLoadModule("/src/view.ts");
+const { popupHtml, alertLine, popupChange } = await vite.ssrLoadModule("/src/popup.ts");
 const { spriteByKey, spriteSvg } = await vite.ssrLoadModule("/src/sprites.ts");
 
 const now = Date.UTC(2026, 1, 1);
@@ -134,14 +134,49 @@ test("pending queue deduplicates keys, caps by priority and favors newest within
   assert.equal(queue.count, 0);
 });
 
-test("banner escapes the bot, uses its chosen character and shows only additional pending alerts", () => {
-  const bot = "<Star & Moon>";
-  const event = { bot, label: "Stopped", kind: "stopped" };
-  const html = alertBanner(event, 4, { [bot]: "coin" });
-  assert.match(html, /alert-banner stopped/);
+const popup = {
+  key: "a", bot: "<Star & Moon>", label: "Stopped", kind: "stopped", character: "coin",
+  count: 4, line: "Tests <failed>", shell: "lemon-pop", at: now,
+};
+
+test("popup escapes the bot and outcome, uses its chosen character and shows only additional pending alerts", () => {
+  const html = popupHtml(popup, now + 60000);
+  assert.match(html, /alert-label stopped">Stopped</);
+  assert.match(html, /--ac:#ff993b/);
   assert.match(html, /&#60;Star &#38; Moon&#62;/);
-  assert.ok(html.includes(spriteSvg(spriteByKey("coin"), 60, "worried")));
-  assert.match(html, />Stopped</);
+  assert.match(html, /class="alert-line one">Tests &#60;failed&#62;<\/span>/);
+  assert.ok(html.includes(spriteSvg(spriteByKey("coin"), 18, "worried")));
   assert.match(html, /\+3 more/);
-  assert.doesNotMatch(alertBanner(event, 1, {}), /more/);
+  assert.match(html, /1 min ago/);
+  assert.doesNotMatch(popupHtml({ ...popup, count: 1, line: "" }, now), /more|alert-line/);
+});
+
+test("popup only uses cleaned single-line outcomes, never goals or prompts", () => {
+  const agent = { goal: "private", prompt: "private", current_activity: "private" };
+  assert.equal(alertLine(agent), "");
+  agent.note = { text: "Ran npm test --private" };
+  assert.equal(alertLine(agent), "Ran tests");
+  agent.plain_activity = "Edited src/file.ts";
+  assert.equal(alertLine(agent), "Edited a file");
+  agent.progress = { kind: "finished", summary: "   " };
+  assert.equal(alertLine(agent), "Edited a file");
+  agent.progress.summary = "Fixed\n   the filters";
+  assert.equal(alertLine(agent), "Fixed the filters");
+});
+
+test("popup follows the current key and count, and clears on empty or disabled", () => {
+  assert.equal(popupChange(null, null, true), undefined);
+  assert.deepEqual(popupChange(null, popup, true), { command: "show_alert", payload: popup });
+  assert.equal(popupChange(popup, { ...popup }, true), undefined);
+  for (const next of [{ ...popup, count: 5 }, { ...popup, key: "b" }]) {
+    assert.deepEqual(popupChange(popup, next, true), { command: "show_alert", payload: next });
+  }
+  assert.deepEqual(popupChange(popup, null, true), { command: "hide_alert" });
+  assert.deepEqual(popupChange(popup, popup, false), { command: "hide_alert" });
+  assert.equal(popupChange(null, popup, false), undefined);
+});
+
+test("alert line keeps link text and drops markdown marks from a finished summary", () => {
+  const run = { progress: { kind: "finished", summary: "Merged [the filter change]() into main at **[abc1234](https://example.test)**." } };
+  assert.equal(alertLine(run), "Merged the filter change into main at abc1234.");
 });

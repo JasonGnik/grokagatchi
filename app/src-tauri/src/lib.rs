@@ -31,6 +31,7 @@ struct AppState {
     feed: feed::Shared,
     /// Expanded or collapsed, the last logical position, and launch-at-login.
     chrome: Mutex<WindowChrome>,
+    alert: Mutex<Option<serde_json::Value>>,
     /// Selected shell id and the bot-to-character map. Not the window.
     appearance: Mutex<LocalSettings>,
     /// Bumps on every resize event so only the last one snaps the window.
@@ -129,15 +130,73 @@ fn set_appearance(
 #[tauri::command]
 fn attend(app: AppHandle) -> Result<(), String> {
     let window = app.get_webview_window("main").ok_or("no main window")?;
-    if window.is_minimized().unwrap_or(false) {
-        window.unminimize().map_err(|err| err.to_string())?;
-    }
-    if !window.is_visible().unwrap_or(false) {
-        desktop::show_window(&window)?;
-    }
     window
         .request_user_attention(Some(tauri::UserAttentionType::Informational))
         .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn alert_snapshot(state: State<AppState>) -> Option<serde_json::Value> {
+    state.alert.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn show_alert(
+    app: AppHandle,
+    state: State<AppState>,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    let main = app.get_webview_window("main").ok_or("no main window")?;
+    let popup = desktop::alert_window(&main)?;
+    *state.alert.lock().unwrap() = Some(payload.clone());
+    app.emit_to("alert", "alert-update", payload)
+        .map_err(|e| e.to_string())?;
+    desktop::show_window(&popup)
+}
+
+#[tauri::command]
+fn hide_alert(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    state.alert.lock().unwrap().take();
+    if let Some(popup) = app.get_webview_window("alert") {
+        desktop::hide_window(&popup)?;
+        app.emit_to("alert", "alert-update", ())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn dismiss_alert(app: AppHandle, key: String) -> Result<(), String> {
+    app.emit_to("main", "alert-dismiss", key)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_alert_session(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    key: String,
+) -> Result<(), String> {
+    let main = app.get_webview_window("main").ok_or("no main window")?;
+    let chrome = if state.chrome.lock().unwrap().placement == Placement::Collapsed {
+        set_placement(app.clone(), state.clone(), Placement::Expanded)?
+    } else {
+        window_state(state.clone())
+    };
+    if main.is_minimized().unwrap_or(false) {
+        main.unminimize().map_err(|e| e.to_string())?;
+    }
+    desktop::show_window(&main)?;
+    if alert_snapshot(state.clone()).is_some_and(|alert| alert["key"] == key) {
+        hide_alert(app.clone(), state)?;
+    }
+    app.emit_to(
+        "main",
+        "alert-open",
+        serde_json::json!({ "id": id, "key": key, "chrome": chrome }),
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -422,6 +481,11 @@ pub fn run() {
             set_appearance,
             notify,
             attend,
+            alert_snapshot,
+            show_alert,
+            hide_alert,
+            dismiss_alert,
+            open_alert_session,
             window_state,
             set_placement,
             set_launch_at_login,
@@ -466,6 +530,7 @@ pub fn run() {
                 retry: retry.clone(),
                 feed: shared.clone(),
                 chrome: Mutex::new(chrome.clone()),
+                alert: Mutex::new(None),
                 appearance: Mutex::new(appearance),
                 resize_gen: AtomicU64::new(0),
             });

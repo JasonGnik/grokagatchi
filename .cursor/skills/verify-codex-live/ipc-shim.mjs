@@ -15,9 +15,11 @@ export async function invoke(cmd, args = {}) {
   return body.result;
 }
 
+let source;
+
 export async function listen(event, handler) {
-  if (event !== "feed" && event !== "config") return () => {};
-  const source = new EventSource(`${BRIDGE}/feed`);
-  source.addEventListener(event, (message) => handler({ payload: JSON.parse(message.data) }));
-  return () => source.close();
+  source ??= new EventSource(`${BRIDGE}/feed`);
+  const receive = message => handler({ payload: JSON.parse(message.data) });
+  source.addEventListener(event, receive);
+  return () => source.removeEventListener(event, receive);
 }

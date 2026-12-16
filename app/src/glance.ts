@@ -91,14 +91,14 @@ function duration(ms: number) {
   return Math.floor(m / 60) + " hr" + (m % 60 ? " " + m % 60 + " min" : "");
 }
 
-function ago(ms: number) {
+export function ago(ms: number) {
   const days = Math.floor(minutes(ms) / 1440);
   if (days) return days === 1 ? "1 day ago" : days + " days ago";
   return minutes(ms) ? duration(ms) + " ago" : "just now";
 }
 
 export function plain(text: string) {
-  return text.replace(/\s+/g, " ")
+  return text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|`/g, "").replace(/\s+/g, " ")
     .replace(/\b(Spawned|Spawning|Started|Starting) (a|\d+) helper(s?)\b/g, "$1 $2 subagent$3")
     .replace(/\bSpawning a subagent\b/gi, "Starting a subagent")
     .replace(/\bSpawned\b/g, "Started")
