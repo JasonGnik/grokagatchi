@@ -39,6 +39,7 @@ const SHELL_W = 400;
 const SHELL_H = 500;
 const SCREEN_W = 316;
 const SCREEN_H = 300;
+let alert = null;
 let placement = "expanded";
 /** @type {number | null} */
 let originX = null;
@@ -480,6 +481,27 @@ createServer((req, res) => {
         if (body.characters && typeof body.characters === "object") characters = body.characters;
         if (typeof body.notifications === "boolean") notifications = body.notifications;
         return send(res, 200, { result: settingsSnapshot() });
+      }
+      if (cmd === "attend") return send(res, 200, { result: null });
+      if (cmd === "alert_snapshot") return send(res, 200, { result: alert });
+      if (cmd === "show_alert" || cmd === "hide_alert") {
+        alert = cmd === "show_alert" ? args.payload : null;
+        writeClients(`event: alert-update\ndata: ${JSON.stringify(alert)}\n\n`);
+        return send(res, 200, { result: null });
+      }
+      if (cmd === "dismiss_alert") {
+        writeClients(`event: alert-dismiss\ndata: ${JSON.stringify(args.key)}\n\n`);
+        return send(res, 200, { result: null });
+      }
+      if (cmd === "open_alert_session") {
+        placement = "expanded";
+        if (alert?.key === args.key) {
+          alert = null;
+          writeClients("event: alert-update\ndata: null\n\n");
+        }
+        const payload = { key: args.key, id: args.id, chrome: windowSnapshot() };
+        writeClients(`event: alert-open\ndata: ${JSON.stringify(payload)}\n\n`);
+        return send(res, 200, { result: null });
       }
       if (cmd === "notify") {
         notes.push({ title: String(args.title ?? ""), body: String(args.body ?? "") });

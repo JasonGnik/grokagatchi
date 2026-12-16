@@ -1345,16 +1345,27 @@ async function castAlert(instance, state, child = false) {
 }
 
 async function acknowledgeCast(page) {
-  if (!await page.locator(".alert-banner").count()) return;
+  if (!await page.locator("#charm.ping").count()) return;
   await page.locator(".hit[data-act=home]").click();
   await reachMain(page);
 }
 
+async function alertPage({ page, instance }) {
+  const panel = await page.context().browser().newPage({
+    deviceScaleFactor: 2, viewport: { width: 320, height: 112 },
+  });
+  const snapshot = panel.waitForResponse(res => res.request().method() === "POST" && res.url().endsWith("/invoke/alert_snapshot"));
+  await panel.goto(new URL("/index.html?panel=alert", instance.popupUrl).href);
+  await snapshot;
+  return panel;
+}
+
 async function checkAlerts(ctx) {
   const { page, instance, evidence } = ctx;
-  const banner = page.locator(".alert-banner");
   const web = page.locator('[data-bot="Web App"]');
   const notes = async () => (await getJson(instance.bridgeUrl + "/health")).body.notes;
+  const shots = path.join(REPO, "artifacts", "alert-popup");
+  fs.mkdirSync(shots, { recursive: true });
   return withDemoCast(ctx, async agents => {
     if (!agents.some(a => !a.parent_id && a.state === "done")) throw new Error("missing baseline finish");
     const before = (await notes()).length;
@@ -1362,36 +1373,56 @@ async function checkAlerts(ctx) {
     await page.reload();
     await waitFor("initial layout", async () => (await windowHealth(instance)).fits.length > fits);
     await web.getByText(/3 sub/).waitFor();
-    if (await banner.count()) throw new Error("baseline banner");
+    const panel = await alertPage(ctx);
+    const popup = panel.locator(".alert-popup");
+    const dismiss = panel.locator(".alert-dismiss");
+    const hidden = () => popup.waitFor({ state: "detached" });
+    const shot = async (kind, line, name = kind) => {
+      await popup.locator(".alert-label." + kind).waitFor();
+      if (await popup.locator(".alert-line").innerText() !== line) throw new Error("wrong outcome for " + kind);
+      if (await page.locator(".alert-banner, .alert-popup").count()) throw new Error("main takeover");
+      await panel.evaluate(() => document.fonts.ready);
+      await panel.mouse.move(0, 0);
+      await panel.screenshot({ path: path.join(shots, name + ".png"), omitBackground: true });
+    };
+    if (await popup.count() || await page.locator("#charm.ping").count()) throw new Error("baseline popup");
     await castAlert(instance, "done", true);
     await web.getByText(/2 sub/).waitFor();
-    if (await banner.count()) throw new Error("subagent banner");
+    if (await popup.count() || await page.locator("#charm.ping").count()) throw new Error("subagent popup");
     await castAlert(instance, "done");
-    await banner.waitFor();
-    const text = (await banner.locator(".alert-name, .alert-label").allInnerTexts()).join(" ");
-    if (text !== "WEB APP FINISHED" || (await banner.innerText()).includes("more") || await banner.count() !== 1) {
-      throw new Error("unexpected banner " + text);
+    await shot("finished", "Added digest filters");
+    const text = (await popup.locator(".alert-name, .alert-label").allInnerTexts()).join(" · ");
+    if (text !== "WEB APP · FINISHED" || (await popup.innerText()).includes("more") || await popup.count() !== 1) {
+      throw new Error("unexpected popup " + text);
     }
+    const single = await popup.locator(".alert-line").evaluate(el => {
+      const style = getComputedStyle(el);
+      return style.whiteSpace === "nowrap" && style.textOverflow === "ellipsis" && style.overflow === "hidden";
+    });
+    if (!single) throw new Error("outcome can wrap or overflow");
     await waitFor("native finish", async () => (await notes()).length > before);
     const sent = (await notes()).slice(before);
     if (sent.length !== 1 || sent[0].title !== "Grokagatchi" || sent[0].body !== "Web App finished") {
       throw new Error("unexpected native alerts " + JSON.stringify(sent));
     }
     await capture(page, evidence, "alerts");
-    await fs.promises.writeFile(path.join(evidence, "alerts-banner.txt"), text + "\n");
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    const still = await banner.evaluate(el => el.getAnimations({ subtree: true }).length === 0);
-    if (!still || !await banner.isVisible()) throw new Error("reduced motion banner");
-    await page.emulateMedia({ reducedMotion: "no-preference" });
-    await banner.click();
+    await fs.promises.writeFile(path.join(evidence, "alerts-popup.txt"), await popup.innerText() + "\n");
+    await panel.reload();
+    await popup.locator(".alert-label.finished").waitFor();
+    await panel.emulateMedia({ reducedMotion: "reduce" });
+    const still = await popup.evaluate(el => el.getAnimations({ subtree: true }).length === 0);
+    if (!still || !await popup.isVisible()) throw new Error("reduced motion popup");
+    await panel.emulateMedia({ reducedMotion: "no-preference" });
+    await popup.click();
     await page.locator('.agent[data-agent="demo-web"]').waitFor();
-    if (await banner.count()) throw new Error("banner remained after opening");
+    await hidden();
     await page.locator(".hit[data-act=home]").click();
     await castAlert(instance, "working");
     await web.waitFor();
     await page.locator("[data-act=collapse]").first().click();
     await page.locator("#charm").waitFor();
     await castAlert(instance, "stopped");
+    await shot("stopped", "Stopped the preview build");
     const charm = page.locator("body.paused #charm.ping");
     await charm.waitFor();
     const running = await charm.evaluate(el => [getComputedStyle(el, "::before"), getComputedStyle(el.querySelector(".charm-egg"))]
@@ -1399,10 +1430,46 @@ async function checkAlerts(ctx) {
     if (!running || await charm.locator("[data-badge]").innerText() !== "1") throw new Error("missing charm ping");
     await charm.screenshot({ path: path.join(evidence, "alerts-charm.png") });
     await charm.click();
-    await banner.filter({ hasText: "Stopped" }).waitFor();
+    await popup.filter({ hasText: "Stopped" }).waitFor();
     await page.locator(".hit[data-act=home]").click();
-    if (await banner.count()) throw new Error("HOME did not acknowledge");
-    return text + ", opened demo-web, stopped charm expanded";
+    await hidden();
+    await reachMain(page);
+    await castAlert(instance, "working");
+    await web.waitFor();
+    await castAlert(instance, "idle");
+    await shot("waiting", "Waiting for feedback");
+    await dismiss.click();
+    await hidden();
+    await castAlert(instance, "error");
+    await shot("error", "Preview build failed");
+    await castAlert(instance, "needs_you");
+    await popup.getByText("+1 more").waitFor();
+    await shot("needs_you", "Review the new filters", "queued");
+    await dismiss.click();
+    await popup.locator(".alert-label.error").waitFor();
+    if (await popup.locator(".alert-line").innerText() !== "Preview build failed") throw new Error("queued outcome changed");
+    if ((await popup.innerText()).includes("more")) throw new Error("stale pending count");
+    await dismiss.click();
+    await hidden();
+    await page.locator("[data-act=collapse]").first().click();
+    await page.locator("#charm").waitFor();
+    await castAlert(instance, "working");
+    await castAlert(instance, "needs_you");
+    await shot("needs_you", "Review the new filters");
+    await popup.click();
+    await page.locator('.agent[data-agent="demo-web"]').waitFor();
+    await hidden();
+    await page.locator(".hit[data-act=home]").click();
+    await openSettings(page);
+    await castAlert(instance, "error");
+    await popup.locator(".alert-label.error").waitFor();
+    const toggle = page.locator("[data-act=notify]");
+    await toggle.click();
+    await hidden();
+    await toggle.click();
+    if (await page.locator("#charm.ping").count()) throw new Error("disabled queue replayed");
+    await panel.close();
+    return text + ", opened demo-web, stopped charm expanded, queue dismissed";
   });
 }
 
@@ -2553,11 +2620,14 @@ async function checkDeviceAlerts(ctx) {
   if ((await readNotes()).length !== before.length) throw new Error("reload replayed notifications");
   return withDemoCast(ctx, async () => {
     await castAlert(ctx.instance, "needs_you");
-    await ctx.page.locator(".alert-banner.needs_you").waitFor();
+    const panel = await alertPage(ctx);
+    await panel.locator(".alert-label.needs_you").waitFor();
     await waitFor("native request", async () => (await readNotes()).length > before.length);
     const notes = (await readNotes()).slice(before.length);
     if (notes.length !== 1 || notes[0].body !== "Web App needs you") throw new Error(JSON.stringify(notes));
     await acknowledgeCast(ctx.page);
+    await panel.locator(".alert-popup").waitFor({ state: "detached" });
+    await panel.close();
     return "silent reload, one new needs-you notification";
   });
 }

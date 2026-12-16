@@ -81,23 +81,22 @@ pub fn fit(window: &WebviewWindow, width: f64, height: f64) -> Result<(), String
 pub fn show_window(window: &WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if show_panel(window) {
-        let _ = window.emit("popup-visible", true);
+        let _ = window.emit_to(window.label(), "popup-visible", true);
         return Ok(());
     }
     window.show().map_err(err)?;
-    let _ = window.emit("popup-visible", true);
+    let _ = window.emit_to(window.label(), "popup-visible", true);
     Ok(())
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn hide_window(window: &WebviewWindow) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if hide_panel(window) {
-        let _ = window.emit("popup-visible", false);
+        let _ = window.emit_to(window.label(), "popup-visible", false);
         return Ok(());
     }
     window.hide().map_err(err)?;
-    let _ = window.emit("popup-visible", false);
+    let _ = window.emit_to(window.label(), "popup-visible", false);
     Ok(())
 }
 
@@ -224,7 +223,12 @@ pub fn logical_origin(window: &Window, position: tauri::PhysicalPosition<i32>) -
 #[cfg(target_os = "macos")]
 pub(crate) fn apply_panel(window: &WebviewWindow, policy: &DesktopPolicy) -> Result<(), String> {
     use tauri_nspanel::{StyleMask, WebviewWindowExt};
-    let panel = window.to_panel::<LiveWidget>().map_err(err)?;
+    let panel = if window.label() == "alert" {
+        window.to_panel::<GrokagatchiAlert>()
+    } else {
+        window.to_panel::<LiveWidget>()
+    }
+    .map_err(err)?;
     panel.set_level(policy.window_level);
     panel.set_floating_panel(policy.panel);
     panel.set_hides_on_deactivate(policy.hide_on_blur);
@@ -273,4 +277,86 @@ tauri_nspanel::panel! {
             is_floating_panel: true,
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+tauri_nspanel::panel! {
+    GrokagatchiAlert {
+        config: {
+            can_become_key_window: false,
+            can_become_main_window: false,
+            is_floating_panel: true,
+        }
+    }
+}
+
+const ALERT_WIDTH: f64 = 320.0;
+const ALERT_HEIGHT: f64 = 112.0;
+
+pub fn alert_window(main: &WebviewWindow) -> Result<WebviewWindow, String> {
+    use tauri::Manager;
+    let app = main.app_handle();
+    let popup = if let Some(window) = app.get_webview_window("alert") {
+        window
+    } else {
+        let url = tauri::WebviewUrl::App("index.html?panel=alert".into());
+        let window = tauri::WebviewWindowBuilder::new(app, "alert", url)
+            .title("Grokagatchi Alert")
+            .inner_size(ALERT_WIDTH, ALERT_HEIGHT)
+            .visible(false)
+            .focused(false)
+            .focusable(false)
+            .accept_first_mouse(true)
+            .resizable(false)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .visible_on_all_workspaces(true)
+            .build()
+            .map_err(err)?;
+        #[cfg(target_os = "macos")]
+        apply_panel(&window, &window::desktop_policy())?;
+        window
+    };
+    let visible = main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false);
+    let primary = main.primary_monitor().ok().flatten();
+    let monitor = if visible {
+        main.current_monitor().ok().flatten()
+    } else {
+        main.cursor_position().ok().and_then(|p| {
+            #[cfg(target_os = "macos")]
+            let p = p.to_logical::<f64>(primary.as_ref()?.scale_factor());
+            main.monitor_from_point(p.x, p.y).ok().flatten()
+        })
+    }
+    .or(primary)
+    .ok_or("no monitor")?;
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    let origin = area.position.to_logical::<f64>(scale);
+    let size = area.size.to_logical::<f64>(scale);
+    let right = origin.x + size.width;
+    let (x, y) = if visible {
+        let pos = main.outer_position().map_err(err)?.to_logical::<f64>(scale);
+        let frame = main.outer_size().map_err(err)?.to_logical::<f64>(scale);
+        let edge = pos.x + frame.width;
+        let x = if right - edge > pos.x - origin.x {
+            edge + 8.0
+        } else {
+            pos.x - ALERT_WIDTH - 8.0
+        };
+        (x, pos.y)
+    } else {
+        (right - ALERT_WIDTH - 16.0, origin.y + 16.0)
+    };
+    let position = LogicalPosition::new(
+        x.min(right - ALERT_WIDTH).max(origin.x),
+        y.min(origin.y + size.height - ALERT_HEIGHT).max(origin.y),
+    );
+    #[cfg(not(target_os = "macos"))]
+    let position = position.to_physical::<i32>(scale);
+    popup.set_position(position).map_err(err)?;
+    Ok(popup)
 }

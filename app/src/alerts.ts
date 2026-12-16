@@ -69,12 +69,12 @@ export class AlertTracker {
   }
 }
 
-export class AlertQueue {
-  private events: AlertEvent[] = [];
+export class AlertQueue<T extends AlertEvent = AlertEvent> {
+  private events: T[] = [];
 
   constructor(private readonly cap = 32) {}
 
-  push(event: AlertEvent) {
+  push(event: T) {
     if (this.events.some(item => item.key === event.key)) return;
     this.events.unshift(event);
     this.events.sort((a, b) => ALERT[a.kind].priority - ALERT[b.kind].priority || b.at - a.at);

@@ -282,6 +282,22 @@ const HITS = [
   { act: "collapse", label: "Minimize to charm", x: 187, y: 7, small: true },
 ];
 
+function charmPips(lit: number) {
+  return Array.from({ length: 8 }, (_, i) => `<i class="${i < lit ? "on" : ""}"></i>`).join("");
+}
+
+export function reactionFace(key: string, kind: AlertEvent["kind"]) {
+  return spriteSvg(spriteByKey(key)!, 18, ALERT[kind].face);
+}
+
+export function charmArt(shell: string, face = "", count = 0) {
+  return `<svg class="charm-egg" viewBox="0 0 72 92" aria-hidden="true">${charmSvg(resolveShell(shell))}</svg>
+        <span class="charm-face">${face}</span>
+        <span class="c-pel">${charmPips(0)}</span>
+        <span class="charm-badge c-n" data-badge>${count}</span>
+        <span class="charm-ask"></span>`;
+}
+
 /**
  * Draw `shell` into the device. A second call swaps the drawing and leaves `#app`.
  */
@@ -305,11 +321,7 @@ export function installShell(device: HTMLElement, id: string = DEFAULT_SHELL_ID)
     device.insertAdjacentHTML(
       "beforeend",
       `<button type="button" id="charm" class="charm" data-shell="charm" data-act="expand" hidden>
-        <svg class="charm-egg" viewBox="0 0 72 92" aria-hidden="true"></svg>
-        <span class="charm-face"></span>
-        <span class="c-pel"></span>
-        <span class="charm-badge c-n" data-badge>0</span>
-        <span class="charm-ask"></span>
+        ${charmArt(id)}
       </button>`,
     );
   }
@@ -387,13 +399,13 @@ export function paintCharm(snap: FeedSnapshot | undefined, characters: Record<st
   const reaction = pending && ALERT[pending.kind];
   charm.style.setProperty("--ac", reaction?.color ?? "");
   const html = pending && reaction
-    ? spriteSvg(spriteByKey(characterKey(pending.bot, characters))!, 18, reaction.face)
+    ? reactionFace(characterKey(pending.bot, characters), pending.kind)
     : character(busy.sprite, 18, busy.state, "", false);
   if (face.innerHTML !== html) face.innerHTML = html;
   const count = String(pending ? total : busy.count);
   if (badge.textContent !== count) badge.textContent = count;
   const lit = busy.left == null ? 0 : Math.round((8 * busy.left) / 100);
-  const pip = Array.from({ length: 8 }, (_, i) => `<i class="${i < lit ? "on" : ""}"></i>`).join("");
+  const pip = charmPips(lit);
   if (pips.innerHTML !== pip) pips.innerHTML = pip;
   ask.innerHTML = !enabled || pending ? "" : busy.needsYou
     ? `<span class="c-mark ask" role="img" aria-label="Needs you">?</span>`

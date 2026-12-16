@@ -310,7 +310,12 @@ function demo(step, transition) {
       state, status: state, ended_at: ended ? iso(now) : null, liveness: ended ? "recent" : "live",
       pid: ended ? null : 4242, last_activity_at: iso(now), last_activity_ms: now,
       attention: state === "done" ? "finished" : ["error", "needs_you"].includes(transition.state) ? transition.state : "none",
-      plain_activity: state, current_activity: state, progress: null, note: null,
+      plain_activity: {
+        stopped: "Stopped the preview build", needs_you: "Review the new filters",
+        error: "Preview build failed", idle: "Waiting for feedback",
+      }[transition.state] ?? state,
+      current_activity: state, note: null,
+      progress: state === "done" ? { kind: "finished", summary: "Added digest filters" } : null,
     });
   }
   agents.sort((a, b) => b.last_activity_ms - a.last_activity_ms || a.id.localeCompare(b.id));
