@@ -1,6 +1,6 @@
 [package]
 name = "codex-live-app"
-version = "0.1.8"
+version = "0.1.9"
 description = "Codex Live desktop widget"
 edition = "2021"
 rust-version = "1.85"
