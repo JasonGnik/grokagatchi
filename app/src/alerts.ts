@@ -1,11 +1,10 @@
-import { alertKind, bots, isBusy, isLiveSession, type FeedSnapshot } from "./model";
+import { alertKind, bots, type FeedSnapshot } from "./model";
 
 export const ALERT = {
   needs_you: { label: "Needs you", phrase: "needs you", color: "#ff2e88", face: "idle", priority: 0 },
   error: { label: "Error", phrase: "hit an error", color: "#ff3b3b", face: "worried", priority: 1 },
   stopped: { label: "Stopped", phrase: "stopped", color: "#ff993b", face: "worried", priority: 2 },
   finished: { label: "Finished", phrase: "finished", color: "#b6ff3b", face: "happy", priority: 3 },
-  waiting: { label: "Waiting", phrase: "is waiting for you", color: "#ffcf52", face: "idle", priority: 4 },
 } as const;
 
 type Kind = keyof typeof ALERT;
@@ -26,7 +25,7 @@ const RECENT = 300_000;
 export class AlertTracker {
   private last?: number;
   private sources = "";
-  private seen = new Map<string, { kind: Kind | null; busy: boolean; at: number }>();
+  private seen = new Map<string, { kind: Kind | null; at: number }>();
 
   update(feed: FeedSnapshot, enabled = true): AlertEvent[] {
     const { summary } = feed;
@@ -48,10 +47,7 @@ export class AlertTracker {
         const prior = this.seen.get(id);
         let kind: Kind | null = alertKind(run);
         if (descendants.some(child => child.run.attention === "needs_you")) kind = "needs_you";
-        if (!kind && run.state === "idle" && isLiveSession(run) && (prior?.busy || prior?.kind === "waiting")) {
-          kind = "waiting";
-        }
-        this.seen.set(id, { kind, busy: isBusy(run), at });
+        this.seen.set(id, { kind, at });
         if (baseline || !kind || prior?.kind === kind) continue;
         if (!prior) {
           const end = Date.parse(run.ended_at ?? "");

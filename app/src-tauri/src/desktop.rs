@@ -290,9 +290,6 @@ tauri_nspanel::panel! {
     }
 }
 
-const ALERT_WIDTH: f64 = 320.0;
-const ALERT_HEIGHT: f64 = 112.0;
-
 pub fn alert_window(main: &WebviewWindow) -> Result<WebviewWindow, String> {
     use tauri::Manager;
     let app = main.app_handle();
@@ -302,7 +299,7 @@ pub fn alert_window(main: &WebviewWindow) -> Result<WebviewWindow, String> {
         let url = tauri::WebviewUrl::App("index.html?panel=alert".into());
         let window = tauri::WebviewWindowBuilder::new(app, "alert", url)
             .title("Grokagatchi Alert")
-            .inner_size(ALERT_WIDTH, ALERT_HEIGHT)
+            .inner_size(window::ALERT_WIDTH, window::ALERT_HEIGHT)
             .visible(false)
             .focused(false)
             .focusable(false)
@@ -320,7 +317,16 @@ pub fn alert_window(main: &WebviewWindow) -> Result<WebviewWindow, String> {
         apply_panel(&window, &window::desktop_policy())?;
         window
     };
-    let visible = main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false);
+    Ok(popup)
+}
+
+pub fn position_alert(
+    main: &WebviewWindow,
+    popup: &WebviewWindow,
+    attached: bool,
+) -> Result<window::AlertFrame, String> {
+    let visible =
+        attached && main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false);
     let primary = main.primary_monitor().ok().flatten();
     let monitor = if visible {
         main.current_monitor().ok().flatten()
@@ -337,26 +343,30 @@ pub fn alert_window(main: &WebviewWindow) -> Result<WebviewWindow, String> {
     let area = monitor.work_area();
     let origin = area.position.to_logical::<f64>(scale);
     let size = area.size.to_logical::<f64>(scale);
-    let right = origin.x + size.width;
-    let (x, y) = if visible {
+    let device = if visible {
         let pos = main.outer_position().map_err(err)?.to_logical::<f64>(scale);
         let frame = main.outer_size().map_err(err)?.to_logical::<f64>(scale);
-        let edge = pos.x + frame.width;
-        let x = if right - edge > pos.x - origin.x {
-            edge + 8.0
-        } else {
-            pos.x - ALERT_WIDTH - 8.0
-        };
-        (x, pos.y)
+        Some(window::Rect {
+            x: pos.x,
+            y: pos.y,
+            width: frame.width,
+            height: frame.height,
+        })
     } else {
-        (right - ALERT_WIDTH - 16.0, origin.y + 16.0)
+        None
     };
-    let position = LogicalPosition::new(
-        x.min(right - ALERT_WIDTH).max(origin.x),
-        y.min(origin.y + size.height - ALERT_HEIGHT).max(origin.y),
+    let frame = window::alert_frame(
+        device,
+        window::Rect {
+            x: origin.x,
+            y: origin.y,
+            width: size.width,
+            height: size.height,
+        },
     );
+    let position = LogicalPosition::new(frame.x, frame.y);
     #[cfg(not(target_os = "macos"))]
     let position = position.to_physical::<i32>(scale);
     popup.set_position(position).map_err(err)?;
-    Ok(popup)
+    Ok(frame)
 }

@@ -6,11 +6,17 @@
 
 - During feed interruptions, bots sleep in place for up to three minutes. You can still browse cached sessions. The app retries after 1, 2, then every 3 seconds and wakes quietly without replaying missed alerts. Longer outages show RESTING and retry every 10 seconds.
 
+### Changed
+
+- Alerts appear in a small, skin-matched bubble on the device. The bubble follows the collapsed charm and moves to the top right of the screen when the device is hidden or minimized.
+- Alerts no longer send macOS notifications or request Dock attention. Use Sound in Settings to mute the chirp while keeping alerts visible.
+- Removed waiting alerts. Finishing a turn or sitting idle no longer triggers an alert. Needs you requires an explicit request from the session or one of its helpers.
+
 ## 0.1.9
 
 ### Added
 
-- When a bot finishes, stops, hits an error, needs you, or waits for input, its charm pops up with the latest outcome. It stays beside the device or near the top right of the screen when the device is hidden, without taking keyboard focus. Click to open that session or use × to see the next alert. HOME clears pending alerts. The collapsed charm still bounces with a count. Alerts in Settings controls the popup, chirp, and native notification.
+- When a bot finishes, stops, hits an error, or needs you, its charm pops up with the latest outcome. It stays beside the device or near the top right of the screen when the device is hidden, without taking keyboard focus. Click to open that session or use × to see the next alert. HOME clears pending alerts. The collapsed charm still bounces with a count. Alerts in Settings controls the popup, chirp, and native notification.
 
 ### Fixed
 

@@ -96,6 +96,54 @@ impl Placement {
     }
 }
 
+pub const ALERT_WIDTH: f64 = 180.0;
+pub const ALERT_HEIGHT: f64 = 54.0;
+
+#[derive(Deserialize)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AlertFrame {
+    pub x: f64,
+    pub y: f64,
+    pub side: Option<&'static str>,
+}
+
+pub fn alert_frame(main: Option<Rect>, area: Rect) -> AlertFrame {
+    let right = area.x + area.width;
+    let clamp_x = |x: f64| x.min(right - ALERT_WIDTH).max(area.x);
+    let clamp_y = |y: f64| y.min(area.y + area.height - ALERT_HEIGHT).max(area.y);
+    let Some(main) = main else {
+        return AlertFrame {
+            x: clamp_x(right - ALERT_WIDTH - 16.0),
+            y: clamp_y(area.y + 16.0),
+            side: None,
+        };
+    };
+
+    let center = main.x + main.width / 2.0;
+    let shoulder = main.y + main.height * 0.22;
+    let y = clamp_y(shoulder - ALERT_HEIGHT);
+    let offset = ((y + ALERT_HEIGHT - shoulder) * 0.5).clamp(0.0, 16.0) - 2.0;
+    let right_x = center + offset;
+    let left_x = center - offset - ALERT_WIDTH;
+    let (side, x) = if right_x + ALERT_WIDTH <= right || right - center >= center - area.x {
+        ("right", right_x)
+    } else {
+        ("left", left_x)
+    };
+    AlertFrame {
+        x: clamp_x(x),
+        y,
+        side: Some(side),
+    }
+}
+
 fn login_on_by_default() -> bool {
     true
 }
@@ -345,6 +393,36 @@ pub fn clamp_frame(width: f64, height: f64) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alert_placement() {
+        #[derive(Deserialize)]
+        struct Case {
+            name: String,
+            main: Option<Rect>,
+            area: Rect,
+            expected: serde_json::Value,
+        }
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../../src/alert-placement.cases.json")).unwrap();
+        for case in cases {
+            let frame = alert_frame(case.main, case.area);
+            let expected = case.expected;
+            assert_eq!(
+                serde_json::json!(frame.side),
+                expected["side"],
+                "{}",
+                case.name
+            );
+            for (key, value) in [("x", frame.x), ("y", frame.y)] {
+                assert!(
+                    (value - expected[key].as_f64().unwrap()).abs() < 0.001,
+                    "{} {key}: {value}",
+                    case.name
+                );
+            }
+        }
+    }
 
     #[test]
     fn fullscreen_policy() {

@@ -23,7 +23,6 @@ fn default_true() -> bool {
 }
 
 /// `shell` is a catalog id. `characters` maps a bot's display name to a pool key.
-/// `notifications` is the native attention alert. It starts on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalSettings {
     #[serde(default = "default_shell")]
@@ -32,6 +31,8 @@ pub struct LocalSettings {
     pub characters: BTreeMap<String, String>,
     #[serde(default = "default_true")]
     pub notifications: bool,
+    #[serde(default = "default_true")]
+    pub alert_sound: bool,
 }
 
 impl Default for LocalSettings {
@@ -40,6 +41,7 @@ impl Default for LocalSettings {
             shell: default_shell(),
             characters: BTreeMap::new(),
             notifications: true,
+            alert_sound: true,
         }
     }
 }
@@ -107,6 +109,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn alert_sound_defaults_on_for_existing_settings() {
+        assert!(LocalSettings::default().alert_sound);
+        assert!(parse("{}").alert_sound);
+        let old = parse(r#"{"notifications":false}"#);
+        assert!(!old.notifications);
+        assert!(old.alert_sound);
+        let muted = parse(r#"{"alert_sound":false}"#);
+        assert!(muted.notifications);
+        assert!(!muted.alert_sound);
+    }
+
+    #[test]
     fn settings_roundtrip() {
         let dir = std::env::temp_dir().join(format!("codex-live-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -137,6 +151,7 @@ mod tests {
         assert_eq!(settings.shell, "lemon-pop");
         assert!(settings.characters.is_empty());
         settings.characters.insert("web-app".into(), "pip".into());
+        settings.alert_sound = false;
         save_path(&path, &settings).unwrap();
         assert_eq!(load_path(&path), settings);
         let _ = std::fs::remove_dir_all(&dir);

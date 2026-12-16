@@ -128,14 +128,6 @@ fn set_appearance(
 }
 
 #[tauri::command]
-fn attend(app: AppHandle) -> Result<(), String> {
-    let window = app.get_webview_window("main").ok_or("no main window")?;
-    window
-        .request_user_attention(Some(tauri::UserAttentionType::Informational))
-        .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
 fn alert_snapshot(state: State<AppState>) -> Option<serde_json::Value> {
     state.alert.lock().unwrap().clone()
 }
@@ -147,11 +139,57 @@ fn show_alert(
     payload: serde_json::Value,
 ) -> Result<(), String> {
     let main = app.get_webview_window("main").ok_or("no main window")?;
+    if !payload.is_object() {
+        return Err("expected an alert object".into());
+    }
     let popup = desktop::alert_window(&main)?;
-    *state.alert.lock().unwrap() = Some(payload.clone());
-    app.emit_to("alert", "alert-update", payload)
-        .map_err(|e| e.to_string())?;
+    let frame = desktop::position_alert(&main, &popup, payload["side"].is_string())?;
+    update_alert(&app, &state, Some(payload), frame)?;
     desktop::show_window(&popup)
+}
+
+fn update_alert(
+    app: &AppHandle,
+    state: &AppState,
+    new: Option<serde_json::Value>,
+    frame: window::AlertFrame,
+) -> Result<(), String> {
+    let side = serde_json::json!(frame.side);
+    let mut alert = state.alert.lock().unwrap();
+    if let Some(payload) = new {
+        *alert = Some(payload);
+    } else if alert.as_ref().is_some_and(|a| a["side"] == side) {
+        return Ok(());
+    }
+    let Some(payload) = alert.as_mut() else {
+        return Ok(());
+    };
+    payload["side"] = side;
+    let payload = payload.clone();
+    drop(alert);
+    app.emit_to("alert", "alert-update", payload)
+        .map_err(|e| e.to_string())
+}
+
+fn follow_alert(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if state.alert.lock().unwrap().is_none() {
+        return;
+    }
+    let (Some(main), Some(popup)) = (
+        app.get_webview_window("main"),
+        app.get_webview_window("alert"),
+    ) else {
+        return;
+    };
+    let attached = state.chrome.lock().unwrap().placement == Placement::Collapsed;
+    if !attached && main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false) {
+        let _ = hide_alert(app.clone(), state);
+        return;
+    }
+    if let Ok(frame) = desktop::position_alert(&main, &popup, attached) {
+        let _ = update_alert(app, &state, None, frame);
+    }
 }
 
 #[tauri::command]
@@ -200,17 +238,6 @@ fn open_alert_session(
 }
 
 #[tauri::command]
-fn notify(app: AppHandle, title: String, body: String) -> Result<(), String> {
-    use tauri_plugin_notification::NotificationExt;
-    app.notification()
-        .builder()
-        .title(title)
-        .body(body)
-        .show()
-        .map_err(|err| err.to_string())
-}
-
-#[tauri::command]
 fn window_state(state: State<AppState>) -> WindowSnapshot {
     state.chrome.lock().unwrap().snapshot()
 }
@@ -237,7 +264,9 @@ fn sync_window(app: &AppHandle, snapshot: &WindowSnapshot) -> Result<(), String>
     };
     let chrome = app.state::<AppState>().chrome.lock().unwrap().clone();
     desktop::apply_native_resize(&window, &chrome)?;
-    desktop::resize(&window, snapshot_frame(snapshot))
+    desktop::resize(&window, snapshot_frame(snapshot))?;
+    follow_alert(app);
+    Ok(())
 }
 
 fn snapshot_frame(snapshot: &WindowSnapshot) -> window::Frame {
@@ -391,6 +420,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             } else {
                 let _ = desktop::show_window(&window);
             }
+            follow_alert(app);
         })
         .build(app)?;
     Ok(())
@@ -456,7 +486,6 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updater::Updates::default())
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -479,8 +508,6 @@ pub fn run() {
             quit,
             get_settings,
             set_appearance,
-            notify,
-            attend,
             alert_snapshot,
             show_alert,
             hide_alert,
@@ -570,7 +597,9 @@ pub fn run() {
                     let chrome = state.chrome.lock().unwrap().clone();
                     let _ = window::save(window.app_handle(), &chrome);
                 }
+                follow_alert(window.app_handle());
             }
+            WindowEvent::ScaleFactorChanged { .. } => follow_alert(window.app_handle()),
             WindowEvent::Resized(size) => {
                 let factor = window.scale_factor().unwrap_or(1.0);
                 let logical_w = size.width as f64 / factor;
@@ -585,6 +614,7 @@ pub fn run() {
                     let _ = window::save(window.app_handle(), &chrome);
                     let _ = window.emit("chrome", chrome.snapshot());
                 }
+                follow_alert(window.app_handle());
                 let Some(frame) = snap else {
                     return;
                 };

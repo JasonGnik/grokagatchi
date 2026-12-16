@@ -1,7 +1,6 @@
 // Three shells around one LCD. A shell is an id, an SVG body, and color tokens.
 // Lemon Pop is the default. The window is the shell's shape: 400×500.
-// The charm window is 84×100 so the count and the alert sit inside it.
-// The charm drawing itself stays 72×92.
+// The 84×100 charm window contains a 72×92 drawing and its count.
 import { ALERT, type AlertEvent } from "./alerts";
 import { PAGE_ORDER } from "./machine";
 import { character, visualOf } from "./states";
@@ -22,6 +21,7 @@ export interface LocalSettings {
   shell: string;
   characters: Record<string, string>;
   notifications: boolean;
+  alert_sound: boolean;
 }
 
 export const DEFAULT_SHELL_ID = "lemon-pop";
@@ -256,7 +256,7 @@ function charmSvg(skin: Skin): string {
   );
 }
 
-function paintTokens(skin: Skin) {
+export function paintTokens(skin: Skin) {
   const root = document.documentElement;
   root.style.setProperty("--shell-body", skin.grad[1]);
   root.style.setProperty("--shell-stroke", skin.rim);
@@ -286,15 +286,15 @@ function charmPips(lit: number) {
   return Array.from({ length: 8 }, (_, i) => `<i class="${i < lit ? "on" : ""}"></i>`).join("");
 }
 
-export function reactionFace(key: string, kind: AlertEvent["kind"]) {
+function reactionFace(key: string, kind: AlertEvent["kind"]) {
   return spriteSvg(spriteByKey(key)!, 18, ALERT[kind].face);
 }
 
-export function charmArt(shell: string, face = "", count = 0) {
+function charmArt(shell: string) {
   return `<svg class="charm-egg" viewBox="0 0 72 92" aria-hidden="true">${charmSvg(resolveShell(shell))}</svg>
-        <span class="charm-face">${face}</span>
+        <span class="charm-face"></span>
         <span class="c-pel">${charmPips(0)}</span>
-        <span class="charm-badge c-n" data-badge>${count}</span>
+        <span class="charm-badge c-n" data-badge>0</span>
         <span class="charm-ask"></span>`;
 }
 
@@ -312,6 +312,7 @@ export function installShell(device: HTMLElement, id: string = DEFAULT_SHELL_ID)
         <svg class="egg" viewBox="0 0 400 500" aria-hidden="true"></svg>
         <div class="lcd" data-region="lcd" data-tauri-drag-region="false"><main id="app" class="screen"></main><i class="scan"></i></div>
         <div class="slot"></div>
+        <div id="inline-alert" data-tauri-drag-region="false"></div>
         <div class="sohint">double-click to return</div>
       </div>`,
     );

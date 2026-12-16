@@ -2,6 +2,7 @@
 // Drive Codex Live the way a person does: start a server, request the feed, render the popup.
 // One instance at a time. `node verify.mjs run` covers every feature-map id.
 
+import { alertFrame } from "./alert-placement.mjs";
 import { sweep } from "./lcd.mjs";
 import { formatCount } from "../../../app/src/count.mjs";
 import { spawn, spawnSync } from "node:child_process";
@@ -688,7 +689,7 @@ function map() {
 }
 
 async function drive(feature) {
-  const checks = CHECKS.filter((check) => check.feature === feature);
+  const checks = CHECKS.filter(check => feature === "alerts-attached" ? check.id === feature : check.feature === feature);
   if (!checks.length) throw new Error(`unknown feature ${feature}`);
   const instance = readInstance();
   if (!instance) throw new Error("no instance. Run launch first.");
@@ -1352,7 +1353,7 @@ async function acknowledgeCast(page) {
 
 async function alertPage({ page, instance }) {
   const panel = await page.context().browser().newPage({
-    deviceScaleFactor: 2, viewport: { width: 320, height: 112 },
+    deviceScaleFactor: 2, viewport: { width: 180, height: 54 },
   });
   const snapshot = panel.waitForResponse(res => res.request().method() === "POST" && res.url().endsWith("/invoke/alert_snapshot"));
   await panel.goto(new URL("/index.html?panel=alert", instance.popupUrl).href);
@@ -1360,39 +1361,92 @@ async function alertPage({ page, instance }) {
   return panel;
 }
 
+const alertShots = path.join(REPO, "artifacts", "attached2");
+
+function watchAlertCommands(page) {
+  const attempts = [];
+  page.on("request", request => {
+    if (/\/invoke\/(notify|attend)$/.test(request.url())) attempts.push(request.url());
+  });
+  return () => {
+    if (attempts.length) throw new Error("native alert attempted " + attempts.join(", "));
+  };
+}
+
+async function checkBubble(page) {
+  await page.locator("#inline-alert .alert-tail").waitFor();
+  await page.evaluate(() => {
+    const popup = document.querySelector(".alert-popup");
+    const box = popup.getBoundingClientRect();
+    const shell = document.querySelector("#shell").getBoundingClientRect();
+    if (box.left < 0 || box.top < 0 || box.right > Math.min(innerWidth, shell.right)
+      || box.bottom > Math.min(innerHeight, shell.bottom) || box.width > shell.width * .501) {
+      throw new Error("bubble outside window or too large");
+    }
+    if (popup.querySelector(".charm, .charm-egg, [data-badge], .spr")) throw new Error("extra art");
+    for (const el of document.querySelectorAll(".lcd, .brand, [data-act=collapse]")) {
+      const other = el.getBoundingClientRect();
+      if (box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top) {
+        throw new Error("bubble covers " + el.outerHTML.slice(0, 70));
+      }
+    }
+    const egg = document.querySelector(".egg .body");
+    if (egg) {
+      const tail = popup.querySelector(".alert-tail").getBoundingClientRect();
+      const tip = new DOMPoint(tail.left + tail.width / 18, tail.bottom);
+      if (!egg.isPointInFill(tip.matrixTransform(egg.getScreenCTM().inverse()))) throw new Error("tail misses shoulder");
+    }
+  });
+}
+
+async function alertShot(page, name) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.mouse.move(0, 0);
+  await page.screenshot({ path: path.join(alertShots, name + ".png"), omitBackground: true, animations: "disabled" });
+}
+
 async function checkAlerts(ctx) {
   const { page, instance, evidence } = ctx;
   const web = page.locator('[data-bot="Web App"]');
-  const notes = async () => (await getJson(instance.bridgeUrl + "/health")).body.notes;
-  const shots = path.join(REPO, "artifacts", "alert-popup");
-  fs.mkdirSync(shots, { recursive: true });
+  const noNative = watchAlertCommands(page);
+  const commands = fs.readFileSync(path.join(REPO, "app/src-tauri/src/lib.rs"), "utf8");
+  if (/\bfn\s+(notify|attend)\b|request_user_attention|tauri_plugin_notification/.test(commands)) {
+    throw new Error("native alert command still present");
+  }
+  fs.mkdirSync(alertShots, { recursive: true });
+  for (const cmd of ["notify", "attend"]) {
+    const result = await fetch(instance.bridgeUrl + "/invoke/" + cmd, { method: "POST", body: "{}" });
+    if (result.status !== 404) throw new Error(cmd + " still registered");
+  }
+  await page.setViewportSize({ width: 400, height: 500 });
   return withDemoCast(ctx, async agents => {
     if (!agents.some(a => !a.parent_id && a.state === "done")) throw new Error("missing baseline finish");
-    const before = (await notes()).length;
     const fits = (await windowHealth(instance)).fits.length;
     await page.reload();
     await waitFor("initial layout", async () => (await windowHealth(instance)).fits.length > fits);
     await web.getByText(/3 sub/).waitFor();
     const panel = await alertPage(ctx);
-    const popup = panel.locator(".alert-popup");
-    const dismiss = panel.locator(".alert-dismiss");
-    const hidden = () => popup.waitFor({ state: "detached" });
-    const shot = async (kind, line, name = kind) => {
-      await popup.locator(".alert-label." + kind).waitFor();
-      if (await popup.locator(".alert-line").innerText() !== line) throw new Error("wrong outcome for " + kind);
-      if (await page.locator(".alert-banner, .alert-popup").count()) throw new Error("main takeover");
-      await panel.evaluate(() => document.fonts.ready);
-      await panel.mouse.move(0, 0);
-      await panel.screenshot({ path: path.join(shots, name + ".png"), omitBackground: true });
+    const noPanelNative = watchAlertCommands(panel);
+    const popup = page.locator(".alert-popup");
+    const dismiss = page.locator(".alert-dismiss");
+    const separate = panel.locator(".alert-popup");
+    const hidden = () => Promise.all([popup, separate].map(el => el.waitFor({ state: "detached" })));
+    const shot = async (kind, line, name = kind, collapsed = false) => {
+      const bubble = collapsed ? separate : popup;
+      await bubble.locator(".alert-label." + kind).waitFor();
+      if (await bubble.locator(".alert-line").innerText() !== line) throw new Error("wrong outcome for " + kind);
+      if (await (collapsed ? popup : separate).count() || await page.locator(".alert-banner").count()) throw new Error("duplicate popup");
+      if (!collapsed) await checkBubble(page);
+      await alertShot(collapsed ? panel : page, name);
     };
-    if (await popup.count() || await page.locator("#charm.ping").count()) throw new Error("baseline popup");
+    if (await popup.count() || await separate.count() || await page.locator("#charm.ping").count()) throw new Error("baseline popup");
     await castAlert(instance, "done", true);
     await web.getByText(/2 sub/).waitFor();
-    if (await popup.count() || await page.locator("#charm.ping").count()) throw new Error("subagent popup");
+    if (await popup.count() || await separate.count() || await page.locator("#charm.ping").count()) throw new Error("subagent popup");
     await castAlert(instance, "done");
     await shot("finished", "Added digest filters");
     const text = (await popup.locator(".alert-name, .alert-label").allInnerTexts()).join(" · ");
-    if (text !== "WEB APP · FINISHED" || (await popup.innerText()).includes("more") || await popup.count() !== 1) {
+    if (text !== "WEB APP · FINISHED" || /\+\d/.test(await popup.innerText()) || await popup.count() !== 1) {
       throw new Error("unexpected popup " + text);
     }
     const single = await popup.locator(".alert-line").evaluate(el => {
@@ -1400,19 +1454,13 @@ async function checkAlerts(ctx) {
       return style.whiteSpace === "nowrap" && style.textOverflow === "ellipsis" && style.overflow === "hidden";
     });
     if (!single) throw new Error("outcome can wrap or overflow");
-    await waitFor("native finish", async () => (await notes()).length > before);
-    const sent = (await notes()).slice(before);
-    if (sent.length !== 1 || sent[0].title !== "Grokagatchi" || sent[0].body !== "Web App finished") {
-      throw new Error("unexpected native alerts " + JSON.stringify(sent));
-    }
+    noNative();
     await capture(page, evidence, "alerts");
     await fs.promises.writeFile(path.join(evidence, "alerts-popup.txt"), await popup.innerText() + "\n");
-    await panel.reload();
-    await popup.locator(".alert-label.finished").waitFor();
-    await panel.emulateMedia({ reducedMotion: "reduce" });
+    await page.emulateMedia({ reducedMotion: "reduce" });
     const still = await popup.evaluate(el => el.getAnimations({ subtree: true }).length === 0);
     if (!still || !await popup.isVisible()) throw new Error("reduced motion popup");
-    await panel.emulateMedia({ reducedMotion: "no-preference" });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await popup.click();
     await page.locator('.agent[data-agent="demo-web"]').waitFor();
     await hidden();
@@ -1422,7 +1470,9 @@ async function checkAlerts(ctx) {
     await page.locator("[data-act=collapse]").first().click();
     await page.locator("#charm").waitFor();
     await castAlert(instance, "stopped");
-    await shot("stopped", "Stopped the preview build");
+    await shot("stopped", "Stopped the preview build", "stopped", true);
+    await panel.reload();
+    await separate.locator(".alert-label.stopped").waitFor();
     const charm = page.locator("body.paused #charm.ping");
     await charm.waitFor();
     const running = await charm.evaluate(el => [getComputedStyle(el, "::before"), getComputedStyle(el.querySelector(".charm-egg"))]
@@ -1431,45 +1481,167 @@ async function checkAlerts(ctx) {
     await charm.screenshot({ path: path.join(evidence, "alerts-charm.png") });
     await charm.click();
     await popup.filter({ hasText: "Stopped" }).waitFor();
+    await separate.waitFor({ state: "detached" });
     await page.locator(".hit[data-act=home]").click();
     await hidden();
     await reachMain(page);
     await castAlert(instance, "working");
     await web.waitFor();
     await castAlert(instance, "idle");
-    await shot("waiting", "Waiting for feedback");
-    await dismiss.click();
-    await hidden();
+    await web.waitFor({ state: "hidden" });
+    if (await popup.count() || await page.locator("#charm.ping").count() || await separate.count()) {
+      throw new Error("idle turn raised an alert");
+    }
     await castAlert(instance, "error");
     await shot("error", "Preview build failed");
     await castAlert(instance, "needs_you");
-    await popup.getByText("+1 more").waitFor();
+    await popup.getByText("+1").waitFor();
     await shot("needs_you", "Review the new filters", "queued");
     await dismiss.click();
     await popup.locator(".alert-label.error").waitFor();
     if (await popup.locator(".alert-line").innerText() !== "Preview build failed") throw new Error("queued outcome changed");
-    if ((await popup.innerText()).includes("more")) throw new Error("stale pending count");
+    if (/\+\d/.test(await popup.innerText())) throw new Error("stale pending count");
     await dismiss.click();
     await hidden();
     await page.locator("[data-act=collapse]").first().click();
     await page.locator("#charm").waitFor();
     await castAlert(instance, "working");
     await castAlert(instance, "needs_you");
-    await shot("needs_you", "Review the new filters");
-    await popup.click();
+    await shot("needs_you", "Review the new filters", "needs_you", true);
+    await separate.locator(".alert-open").click();
     await page.locator('.agent[data-agent="demo-web"]').waitFor();
     await hidden();
     await page.locator(".hit[data-act=home]").click();
     await openSettings(page);
+    const toggle = page.locator("[data-act=alerts]");
+    const sound = page.locator("[data-act=sound]");
+    await toggle.filter({ hasText: "Alerts ON" }).waitFor();
+    await sound.filter({ hasText: "Sound ON" }).waitFor();
+    await assertGeometry(page);
+    await alertShot(page, "settings-sound-on");
+    await sound.click();
+    await waitFor("muted", async () => (await savedSettings(instance)).alert_sound === false);
+    await sound.filter({ hasText: "Sound OFF" }).waitFor();
+    await assertGeometry(page);
+    await alertShot(page, "settings-sound-off");
     await castAlert(instance, "error");
     await popup.locator(".alert-label.error").waitFor();
-    const toggle = page.locator("[data-act=notify]");
     await toggle.click();
     await hidden();
+    if (!await sound.isDisabled()) throw new Error("sound still enabled");
+    await alertShot(page, "settings-alerts-off");
+    await assertGeometry(page);
     await toggle.click();
     if (await page.locator("#charm.ping").count()) throw new Error("disabled queue replayed");
+    await sound.click();
+    await waitFor("unmuted", async () => (await savedSettings(instance)).alert_sound);
+    noNative();
+    noPanelNative();
     await panel.close();
     return text + ", opened demo-web, stopped charm expanded, queue dismissed";
+  });
+}
+
+async function checkAttached(ctx) {
+  const { page, instance } = ctx;
+  fs.mkdirSync(alertShots, { recursive: true });
+  const cases = JSON.parse(fs.readFileSync(path.join(REPO, "app/src/alert-placement.cases.json"), "utf8"));
+  await openSettings(page);
+  const skins = await page.locator("[data-shell-pick]").evaluateAll(tiles => tiles.map(tile => tile.dataset.shellPick));
+  if (!skins.length) throw new Error("missing skin choices");
+  const saved = await savedSettings(instance);
+  const panel = page.frameLocator("#panel");
+  const snapshot = () => postInvoke(instance, "alert_snapshot");
+  return withDemoCast(ctx, async () => {
+    try {
+      for (const shell of skins) {
+        await castAlert(instance, "working");
+        await postInvoke(instance, "set_placement", { placement: "expanded" });
+        await postInvoke(instance, "set_appearance", { shell, notifications: true });
+        await page.setViewportSize({ width: 400, height: 500 });
+        await resetWindow(ctx);
+        await page.locator(`#shell[data-shell="${shell}"] [data-bot="Web App"] .st-working`).first().waitFor();
+        await castAlert(instance, "error");
+        await page.locator(".alert-label.error").waitFor();
+        await castAlert(instance, "needs_you");
+        await page.locator(".alert-label.needs_you").waitFor();
+        await page.locator(".alert-popup").getByText("+1").waitFor();
+        if (await snapshot()) throw new Error("expanded window alert");
+        await checkBubble(page);
+        await assertGeometry(page);
+        await alertShot(page, shell + "-expanded");
+        await page.evaluate(() => {
+          document.documentElement.style.setProperty("--ui-scale", "1.5");
+        });
+        await page.setViewportSize({ width: 600, height: 750 });
+        await checkBubble(page);
+        await page.evaluate(() => document.documentElement.style.setProperty("--ui-scale", "1"));
+        if (shell === "lemon-pop") {
+          await page.setViewportSize({ width: 553, height: 623 });
+          await page.locator(".lcd").dblclick({ position: { x: 8, y: 6 } });
+          await page.locator('body[data-surface="screen"]').waitFor();
+          await checkBubble(page);
+          await assertGeometry(page);
+          await alertShot(page, "screen-only");
+          await page.locator(".lcd").dblclick({ position: { x: 8, y: 6 } });
+          await page.locator('body[data-surface="shell"]').waitFor();
+          await checkBubble(page);
+        }
+        await page.locator("[data-act=collapse]").first().click();
+        await page.locator("#charm.ping").waitFor();
+        await waitFor("attached request", async () => (await snapshot())?.kind === "needs_you");
+        const alert = await snapshot();
+        if (alert.count !== 2 || alert.shell !== shell || !alert.side) throw new Error("wrong alert queue or shell");
+        await page.evaluate(() => {
+          const panel = document.createElement("iframe");
+          panel.id = "panel";
+          panel.src = "/index.html?panel=alert";
+          panel.style.cssText = "position:absolute;border:none;width:180px;height:54px";
+          document.body.append(panel);
+        });
+        await panel.locator(".alert-label.needs_you").waitFor();
+        for (const name of ["charm", "left", "hidden"]) {
+          const sample = cases.find(c => c.name === name);
+          const { area, main } = sample;
+          const { x, y, side } = alertFrame(sample);
+          await page.setViewportSize({ width: area.width, height: area.height });
+          await page.evaluate(({ main, x, y }) => {
+            document.querySelector("#device").style.cssText = main
+              ? `position:absolute;left:${main.x}px;top:${main.y}px` : "display:none";
+            Object.assign(document.querySelector("#panel").style, { left: x + "px", top: y + "px" });
+          }, { main, x, y });
+          if (side) {
+            await postInvoke(instance, "show_alert", { payload: { ...alert, side } });
+          } else {
+            await page.evaluate(() => {
+              Object.defineProperty(document, "hidden", { configurable: true, value: true });
+              document.dispatchEvent(new Event("visibilitychange"));
+            });
+            await waitFor("hidden fallback", async () => (await snapshot())?.side === null);
+          }
+          await panel.locator(side ? `[data-side="${side}"]` : ".alert-popup:not([data-side])").waitFor();
+          await panel.getByText("+1").waitFor();
+          await panel.locator(".alert-popup").evaluate(el => el.ownerDocument.fonts.ready);
+          if (await panel.locator(".charm-egg, [data-badge], .spr").count()) throw new Error("extra charm art");
+          if (side) {
+            const tail = await panel.locator(".alert-tail").boundingBox();
+            const touches = await page.evaluate(({ tail, side }) => {
+              const egg = document.querySelector("#charm .charm-egg path");
+              const tip = new DOMPoint(side === "right" ? tail.x + 1 : tail.x + tail.width - 1, tail.y + tail.height);
+              return egg.isPointInFill(tip.matrixTransform(egg.getScreenCTM().inverse()));
+            }, { tail, side });
+            if (!touches) throw new Error(`${shell} ${name} tail missed outline`);
+          } else if (await panel.locator(".alert-tail").count()) throw new Error("detached tail");
+          await alertShot(page, shell + "-" + name);
+        }
+      }
+      return skins.join(", ") + " expanded, charm, left and hidden";
+    } finally {
+      await postInvoke(instance, "set_appearance", { settings: saved });
+      await postInvoke(instance, "set_placement", { placement: "expanded" });
+      await page.setViewportSize({ width: 480, height: 900 });
+      await resetWindow(ctx);
+    }
   });
 }
 
@@ -2681,7 +2853,7 @@ async function checkDeviceStuck(ctx) {
 async function checkDeviceAlerts(ctx) {
   await ctx.page.reload({ waitUntil: "domcontentloaded" });
   await ctx.page.locator("#app .alert[aria-label='Needs you']").first().waitFor({ timeout: 15000 });
-  const before = (await getJson(`${ctx.instance.bridgeUrl}/health`)).body.notes ?? [];
+  const noNative = watchAlertCommands(ctx.page);
   await ctx.page.locator(".hit[data-act=page]").click();
   await ctx.page.locator(".hit[data-act=home]").click();
   if (!(await ctx.page.locator("#app .alert[aria-label='Needs you']").count())) {
@@ -2691,19 +2863,15 @@ async function checkDeviceAlerts(ctx) {
   await ctx.page.reload({ waitUntil: "domcontentloaded" });
   await ctx.page.locator("#app .alert[aria-label='Needs you']").first().waitFor({ timeout: 15000 });
   await waitFor("reloaded layout", async () => (await windowHealth(ctx.instance)).fits.length > fits);
-  const readNotes = async () => (await getJson(ctx.instance.bridgeUrl + "/health")).body.notes;
-  if ((await readNotes()).length !== before.length) throw new Error("reload replayed notifications");
+  if (await ctx.page.locator(".alert-popup, #charm.ping").count()) throw new Error("reload replayed alerts");
   return withDemoCast(ctx, async () => {
     await castAlert(ctx.instance, "needs_you");
-    const panel = await alertPage(ctx);
-    await panel.locator(".alert-label.needs_you").waitFor();
-    await waitFor("native request", async () => (await readNotes()).length > before.length);
-    const notes = (await readNotes()).slice(before.length);
-    if (notes.length !== 1 || notes[0].body !== "Web App needs you") throw new Error(JSON.stringify(notes));
+    await ctx.page.locator(".alert-label.needs_you").waitFor();
+    if (await ctx.page.locator(".alert-name").innerText() !== "WEB APP") throw new Error("wrong bot");
     await acknowledgeCast(ctx.page);
-    await panel.locator(".alert-popup").waitFor({ state: "detached" });
-    await panel.close();
-    return "silent reload, one new needs-you notification";
+    await ctx.page.locator(".alert-popup").waitFor({ state: "detached" });
+    noNative();
+    return "silent reload, one new needs-you bubble";
   });
 }
 
@@ -4658,6 +4826,7 @@ const mockGeometry = (instance) => instance.serverKind === "mock" && (instance.s
 
 const CHECKS = [
   { feature: "alerts", id: "alerts-session", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkAlerts },
+  { feature: "alerts", id: "alerts-attached", when: "--server mock --sample demo", applies: demo, browser: "reduced", run: checkAttached },
   { feature: "glance", id: "glance-home", when: "--server mock --sample demo", applies: demo, browser: "page", run: ctx => checkGlance(ctx, "home") },
   { feature: "glance", id: "glance-tree", when: "--server mock --sample demo", applies: demo, browser: "page", run: ctx => checkGlance(ctx, "tree") },
   { feature: "glance", id: "glance-detail", when: "--server mock --sample demo", applies: demo, browser: "page", run: ctx => checkGlance(ctx, "detail") },
