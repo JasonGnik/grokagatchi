@@ -221,3 +221,45 @@ test("incomplete and estimated splits cannot create a subagent total", () => {
     assert.equal(ui.body().match(/child-tokens/g).length, 1);
   }
 });
+
+test("cached bots sleep through Home, drill-in, detail and logs without changing navigation", () => {
+  const summary = { agents: [root, { ...root, id: "helper", parent_id: root.id }] };
+  const live = { status: "live", summary };
+  const cached = { status: "connecting", reconnecting: true, summary, error: "refused" };
+  const input = { now, device: device(), appearance: { characters: {} } };
+  const html = snap => Object.values(deviceView(snap, input).sections).join("");
+  const ids = deviceView(live, input).gridIds;
+  assert.deepEqual(ids, ["root"]);
+  assert.deepEqual(deviceView(cached, input).gridIds, ids);
+  for (const marker of [/data-bot="Test"/, /class="branches"/, /data-agent="root"/, /class="lg-h"/]) {
+    const sleeping = html(cached);
+    assert.match(sleeping, marker);
+    assert.match(sleeping, /zzz resting…/);
+    assert.doesNotMatch(sleeping, /Can't reach|refused|OFFLINE|CONNECTING|reconnecting…/);
+    const faces = sleeping.match(/spr st-\w+/g);
+    assert.ok(faces?.length && faces.every(face => face === "spr st-done"));
+    assert.match(html(live), /spr st-(working|thinking)/);
+    assert.doesNotMatch(html(live), /zzz resting/);
+    input.device = applyControl(input.device, "open", controlContext(cached, input)).device;
+  }
+});
+
+test("resting screen keeps connection details off the LCD and offers all three actions", async () => {
+  const { offlineView } = await vite.ssrLoadModule("/src/view.ts");
+  const { head, body } = offlineView({ status: "offline", server: "https://secret", error: "ECONNREFUSED" });
+  assert.match(head, />RESTING</);
+  assert.match(body, /spr st-done/);
+  assert.match(body, /class="t1">Bots are resting</);
+  assert.ok(body.includes("Can't reach your server. Is Tailscale on? Your bot's computer may be asleep. Retrying…"));
+  assert.doesNotMatch(head + body, /secret|https?:|ECONNREFUSED|OFFLINE|st-error/);
+  for (const action of ['data-act="retry"', 'data-nav="settings"', 'data-act="advanced"']) assert.ok(body.includes(action));
+});
+
+test("local transport errors are confined to the Advanced test result", async () => {
+  const { offlineView, advancedHtml } = await vite.ssrLoadModule("/src/view.ts");
+  const error = "ECONNREFUSED http://127.0.0.1";
+  const { body } = offlineView({ status: "offline", links: [{ error }], error }, false, true);
+  assert.match(body, /Local server offline/);
+  assert.doesNotMatch(body, /ECONNREFUSED|127\.0\.0\.1|Tailscale/);
+  assert.ok(advancedHtml("", "", "", false, error).includes(error));
+});

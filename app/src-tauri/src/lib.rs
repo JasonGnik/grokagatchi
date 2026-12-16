@@ -78,7 +78,7 @@ fn save_connection(
     Ok(config)
 }
 
-/// One try of the pasted URL. Returns within 9s: `Connected`, `HTTP <status>`, or a plain miss.
+/// One try of the pasted URL. Returns within 9s: `Connected`, `HTTP <status>`, or the connection diagnostic.
 /// The address itself stays out of the sentence.
 #[tauri::command]
 async fn test_server(url: String) -> Result<String, String> {

@@ -400,7 +400,7 @@ function assertNoInstance() {
   fs.rmSync(INSTANCE_PATH, { force: true });
 }
 
-async function launch({ server, sample, runId, evidence, fixture }) {
+async function launch({ server, sample, runId, evidence, fixture, graceMs }) {
   const allowed = { mock: ["demo", "down", "merged"], binary: ["fixtures", "fixtures-live", "stale", "mixed", "cloud"] };
   if (!allowed[server]?.includes(sample) && !(server === "mock" && fixture)) {
     throw new Error(`--server ${server} does not run --sample ${sample}`);
@@ -548,7 +548,7 @@ async function launch({ server, sample, runId, evidence, fixture }) {
     const bridgePid = spawnDetached(
       process.execPath,
       bridgeArgs,
-      { cwd: SKILL, env: process.env, logPath: path.join(scratch, "bridge.log") },
+      { cwd: SKILL, env: graceMs ? { ...process.env, GG_FEED_GRACE_MS: String(graceMs) } : process.env, logPath: path.join(scratch, "bridge.log") },
     );
     spawned.push(bridgePid);
     await waitFor("bridge", async () => {
@@ -752,7 +752,7 @@ async function runAll() {
     ["binary", "stale", ["active"]],
     ["binary", "mixed", ["providers"]],
     ["binary", "cloud", ["cloud"]],
-    ["mock", "demo", ["alerts", "feed", "playground", "glance", "drill-in", "settings", "motion", "active", "widget", "device", "geometry"]],
+    ["mock", "demo", ["drop", "alerts", "feed", "playground", "glance", "drill-in", "settings", "motion", "active", "widget", "device", "geometry"]],
     ["mock", "fixture-messy-real-2026-12-06", ["geometry"], "fixtures/messy-real-2026-12-06.json"],
     ["mock", "merged", ["servers"]],
     ["mock", "down", ["offline"]],
@@ -761,7 +761,7 @@ async function runAll() {
     const evidence = path.join(root, sample);
     try {
       await cleanup();
-      await launch({ server, sample, runId, evidence, fixture });
+      await launch({ server, sample, runId, evidence, fixture, graceMs: features.includes("drop") ? 8000 : undefined });
       await doctor();
       for (const feature of features) {
         const result = await drive(feature);
@@ -1661,7 +1661,7 @@ async function checkDrillTokens(ctx) {
   return `${head}; cache stays in its own clause`;
 }
 
-async function checkOffline(ctx) {
+async function assertResting(ctx) {
   const hint = "Is Tailscale on? Your bot's computer may be asleep. Retrying…";
   await ctx.page.locator(".vemp", { hasText: "Can't reach your server" }).waitFor({ timeout: 15000 });
   const lcd = await ctx.page.locator(".lcd").innerText();
@@ -1670,7 +1670,19 @@ async function checkOffline(ctx) {
   if (lcd.includes(host) || lcd.includes(ctx.instance.serverUrl) || /https?:/i.test(lcd)) throw new Error("the server URL is on the LCD");
   if (lcd.includes("HTTP 503") || lcd.toLowerCase().includes("timed out")) throw new Error(lcd);
   await ctx.page.locator('button[data-act="retry"]').waitFor();
-  if (!(await ctx.page.locator(".vemp .spr.st-error").count())) throw new Error("offline sprite is not the error state");
+  await ctx.page.locator('.vemp [data-nav="settings"]').waitFor();
+  await ctx.page.locator('.vemp [data-act="advanced"]').waitFor();
+  if ((await ctx.page.locator(".v-t").innerText()) !== "RESTING" ||
+      (await ctx.page.locator(".vemp .t1").innerText()) !== "Bots are resting" ||
+      !(await ctx.page.locator(".vemp .spr.st-done").count()) ||
+      /OFFLINE|CONNECTING|ECONNREFUSED|fetch failed|socket hang up/i.test(lcd)) throw new Error(lcd);
+  const raw = (await getJson(`${ctx.instance.bridgeUrl}/health`)).body.error;
+  if (raw && lcd.includes(raw)) throw new Error("raw feed error on LCD");
+}
+
+async function checkOffline(ctx) {
+  await assertResting(ctx);
+  const host = new URL(ctx.instance.serverUrl).host;
   await ctx.page.locator(".adv", { hasText: "Advanced" }).click();
   await ctx.page.locator("#advanced #servers").waitFor();
   if (await ctx.page.locator("#advanced [data-k=test]").count()) throw new Error("raw error is showing before Test");
@@ -1688,7 +1700,7 @@ async function checkOffline(ctx) {
   return "plain offline copy; HTTP 503 only in the Test result";
 }
 
-async function replaceDownServer(instance) {
+async function stopMock(instance) {
   await killPid(instance.pids.server);
   await waitFor("port to close", async () => {
     try {
@@ -1698,6 +1710,9 @@ async function replaceDownServer(instance) {
       return true;
     }
   }, 5000);
+}
+
+async function startDemo(instance) {
   const port = new URL(instance.serverUrl).port;
   instance.pids.server = spawnDetached(
     process.execPath,
@@ -1708,6 +1723,65 @@ async function replaceDownServer(instance) {
   await waitFor("replacement /health", async () => (await fetch(`${instance.serverUrl}/health`)).ok);
 }
 
+async function checkDrop(ctx) {
+  const { page, instance, evidence } = ctx;
+  const health = async () => (await getJson(`${instance.bridgeUrl}/health`)).body;
+  const { graceMs, status } = await health();
+  if (status !== "live") throw new Error("start with a live demo");
+  const awake = page.locator('.vtl[data-id="demo-web"] .spr:not(.st-done)');
+  await awake.waitFor({ timeout: 5000 });
+  const tiles = () => page.locator(".vtl").evaluateAll(nodes => nodes.map(node => node.dataset.id));
+  const before = await tiles();
+  await page.evaluate(() => {
+    const lcd = document.querySelector(".lcd");
+    window.dropFailures = [];
+    window.dropObserver = new MutationObserver(() => {
+      if (!lcd.querySelector(".vtl") || /CONNECTING|OFFLINE|RESTING|Can't reach|ECONNREFUSED|https?:/.test(lcd.innerText)) {
+        window.dropFailures.push(lcd.innerText);
+      }
+    });
+    window.dropObserver.observe(lcd, { childList: true, subtree: true, characterData: true });
+  });
+  const tag = page.locator('[data-k="re"]', { hasText: "zzz resting…" });
+  try {
+    await stopMock(instance);
+    await tag.waitFor({ timeout: 4000 });
+    const faces = page.locator(".vtl .spr");
+    if (JSON.stringify(await tiles()) !== JSON.stringify(before) || await faces.count() < before.length ||
+        await page.locator(".vtl .spr:not(.st-done)").count()) throw new Error("cached tiles changed or stayed awake");
+    const lcd = await page.locator(".lcd").innerText();
+    const { error } = await health();
+    if ((error && lcd.includes(error)) || /Can't reach|Tailscale|reconnecting|timed out/i.test(lcd)) throw new Error(lcd);
+    await assertGeometry(page);
+    await capture(page, evidence, "drop-sleeping");
+    await startDemo(instance);
+    await awake.waitFor({ timeout: 5000 });
+    const failures = await page.evaluate(() => {
+      window.dropObserver.disconnect();
+      return window.dropFailures;
+    });
+    if (failures.length || await tag.count() || JSON.stringify(await tiles()) !== JSON.stringify(before)) {
+      throw new Error(`grid did not recover in place: ${failures.join(" / ")}`);
+    }
+    await assertGeometry(page);
+    await capture(page, evidence, "drop-recovered");
+
+    const start = Date.now();
+    await stopMock(instance);
+    await tag.waitFor({ timeout: 4000 });
+    await page.locator(".v-t", { hasText: "RESTING" }).waitFor({ timeout: graceMs + 5000 });
+    if (Date.now() - start < graceMs) throw new Error("RESTING appeared before grace expired");
+    await assertResting(ctx);
+    await assertGeometry(page);
+    await capture(page, evidence, "drop-long");
+  } finally {
+    if (!alive(instance.pids.server)) await startDemo(instance);
+    if ((await health()).status === "offline") await page.locator('[data-act="retry"]').click();
+    await waitFor("demo recovery", async () => (await health()).status === "live", 15000);
+  }
+  return `cached grid slept and woke in place, RESTING after ${graceMs}ms grace`;
+}
+
 async function checkRetry(ctx) {
   const before = (await getJson(`${ctx.instance.bridgeUrl}/health`)).body.retries;
   await ctx.page.locator('button[data-act="retry"]').click();
@@ -1716,7 +1790,8 @@ async function checkRetry(ctx) {
     return body.retries > before;
   }, 5000);
   await ctx.page.locator(".vemp", { hasText: "Can't reach your server" }).waitFor();
-  await replaceDownServer(ctx.instance);
+  await stopMock(ctx.instance);
+  await startDemo(ctx.instance);
   await ctx.page.locator('button[data-act="retry"]').click();
   await ctx.page.locator(".v-t", { hasText: HOME_TITLE }).waitFor({ timeout: 15000 });
   const host = new URL(ctx.instance.serverUrl).host;
@@ -3788,7 +3863,7 @@ async function checkDeviceReconnect(ctx) {
     body: "{}",
   });
   if (!dropped.ok) throw new Error(`drop ${dropped.status}`);
-  await ctx.page.locator("[data-k=re]", { hasText: "reconnecting…" }).waitFor({ timeout: 5000 });
+  await ctx.page.locator("[data-k=re]", { hasText: "zzz resting…" }).waitFor({ timeout: 5000 });
   const lcd = await ctx.page.locator(".lcd").innerText();
   const host = new URL(ctx.instance.serverUrl).host;
   if (!lcd.includes("Api") && !lcd.includes("Web") && !lcd.includes("Docs")) throw new Error(lcd);
@@ -3797,7 +3872,7 @@ async function checkDeviceReconnect(ctx) {
   }
   await ctx.page.locator("[data-k=re]").waitFor({ state: "hidden", timeout: 8000 });
   await ctx.page.locator(".v-t", { hasText: HOME_TITLE }).waitFor({ timeout: 8000 });
-  return "a blip kept the last screen and said reconnecting…";
+  return "a blip kept the last screen and said zzz resting…";
 }
 
 async function checkDevicePause(ctx) {
@@ -4621,6 +4696,7 @@ const CHECKS = [
   { feature: "drill-in", id: "drill-subagents", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkSessionChildren },
   { feature: "drill-in", id: "drill-model-labels", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkModelLabels },
   { feature: "drill-in", id: "drill-tokens", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkDrillTokens },
+  { feature: "drop", id: "drop-recovery", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkDrop },
   { feature: "offline", id: "offline-screen", when: "--server mock --sample down", applies: down, browser: "page", run: checkOffline },
   { feature: "offline", id: "offline-retry", when: "--server mock --sample down", applies: down, browser: "page", run: checkRetry },
   { feature: "settings", id: "settings-reject", when: "--server mock --sample demo", applies: demo, browser: "page", run: checkReject },
@@ -4695,7 +4771,7 @@ const USAGE = `usage:
   node .cursor/skills/verify-codex-live/verify.mjs map
   node .cursor/skills/verify-codex-live/verify.mjs launch --server mock|binary --sample demo|down|merged|fixtures|fixtures-live|stale|mixed|cloud [--fixture fixtures/name.json]
   node .cursor/skills/verify-codex-live/verify.mjs doctor
-  node .cursor/skills/verify-codex-live/verify.mjs drive feed|playground|drill-in|offline|settings|motion|providers|servers|builds|setup|active|widget|device|cloud|geometry
+  node .cursor/skills/verify-codex-live/verify.mjs drive feed|playground|drill-in|drop|offline|settings|motion|providers|servers|builds|setup|active|widget|device|cloud|geometry
   node .cursor/skills/verify-codex-live/verify.mjs cleanup
   node .cursor/skills/verify-codex-live/verify.mjs run`;
 

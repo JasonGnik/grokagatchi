@@ -40,6 +40,8 @@ export type Sections = Record<string, string>;
 const INK = "#05040a";
 
 export interface ScreenInput {
+  /** Presentation only. Cached sessions retain their real state for navigation. */
+  resting?: boolean;
   device: Device;
   appearance: LocalSettings;
   launchAtLogin: boolean;
@@ -142,7 +144,7 @@ function logPageCount(snap: FeedSnapshot | undefined, input: ScreenInput): numbe
 
 function alertHtml(agent: Agent, input: ScreenInput): string {
   const kind = alertKind(agent);
-  if (!kind || agent.parent_id || input.appearance.notifications === false) return "";
+  if (input.resting || !kind || agent.parent_id || input.appearance.notifications === false) return "";
   const spec = ALERT[kind];
   const badge = { error: "err", needs_you: "ask", finished: "fin", stopped: "stop" }[kind];
   const icon =
@@ -251,8 +253,10 @@ function footer(hint: string, page: (typeof PAGE_ORDER)[number] | "bot", pages =
   return `<div class="v-ft"><div class="v-fl"><p class="hint"${page === "bot" ? ' data-act="open"' : ""}>${hint ? esc(hint) : ""}</p>${pages}${dots(page)}</div></div>`;
 }
 
+const restingTag = '<span class="re" data-k="re">zzz resting…</span>';
+
 function header(title: string, snap: FeedSnapshot, now: number, mid = ""): string {
-  const tag = snap.demo ? '<button class="demo-tag" data-act="demo" title="Exit Demo">DEMO ×</button>' : snap.reconnecting ? `<span class="re" data-k="re">reconnecting…</span>` : "";
+  const tag = snap.demo ? '<button class="demo-tag" data-act="demo" title="Exit Demo">DEMO ×</button>' : snap.reconnecting ? restingTag : "";
   return `<div class="v-hd">${title ? `<span class="v-t">${esc(title)}</span>` : ""}${mid}${tag || usageRings(snap, now)}</div>`;
 }
 
@@ -327,15 +331,19 @@ function liveCount(bot: BotView, size: "small" | "medium" | "large") {
   return `${n} session${n === 1 ? "" : "s"} · ${m} subagent${m === 1 ? "" : "s"}`;
 }
 
-function mini(run: Agent, size: number, now: number) {
-  const sprite = spriteByKey(defaultCharacter(run.id))!;
-  return character(sprite, size, glance(run, now).face, "", false);
+function pet(input: ScreenInput, sprite: Sprite, size: number, face: Glance["face"]) {
+  return character(sprite, size, input.resting ? "done" : face, "", false);
 }
 
-function minis(bot: BotView, now: number, limit: number, size: number) {
+function mini(run: Agent, size: number, input: ScreenInput) {
+  const sprite = spriteByKey(defaultCharacter(run.id))!;
+  return pet(input, sprite, size, glance(run, input.now).face);
+}
+
+function minis(bot: BotView, input: ScreenInput, limit: number, size: number) {
   const runs = bot.live.sessions;
   const more = runs.length - limit;
-  return `<span class="minis">${runs.slice(0, limit).map(({ run }) => mini(run, size, now)).join("")}${more > 0 ? "+" + more : ""}</span>`;
+  return `<span class="minis">${runs.slice(0, limit).map(({ run }) => mini(run, size, input)).join("")}${more > 0 ? "+" + more : ""}</span>`;
 }
 
 type DeviceView = { mode: string; sections: Sections; gridIds?: string[] };
@@ -372,11 +380,11 @@ function mainView(snap: FeedSnapshot, input: ScreenInput, hint: string): DeviceV
     const selected = input.device.index === start + i;
     const span = bucket === "stack" && i === 2;
     const count = bucket === "one" ? "large" : bucket === "nine" ? "small" : "medium";
-    sections[`tile-${lead.id}`] = `<button type="button" class="vtl${tone(lead) ? " " + tone(lead) : ""}${selected ? " sel" : ""}${span ? " span" : ""}"
+    sections[`tile-${lead.id}`] = `<button type="button" class="vtl${!input.resting && tone(lead) ? " " + tone(lead) : ""}${selected ? " sel" : ""}${span ? " span" : ""}"
       data-id="${esc(lead.id)}" data-bot="${esc(bot.bot)}" title="${esc(bot.bot)}" style="--c:${sprite.color}">
-      <span class="t-pet">${character(sprite, size, glance(lead, input.now).face, "", false)}${alertHtml(lead, input)}</span>
+      <span class="t-pet">${pet(input, sprite, size, glance(lead, input.now).face)}${alertHtml(lead, input)}</span>
       <span class="t-nm one">${esc(bot.bot)}</span>
-      ${bucket === "one" ? minis(bot, input.now, 7, 20) : ""}
+      ${bucket === "one" ? minis(bot, input, 7, 20) : ""}
       <span class="compact-count one">${liveCount(bot, count)}</span></button>`;
   });
   sections.foot = footer(hint, "main", awake.length > pageSize ? pager(input.device.index, awake.length) : "");
@@ -579,7 +587,7 @@ function sidekick({ run, depth }: LiveSubagent, input: ScreenInput) {
   return `<button class="hr ${g.kind}${input.device.helper === run.id ? " sel" : ""}" data-row="${esc(run.id)}" data-child="${esc(run.id)}" data-refresh="${g.refreshAt}"
     data-status="${esc(displayState(run))}" data-activity="${esc(activity)}" data-started="${esc(run.started_at || "")}"
     style="--indent:${Math.min(depth, 3) * 6}px" title="${esc([name, task, activity, displayState(run)].filter(Boolean).join(" · "))}">
-    <i class="fork"></i>${character(sprite, 14, g.face, "", false)}${words}
+    <i class="fork"></i>${pet(input, sprite, 14, g.face)}${words}
     <span class="hs">${glyph(g.icon)}<span class="age hs-word">${status}</span></span></button>`;
 }
 
@@ -590,7 +598,7 @@ function arrows(index: number, count: number) {
 function botHeader(run: Agent, g: Glance, input: ScreenInput, nav: string, action: "open" | "page") {
   const sprite = spriteForAgent(run, input.appearance.characters);
   return `<div class="bp-h"><button class="bot-open run-title" data-act="${action}">
-    <span class="t-pet">${character(sprite, 18, g.face, "", false)}${tone(run) ? alertHtml(run, input) : ""}</span>
+    <span class="t-pet">${pet(input, sprite, 18, g.face)}${tone(run) ? alertHtml(run, input) : ""}</span>
     <span class="one pet-name" title="${esc(run.bot)}">${esc(run.parent_id ? helperName(run, g) : run.bot)}</span>${mark(run)}</button>${nav}<button class="return" data-act="back">◄ Back</button></div>`;
 }
 
@@ -679,7 +687,7 @@ function sessionRow({ run, depth }: LiveSubagent, input: ScreenInput) {
   const task = g.helperTask && g.helperTask !== name ? g.helperTask : "";
   const html = `<button class="hr tight ${g.kind}${input.device.helper === run.id ? " sel" : ""}" data-child="${esc(run.id)}" data-row="${esc(run.id)}"
     data-refresh="${g.refreshAt}" data-status="${esc(displayState(run))}" data-activity="${esc(activity)}" data-started="${esc(run.started_at || "")}" style="--indent:${indent}px">
-    ${character(sprite, 14, g.face, "", false)}<span class="hn one">${esc(name)}</span>
+    ${pet(input, sprite, 14, g.face)}<span class="hn one">${esc(name)}</span>
     <span class="grow one">${task ? "· " + esc(task) : ""}</span>
     <span class="hs">${glyph(g.icon)}<span class="hs-word">${esc(g.helperDetail)}</span></span>
     <span class="hl2">${lineHtml(lines, true)}</span>${tokens ? `<span class="child-tokens">${tokens}</span>` : ""}
@@ -776,7 +784,7 @@ function agentView(detail: ReturnType<typeof detailLines>, input: ScreenInput, h
   const nav = max ? arrows(offset, max + 1) : '<span class="row-nav">1/1</span>';
   const top = botHeader(run, g, input, nav, "page");
   const body = `<div class="bp agent" data-refresh="${g.refreshAt}" data-agent="${esc(run.id)}">${top}<div class="detail-lines ${g.kind}">${html}</div></div>`;
-  return { mode: "v bot glance detail", sections: { body, foot: footer(hint, "bot") } };
+  return { mode: "v bot glance detail", sections: { body, foot: footer(hint, "bot", input.resting ? restingTag : "") } };
 }
 
 function logStatus(agent: Agent, now: number): { text: string; cls: string } {
@@ -853,7 +861,7 @@ function logView(snap: FeedSnapshot, agent: Agent, input: ScreenInput, hint: str
     : agent.nickname?.toUpperCase() || agent.bot.toUpperCase();
   const body =
     `<div class="lg" data-refresh="${nextMinute}" data-act="back" data-agent="${esc(agent.id)}" style="--c:${sprite.color}">` +
-    `<div class="lg-h"><span class="t-pet">${character(sprite, 20, g.face, "", false)}</span>` +
+    `<div class="lg-h"><span class="t-pet">${pet(input, sprite, 20, g.face)}</span>` +
     `<div class="lg-id"><span class="lg-nm">${esc(title)}</span>` +
     `${parent ? `<span class="lg-of">${esc(parent.nickname || parent.bot)}</span>` : ""}</div>${collapsed}</div>${modelLine(agent)}` +
     `<div class="lg-sub${status.cls ? ` ${status.cls}` : ""}">${esc(plain(status.text))}</div>` +
@@ -959,6 +967,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
 }
 
 export function deviceView(snap: FeedSnapshot, input: ScreenInput): DeviceView {
+  if (snap.reconnecting) input = { ...input, resting: true };
   if (!PAGE_ORDER.includes(input.device.page)) input = { ...input, device: device() };
   const social = snap.demo ? undefined : input.social;
   if (social && (input.device.page === "friends" || input.device.notice === "github" || social.received)) {
@@ -1023,16 +1032,18 @@ export function updateHeader(version: string, installing: boolean): string {
 export function offlineView(snap: FeedSnapshot, stalled = false, local = false): Sections {
   const offline = snap.status === "offline";
   const sprite = spriteFor("Grokagatchi");
+  // Local startup failures have no link. Transport errors belong in Advanced.
+  const localHint = !snap.links?.length && snap.error ? snap.error : "Local server offline";
   const hint = offline
-    ? `<div class="t2" data-k="down">${local ? esc(snap.error || "Local server offline") : "Is Tailscale on? Your bot's computer may be asleep. Retrying…"}</div>`
+    ? `<div class="t2" data-k="down">${local ? esc(localHint) : "Can't reach your server. Is Tailscale on? Your bot's computer may be asleep. Retrying…"}</div>`
     : stalled && !local
       ? `<div class="t2" data-k="stall">Can't reach your server. Is Tailscale on?</div>`
       : "";
   return {
-    head: `<div class="v-hd"><span class="v-t">${offline ? "OFFLINE" : "CONNECTING"}</span></div>`,
+    head: `<div class="v-hd"><span class="v-t">${offline ? "RESTING" : "CONNECTING"}</span></div>`,
     body:
-      `<div class="vemp"><div class="t-pet">${character(sprite, 64, offline ? "error" : "thinking", "", false)}</div>` +
-      `<div class="t1">${offline ? "Can't reach your server" : "Connecting"}</div>` +
+      `<div class="vemp"><div class="t-pet">${character(sprite, 64, offline ? "done" : "thinking", "", false)}</div>` +
+      `<div class="t1">${offline ? "Bots are resting" : "Connecting"}</div>` +
       hint +
       `<div class="gh">${offline ? `<button type="button" class="adv" data-act="retry" data-tauri-drag-region="false">Retry</button>` : ""}` +
       `<button type="button" class="adv" data-nav="settings" data-tauri-drag-region="false">Settings</button>` +

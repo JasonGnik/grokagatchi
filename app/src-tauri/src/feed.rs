@@ -16,22 +16,17 @@ pub const EVENT: &str = "feed";
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(9);
 
-fn retry_status(misses: u8) -> Status {
-    if misses >= 3 {
-        Status::Offline
-    } else {
-        Status::Connecting
-    }
-}
+/// Keep cached bots visible for three wall-clock minutes from the first failure.
+const FEED_GRACE_MS: i64 = 180_000;
+/// Without a cached grid, give setup feedback on the third failure.
+const FIRST_CONNECT_MISSES: u8 = 3;
 
-/// First wait after a drop, then 2s, 5s, 10s, and 15s from then on.
-pub fn next_backoff(current: Duration) -> Duration {
-    match current.as_secs() {
-        0 | 1 => Duration::from_secs(2),
-        2 => Duration::from_secs(5),
-        5 => Duration::from_secs(10),
-        _ => Duration::from_secs(15),
-    }
+fn next_backoff(misses: u8, grace_elapsed: bool) -> Duration {
+    Duration::from_secs(if grace_elapsed {
+        10
+    } else {
+        misses.clamp(1, 3).into()
+    })
 }
 
 /// Sleep pauses the monotonic clock and jumps the wall clock. That is the same
@@ -94,7 +89,7 @@ pub struct FeedSnapshot {
     pub retry_at_ms: Option<i64>,
     /// Merged summary. Kept while a server is offline so the last screen can stay up.
     pub summary: Option<Summary>,
-    /// True during the first two misses with a cached summary. The grid stays, with a small tag.
+    /// True while a cached link is reconnecting inside its grace window.
     pub reconnecting: bool,
 }
 
@@ -105,6 +100,8 @@ struct LinkState {
     error: Option<String>,
     retry_at_ms: Option<i64>,
     summary: Option<Summary>,
+    down_since_ms: Option<i64>,
+    misses: u8,
 }
 
 impl LinkState {
@@ -115,22 +112,52 @@ impl LinkState {
             error: None,
             retry_at_ms: None,
             summary: None,
+            down_since_ms: None,
+            misses: 0,
         }
+    }
+
+    fn recovered(&mut self) {
+        self.status = Status::Live;
+        self.down_since_ms = None;
+        self.misses = 0;
+        self.error = None;
+        self.retry_at_ms = None;
+    }
+
+    fn failed(&mut self, now: i64, error: String) -> Duration {
+        let since = *self.down_since_ms.get_or_insert(now);
+        self.misses = self.misses.saturating_add(1);
+        let grace_elapsed = now.saturating_sub(since) >= FEED_GRACE_MS;
+        let offline = if self.summary.is_some() {
+            grace_elapsed
+        } else {
+            self.misses >= FIRST_CONNECT_MISSES
+        };
+        self.status = if offline {
+            Status::Offline
+        } else {
+            Status::Connecting
+        };
+        self.error = Some(error);
+        let delay = next_backoff(self.misses, grace_elapsed);
+        self.retry_at_ms = Some(now + delay.as_millis() as i64);
+        delay
     }
 }
 
 pub type Shared = Arc<Mutex<FeedSnapshot>>;
 
-/// One request, nine seconds. A miss is a sentence with no address in it.
+/// Advanced Test gets the diagnostic without the request URL.
 pub async fn probe(url: &str) -> String {
     let client = match crate::urls::feed_client().timeout(HTTP_TIMEOUT).build() {
         Ok(client) => client,
-        Err(_) => return "Can't reach your server".into(),
+        Err(e) => return error_chain(&e.without_url()),
     };
     match client.get(format!("{url}/health")).send().await {
         Ok(resp) if resp.status().is_success() => "Connected".into(),
         Ok(resp) => format!("HTTP {}", resp.status()),
-        Err(_) => "Can't reach your server".into(),
+        Err(e) => error_chain(&e.without_url()),
     }
 }
 
@@ -286,7 +313,6 @@ async fn stream(
     recent: bool,
     tx: &tokio::sync::mpsc::Sender<LinkState>,
     link: &mut LinkState,
-    misses: &mut u8,
 ) -> String {
     let deadline = tokio::time::Instant::now() + HTTP_TIMEOUT;
     let request = client
@@ -345,10 +371,7 @@ async fn stream(
                 _ => continue,
             }
             fresh = true;
-            *misses = 0;
-            link.status = Status::Live;
-            link.error = None;
-            link.retry_at_ms = None;
+            link.recovered();
             if tx.send(link.clone()).await.is_err() {
                 return "stopped".into();
             }
@@ -364,29 +387,18 @@ async fn follow(
     wake: Arc<WakeSignal>,
 ) {
     let url = link.url.clone();
-    let mut misses = 0u8;
-    let mut backoff = Duration::from_secs(1);
     loop {
         let error = tokio::select! {
-            result = stream(&client, &url, recent, &tx, &mut link, &mut misses) => result,
-            _ = wait_for_wake(&wake) => {
-                backoff = Duration::from_secs(1);
-                continue;
-            }
+            result = stream(&client, &url, recent, &tx, &mut link) => result,
+            _ = wait_for_wake(&wake) => continue,
         };
-        if misses == 0 {
-            backoff = Duration::from_secs(1);
-        }
-        misses = misses.saturating_add(1);
-        link.status = retry_status(misses);
-        link.error = Some(error);
-        link.retry_at_ms = Some(now_ms() + backoff.as_millis() as i64);
+        let backoff = link.failed(now_ms(), error);
         if tx.send(link.clone()).await.is_err() {
             return;
         }
         tokio::select! {
-            _ = wait_for_wake(&wake) => backoff = Duration::from_secs(1),
-            _ = tokio::time::sleep(backoff) => backoff = next_backoff(backoff),
+            _ = wait_for_wake(&wake) => {},
+            _ = tokio::time::sleep(backoff) => {},
         }
     }
 }
@@ -475,6 +487,9 @@ pub async fn run(
             .map(|url| {
                 let mut link = LinkState::connecting(url);
                 if let Some(prev) = held.iter().find(|state| state.url == *url) {
+                    if prev.down_since_ms.is_some() {
+                        return prev.clone();
+                    }
                     link.summary = prev.summary.clone();
                 }
                 link
@@ -564,12 +579,23 @@ mod tests {
     }
 
     #[test]
-    fn backoff_steps_then_caps_at_15s() {
-        assert_eq!(next_backoff(Duration::from_secs(1)).as_secs(), 2);
-        assert_eq!(next_backoff(Duration::from_secs(2)).as_secs(), 5);
-        assert_eq!(next_backoff(Duration::from_secs(5)).as_secs(), 10);
-        assert_eq!(next_backoff(Duration::from_secs(10)).as_secs(), 15);
-        assert_eq!(next_backoff(Duration::from_secs(15)).as_secs(), 15);
+    fn backoff_steps_then_slows_after_grace() {
+        let mut link = LinkState::connecting("test");
+        link.summary = Some(serde_json::from_str(LIVE).unwrap());
+        for (now, seconds) in [
+            (0, 1),
+            (1000, 2),
+            (3000, 3),
+            (6000, 3),
+            (179999, 3),
+            (180000, 10),
+            (190000, 10),
+        ] {
+            assert_eq!(
+                link.failed(now, "down".into()),
+                Duration::from_secs(seconds)
+            );
+        }
     }
 
     #[test]
@@ -605,15 +631,22 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::channel(8);
         let task = tokio::spawn(follow(client, link, false, tx, wake.clone()));
         use Status::*;
-        for expected in [
-            Connecting, Connecting, Live, Connecting, Connecting, Offline,
+        for (expected, misses) in [
+            (Connecting, 1),
+            (Connecting, 2),
+            (Live, 0),
+            (Connecting, 1),
+            (Connecting, 2),
+            (Connecting, 3),
         ] {
             let msg = tokio::time::timeout(Duration::from_secs(5), rx.recv())
                 .await
                 .unwrap()
                 .unwrap();
             assert_eq!(msg.status, expected);
+            assert_eq!(msg.misses, misses);
             assert!(msg.summary.is_some());
+            assert_eq!(msg.down_since_ms.is_some(), expected == Connecting);
             if expected == Connecting {
                 wake.poke();
             }
@@ -623,24 +656,54 @@ mod tests {
     }
 
     #[test]
-    fn three_misses_keep_the_grid_then_go_offline() {
+    fn cached_grid_uses_wall_time_and_recovery_starts_a_new_window() {
         let mut link = LinkState::connecting("https://example.invalid");
         link.summary = Some(serde_json::from_str(LIVE).unwrap());
-        link.error = Some("timed out".into());
-        for misses in 1..=4 {
-            link.status = retry_status(misses);
+        for elapsed in (0..=170_000)
+            .step_by(1000)
+            .chain([179_999, 180_000, 180_001])
+        {
+            link.failed(50_000 + elapsed, "timed out".into());
             let snap = snapshot_from(std::slice::from_ref(&link));
+            assert_eq!(link.down_since_ms, Some(50_000));
             assert_eq!(
                 snap.status,
-                if misses < 3 {
+                if elapsed < 180_000 {
                     Status::Connecting
                 } else {
                     Status::Offline
                 }
             );
-            assert_eq!(snap.reconnecting, misses < 3);
+            assert_eq!(snap.reconnecting, elapsed < 180_000);
             assert!(snap.summary.is_some());
             assert_eq!(snap.error.as_deref(), Some("timed out"));
+        }
+        link.recovered();
+        assert_eq!(link.down_since_ms, None);
+        assert_eq!(link.status, Status::Live);
+        assert!(link.error.is_none() && link.retry_at_ms.is_none());
+        assert_eq!(link.failed(300_000, "down".into()), Duration::from_secs(1));
+        assert_eq!(link.down_since_ms, Some(300_000));
+        assert_eq!(link.status, Status::Connecting);
+    }
+
+    #[test]
+    fn first_connect_goes_offline_on_third_miss() {
+        let mut link = LinkState::connecting("test");
+        for miss in 1..=4 {
+            let delay = link.failed(1000 * miss, "down".into());
+            assert_eq!(delay.as_secs(), [1, 2, 3, 3][miss as usize - 1]);
+            let snap = snapshot_from(std::slice::from_ref(&link));
+            assert_eq!(
+                snap.status,
+                if miss < 3 {
+                    Status::Connecting
+                } else {
+                    Status::Offline
+                }
+            );
+            assert!(!snap.reconnecting);
+            assert!(snap.summary.is_none());
         }
     }
 }
