@@ -60,7 +60,9 @@ pub const REJECTED: &str = "grok cloud rejected the API key";
 pub const RATE_LIMITED: &str = "grok cloud rate limited";
 pub const UNREADABLE: &str = "grok cloud returned unreadable JSON";
 
+#[derive(Clone)]
 pub struct GrokCloudSource {
+    poll: super::cloud_poll::Poll,
     key: Option<String>,
     base: String,
     poll_ms: i64,
@@ -71,11 +73,10 @@ pub struct GrokCloudSource {
     github_token: Option<String>,
     /// `https://api.github.com`, or a loopback stand-in for tests.
     github_base: String,
-    cache: Mutex<Cache>,
+    cache: Arc<Mutex<Cache>>,
 }
 
 struct Cache {
-    fetched_at_ms: Option<i64>,
     retry_until_ms: i64,
     agents: Vec<Agent>,
     threads_total: u32,
@@ -150,8 +151,8 @@ impl GrokCloudSource {
             github: Arc::new(EmptyGithub),
             github_token: None,
             github_base: "https://api.github.com".to_string(),
-            cache: Mutex::new(Cache {
-                fetched_at_ms: None,
+            poll: Default::default(),
+            cache: Arc::new(Mutex::new(Cache {
                 retry_until_ms: 0,
                 agents: Vec::new(),
                 threads_total: 0,
@@ -167,7 +168,7 @@ impl GrokCloudSource {
                 pr_titles: HashMap::new(),
                 github_not_before_ms: 0,
                 stream_not_before_ms: 0,
-            }),
+            })),
         }
     }
 
@@ -205,18 +206,6 @@ impl GrokCloudSource {
             return;
         };
         let now = req.now_ms;
-        {
-            let cache = self.lock();
-            if now < cache.retry_until_ms {
-                return;
-            }
-            if cache
-                .fetched_at_ms
-                .is_some_and(|at| now.saturating_sub(at) < self.poll_ms)
-            {
-                return;
-            }
-        }
         let auth = basic_authorization(key);
         let list_url = format!("{}/v1/agents?limit={LIST_LIMIT}", self.base);
         let listed = self.http.get(&list_url, &auth);
@@ -230,7 +219,6 @@ impl GrokCloudSource {
         }
         if listed.status == 401 || listed.status == 403 {
             let mut cache = self.lock();
-            cache.fetched_at_ms = Some(now);
             cache.agents.clear();
             cache.threads_total = 0;
             cache.error = Some(REJECTED.into());
@@ -244,7 +232,6 @@ impl GrokCloudSource {
                 format!("grok cloud list failed (HTTP {})", listed.status)
             };
             let mut cache = self.lock();
-            cache.fetched_at_ms = Some(now);
             cache.error = Some(msg.clone());
             Self::log_once(&mut cache, &msg);
             return;
@@ -253,7 +240,6 @@ impl GrokCloudSource {
             Ok(v) => v,
             Err(_) => {
                 let mut cache = self.lock();
-                cache.fetched_at_ms = Some(now);
                 cache.error = Some(UNREADABLE.into());
                 Self::log_once(&mut cache, UNREADABLE);
                 return;
@@ -469,7 +455,6 @@ impl GrokCloudSource {
             })
             .collect();
         let mut cache = self.lock();
-        cache.fetched_at_ms = Some(now);
         cache.retry_until_ms = 0;
         cache.agents = agents;
         cache.threads_total = threads_total;
@@ -792,12 +777,23 @@ impl SessionSource for GrokCloudSource {
         Provider::Grok
     }
 
+    fn refresh_cloud(&self, req: &SnapshotRequest) -> Option<std::thread::JoinHandle<()>> {
+        if self.key.is_none() || req.now_ms < self.lock().retry_until_ms {
+            return None;
+        }
+        let source = self.clone();
+        let request = *req;
+        self.poll.start(req.now_ms, self.poll_ms, move || {
+            source.refresh(&request);
+            source.lock().error.is_none()
+        })
+    }
+
     fn snapshot(&self, req: &SnapshotRequest) -> SourceSnapshot {
         if self.key.is_none() {
-            self.refresh(req);
             return super::absent(Provider::Grok);
         }
-        self.refresh(req);
+        self.refresh_cloud(req);
         let cache = self.lock();
         let ok = cache.error.is_none();
         SourceSnapshot {
@@ -1564,6 +1560,13 @@ mod tests {
         }
     }
 
+    fn settled(src: &GrokCloudSource, req: &SnapshotRequest) -> SourceSnapshot {
+        if let Some(worker) = src.refresh_cloud(req) {
+            worker.join().unwrap();
+        }
+        src.snapshot(req)
+    }
+
     fn source(script: Arc<Script>) -> GrokCloudSource {
         GrokCloudSource::new(
             Some(KEY.into()),
@@ -1606,7 +1609,7 @@ mod tests {
             300_000,
             script.clone(),
         );
-        let snap = src.snapshot(&req());
+        let snap = settled(&src, &req());
         assert!(!snap.present);
         assert!(snap.agents.is_empty());
         assert!(script.hits.lock().unwrap().is_empty());
@@ -1621,7 +1624,7 @@ mod tests {
             bump_working: std::sync::atomic::AtomicBool::new(false),
         });
         let src = source(script.clone());
-        let snap = src.snapshot(&req());
+        let snap = settled(&src, &req());
         assert!(snap.present && snap.status.ok, "{:?}", snap.status.error);
         let by = |id: &str| snap.agents.iter().find(|a| a.id == id).unwrap().clone();
         let working = by("grok:bc-working");
@@ -1718,7 +1721,7 @@ mod tests {
         assert!(hits.iter().all(|p| !p.contains("bc-archived/runs")));
         assert!(snap.agents.iter().all(|agent| agent.id != "grok:bc-stale"));
         let usage_hits = hits.iter().filter(|p| p.ends_with("/usage")).count();
-        let again = src.snapshot(&req());
+        let again = settled(&src, &req());
         assert_eq!(again.agents.len(), snap.agents.len());
         let hits_after = script.hits.lock().unwrap().len();
         assert_eq!(
@@ -1728,7 +1731,7 @@ mod tests {
         );
         let mut later = req();
         later.now_ms = NOW + 20_000;
-        let titled = src.snapshot(&later);
+        let titled = settled(&src, &later);
         let titled_done = titled
             .agents
             .iter()
@@ -1756,7 +1759,7 @@ mod tests {
         script.bump_working.store(true, Ordering::SeqCst);
         let mut bumped = req();
         bumped.now_ms = NOW + 40_000;
-        let _ = src.snapshot(&bumped);
+        let _ = settled(&src, &bumped);
         let after_bump = script.hits.lock().unwrap().clone();
         let working_runs = |paths: &[String]| {
             paths
@@ -1779,6 +1782,55 @@ mod tests {
     }
 
     #[test]
+    fn cold_snapshot_and_health_do_not_wait_for_http() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        struct SlowList(Mutex<mpsc::Receiver<()>>);
+        impl CloudGet for SlowList {
+            fn get(&self, _: &str, _: &str) -> GetResponse {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(3))
+                    .unwrap();
+                GetResponse {
+                    status: 503,
+                    retry_after_secs: None,
+                    body: String::new(),
+                }
+            }
+        }
+        let (release, blocked) = mpsc::channel();
+        let src = GrokCloudSource::new(
+            Some(KEY.into()),
+            String::new(),
+            1000,
+            1000,
+            Arc::new(SlowList(Mutex::new(blocked))),
+        );
+        let (ready, check) = mpsc::channel();
+        std::thread::spawn(move || {
+            let cold = src.snapshot(&req());
+            assert!(cold.agents.is_empty());
+            assert!(src.health().warning.is_none());
+            assert!(src.refresh_cloud(&req()).is_none());
+            ready.send(src).unwrap();
+        });
+        let src = check.recv_timeout(Duration::from_secs(2)).unwrap();
+        release.send(()).unwrap();
+        let start = std::time::Instant::now();
+        while src.health().warning.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let later = SnapshotRequest {
+            now_ms: NOW + 2000,
+            ..req()
+        };
+        assert!(src.refresh_cloud(&later).is_none());
+    }
+
+    #[test]
     fn rate_limit_backs_off_and_does_not_keep_the_body() {
         let script = Arc::new(Script {
             hits: Mutex::new(Vec::new()),
@@ -1786,7 +1838,7 @@ mod tests {
             bump_working: std::sync::atomic::AtomicBool::new(false),
         });
         let src = source(script.clone());
-        let first = src.snapshot(&req());
+        let first = settled(&src, &req());
         assert_eq!(first.status.error.as_deref(), Some(RATE_LIMITED));
         assert!(first.agents.is_empty());
         let text = serde_json::to_string(&first.status).unwrap();
@@ -1794,7 +1846,7 @@ mod tests {
         let mid = req();
         let mut mid = mid;
         mid.now_ms = NOW + 1_000;
-        let _ = src.snapshot(&mid);
+        let _ = settled(&src, &mid);
         assert_eq!(
             script.hits.lock().unwrap().len(),
             1,
@@ -1802,7 +1854,7 @@ mod tests {
         );
         let mut later = req();
         later.now_ms = NOW + 31_000;
-        let third = src.snapshot(&later);
+        let third = settled(&src, &later);
         assert!(third.status.ok, "{:?}", third.status.error);
         assert!(third.agents.iter().any(|a| a.id == "grok:bc-working"));
     }
@@ -2069,7 +2121,7 @@ mod tests {
             urls: Mutex::new(Vec::new()),
         });
         let src = subject_source(script, github.clone());
-        let snap = src.snapshot(&subject_req());
+        let snap = settled(&src, &subject_req());
         assert!(snap.status.ok, "{:?}", snap.status.error);
         let security = snap
             .agents
@@ -2104,7 +2156,7 @@ mod tests {
             urls: Mutex::new(Vec::new()),
         });
         let src = subject_source(script, github.clone());
-        let snap = src.snapshot(&subject_req());
+        let snap = settled(&src, &subject_req());
         assert!(snap.status.ok, "{:?}", snap.status.error);
         let security = snap
             .agents
@@ -2118,7 +2170,7 @@ mod tests {
             .unwrap()
             .iter()
             .any(|url| url.contains("auth-retry")));
-        let again = src.snapshot(&subject_req());
+        let again = settled(&src, &subject_req());
         let again_security = again
             .agents
             .iter()
@@ -2141,7 +2193,7 @@ mod tests {
             urls: Mutex::new(Vec::new()),
         });
         let src = subject_source(script, github.clone());
-        let first = src.snapshot(&subject_req());
+        let first = settled(&src, &subject_req());
         assert!(first.status.ok);
         let feed = first
             .agents
@@ -2169,7 +2221,7 @@ mod tests {
         );
         let mut later = subject_req();
         later.now_ms = subject_now() + 20_000;
-        let second = src.snapshot(&later);
+        let second = settled(&src, &later);
         let security = second
             .agents
             .iter()

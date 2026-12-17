@@ -35,14 +35,7 @@ reset_tracking() {
 }
 
 check_running() {
-  local current metric
-  current=$(vm_fork_marker)
-  if [[ -n $current && $current != "$marker" ]]; then
-    pending=vm_resumed
-  elif [[ -n $up && -n $last_up ]] && (( now - last_wall - (up - last_up) > clock_jump )); then
-    pending=clock_jump
-  fi
-  # A resume is a one-pass event. Keep it until backoff allows the restart.
+  local metric
   if [[ -n $pending ]]; then
     reason=$pending
     return
@@ -69,7 +62,7 @@ check_running() {
 }
 
 check_tailscaled() {
-  local pid
+  local pid current resumed=0
   reason=""
   pid=$(read_pid tailscaled)
   if ! pid_alive "$pid" || ! pid_is_exe "$pid" "$TAILSCALED_BIN"; then
@@ -77,13 +70,36 @@ check_tailscaled() {
     return
   fi
   if [[ $pid != "$tracked_pid" ]]; then reset_tracking "$pid"; fi
+  current=$(vm_fork_marker)
+  if [[ $pending == vm_resumed ]]; then
+    reason=$pending
+    return
+  fi
+  if [[ -n $current && $current != "$marker" ]]; then
+    marker=$current
+    resumed=1
+  elif [[ -n $up && -n $last_up ]] && (( now - last_wall - (up - last_up) > clock_jump )); then
+    pending=clock_jump
+  fi
   if ! read_tailscale "${TS_PROBE_PEER:-}"; then
+    if (( resumed )); then
+      pending=vm_resumed reason=vm_resumed
+      return
+    fi
     offline=0 failures=0
     unreadable=$((unreadable + 1))
     if (( unreadable >= 2 )); then reason=status_unreadable; fi
     return
   fi
   unreadable=0
+  if (( resumed )); then
+    if [[ $TS_BACKEND != Running || $TS_ONLINE != true || $server_healthy != 1 ]] ||
+       ! serve_points_at "$SERVE_TARGET"; then
+      pending=vm_resumed reason=vm_resumed
+      return
+    fi
+    wlog "resume: tailscaled healthy, kept"
+  fi
   if [[ $TS_BACKEND == Running ]]; then
     check_running
   else
@@ -93,7 +109,7 @@ check_tailscaled() {
     offline=0
   elif [[ $TS_ONLINE == true ]]; then
     offline=0
-    if [[ -z $reason ]]; then
+    if [[ -z $reason && $resumed == 0 ]]; then
       apply_serve "$SERVE_TARGET" || wlog "serve not applied"
     fi
   else
@@ -134,16 +150,28 @@ clock_jump=$(seconds_or_default "${TS_CLOCK_JUMP_SECS:-}" 30)
 stale_secs=$(seconds_or_default "${TS_CONTROL_STALE_SECS:-}" 150)
 max_gap=$(seconds_or_default "${TS_RESTART_MAX_GAP:-}" 900)
 gap=0 suppressed=0 healthy=0 last_restart=0
+health_misses=0
 if [[ $TUNNEL == 1 ]]; then reset_tracking "$(read_pid tailscaled)"; fi
 while true; do
   sleep "${WATCH_INTERVAL:-15}"
   for log in tailscaled server watchdog; do
     cap_log "$GROKAGATCHI_STATE/log/$log.log" "${GROKAGATCHI_LOG_MAX:-5242880}" || wlog "could not rotate $log.log"
   done
-  if ! health_ok; then
-    wlog "restarting server reason=health_failed"
-    stop_ours server
-    start_server || wlog "server did not start"
+  # Restart only after two misses in a row, so one slow answer under load is not a restart.
+  server_healthy=0
+  if health_ok; then
+    server_healthy=1
+    health_misses=0
+  else
+    health_misses=$((health_misses + 1))
+    if (( health_misses >= 2 )); then
+      wlog "restarting server reason=health_failed misses=$health_misses"
+      stop_ours server
+      start_server || wlog "server did not start"
+      health_misses=0
+    else
+      wlog "health check missed ($health_misses); waiting for the next check"
+    fi
   fi
   if [[ $TUNNEL != 1 ]]; then continue; fi
   tighten_tailscale_socket || wlog "could not tighten socket permissions"

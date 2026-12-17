@@ -27,6 +27,7 @@
 pub mod claude;
 mod cloud_activity;
 pub mod cloud_http;
+mod cloud_poll;
 pub mod codex;
 pub mod codex_cloud;
 mod finish;
@@ -81,6 +82,10 @@ pub trait SessionSource: Send + Sync {
     /// Never fails: a missing directory is `present: false`; a broken store is `status.ok = false`.
     fn snapshot(&self, req: &SnapshotRequest) -> SourceSnapshot;
     fn health(&self) -> SourceHealth;
+    /// The server detaches refreshes. A one-shot report needs the initial result.
+    fn refresh_cloud(&self, _req: &SnapshotRequest) -> Option<std::thread::JoinHandle<()>> {
+        None
+    }
 }
 
 pub(crate) fn absent(provider: Provider) -> SourceSnapshot {

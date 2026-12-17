@@ -37,16 +37,17 @@ pub const CLI_MISSING: &str = "codex cloud CLI is not installed";
 pub const NOT_LOGGED_IN: &str = "codex cloud is not logged in";
 pub const LIST_FAILED: &str = "codex cloud list failed";
 
+#[derive(Clone)]
 pub struct CodexCloudSource {
+    poll: super::cloud_poll::Poll,
     enabled: bool,
     bin: PathBuf,
     poll_ms: i64,
     runner: Arc<dyn CloudList>,
-    cache: Mutex<Cache>,
+    cache: Arc<Mutex<Cache>>,
 }
 
 struct Cache {
-    fetched_at_ms: Option<i64>,
     agents: Vec<Agent>,
     threads_total: u32,
     error: Option<String>,
@@ -138,14 +139,14 @@ impl CodexCloudSource {
             bin,
             poll_ms: poll_ms.max(1_000),
             runner,
-            cache: Mutex::new(Cache {
-                fetched_at_ms: None,
+            poll: Default::default(),
+            cache: Arc::new(Mutex::new(Cache {
                 agents: Vec::new(),
                 threads_total: 0,
                 error: None,
                 probed: false,
                 logged: None,
-            }),
+            })),
         }
     }
 
@@ -154,51 +155,31 @@ impl CodexCloudSource {
     }
 
     fn refresh(&self, req: &SnapshotRequest) {
-        if !self.enabled {
-            return;
-        }
-        let now = req.now_ms;
-        if self
-            .lock()
-            .fetched_at_ms
-            .is_some_and(|at| now.saturating_sub(at) < self.poll_ms)
-        {
-            return;
-        }
-        let result = self.runner.list_json(&self.bin);
+        let result = match self.runner.list_json(&self.bin) {
+            ListResult::Ok(body) => serde_json::from_str::<Value>(&body)
+                .map(|value| (map_tasks(&value, req), task_count(&value)))
+                .map_err(|_| LIST_FAILED),
+            ListResult::Missing => Err(CLI_MISSING),
+            ListResult::NotLoggedIn => Err(NOT_LOGGED_IN),
+            ListResult::Failed => Err(LIST_FAILED),
+        };
         let mut cache = self.lock();
-        cache.fetched_at_ms = Some(now);
         cache.probed = true;
         match result {
-            ListResult::Missing => {
-                cache.agents.clear();
-                cache.threads_total = 0;
-                cache.error = Some(CLI_MISSING.into());
-                log_once(&mut cache, CLI_MISSING);
+            Ok((agents, count)) => {
+                cache.threads_total = count;
+                cache.agents = agents;
+                cache.error = None;
+                cache.logged = None;
             }
-            ListResult::NotLoggedIn => {
-                cache.agents.clear();
-                cache.threads_total = 0;
-                cache.error = Some(NOT_LOGGED_IN.into());
-                log_once(&mut cache, NOT_LOGGED_IN);
-            }
-            ListResult::Failed => {
-                cache.error = Some(LIST_FAILED.into());
-                log_once(&mut cache, LIST_FAILED);
-            }
-            ListResult::Ok(body) => match serde_json::from_str::<Value>(&body) {
-                Ok(value) => {
-                    let agents = map_tasks(&value, req);
-                    cache.threads_total = task_count(&value);
-                    cache.agents = agents;
-                    cache.error = None;
-                    cache.logged = None;
+            Err(message) => {
+                if message != LIST_FAILED {
+                    cache.agents.clear();
+                    cache.threads_total = 0;
                 }
-                Err(_) => {
-                    cache.error = Some(LIST_FAILED.into());
-                    log_once(&mut cache, LIST_FAILED);
-                }
-            },
+                cache.error = Some(message.into());
+                log_once(&mut cache, message);
+            }
         }
     }
 }
@@ -215,11 +196,23 @@ impl SessionSource for CodexCloudSource {
         Provider::Codex
     }
 
+    fn refresh_cloud(&self, req: &SnapshotRequest) -> Option<std::thread::JoinHandle<()>> {
+        if !self.enabled {
+            return None;
+        }
+        let source = self.clone();
+        let request = *req;
+        self.poll.start(req.now_ms, self.poll_ms, move || {
+            source.refresh(&request);
+            source.lock().error.is_none()
+        })
+    }
+
     fn snapshot(&self, req: &SnapshotRequest) -> SourceSnapshot {
         if !self.enabled {
             return absent(Provider::Codex);
         }
-        self.refresh(req);
+        self.refresh_cloud(req);
         let cache = self.lock();
         if !cache.probed {
             return absent(Provider::Codex);
@@ -493,6 +486,13 @@ mod tests {
         .unwrap()
     }
 
+    fn settled(src: &CodexCloudSource, req: &SnapshotRequest) -> SourceSnapshot {
+        if let Some(worker) = src.refresh_cloud(req) {
+            worker.join().unwrap();
+        }
+        src.snapshot(req)
+    }
+
     fn source(script: Arc<Script>) -> CodexCloudSource {
         CodexCloudSource::new(true, PathBuf::from("codex"), 20_000, script)
     }
@@ -504,7 +504,7 @@ mod tests {
             hits: Mutex::new(0),
         });
         let src = CodexCloudSource::new(false, PathBuf::from("codex"), 20_000, script.clone());
-        let snap = src.snapshot(&req());
+        let snap = settled(&src, &req());
         assert!(!snap.present);
         assert_eq!(*script.hits.lock().unwrap(), 0);
     }
@@ -552,7 +552,7 @@ mod tests {
             hits: Mutex::new(0),
         });
         let src = source(script.clone());
-        let snap = src.snapshot(&req());
+        let snap = settled(&src, &req());
         assert!(snap.present);
         assert!(snap.agents.is_empty());
         assert_eq!(snap.status.error.as_deref(), Some(CLI_MISSING));
@@ -560,10 +560,38 @@ mod tests {
         *script.mode.lock().unwrap() = "logged-out";
         let mut later = req();
         later.now_ms = NOW + 21_000;
-        let again = src.snapshot(&later);
+        let again = settled(&src, &later);
         assert_eq!(again.status.error.as_deref(), Some(NOT_LOGGED_IN));
         let shown = format!("{:?}", again.status.error);
         assert!(!shown.contains(SECRET));
+    }
+
+    #[test]
+    fn blocked_list_serves_cached_agents_and_allows_only_one_worker() {
+        let script = Arc::new(Script {
+            mode: Mutex::new("ok"),
+            hits: Mutex::new(0),
+        });
+        let src = source(script.clone());
+        let first = settled(&src, &req());
+        assert!(!first.agents.is_empty());
+        let mut mode = script.mode.lock().unwrap();
+        *mode = "bad";
+        let later = SnapshotRequest {
+            now_ms: NOW + 21_000,
+            ..req()
+        };
+        let worker = src.refresh_cloud(&later).unwrap();
+        let cached = src.snapshot(&later);
+        assert_eq!(cached.agents, first.agents);
+        assert!(src.health().warning.is_none());
+        assert!(src.refresh_cloud(&later).is_none());
+        drop(mode);
+        worker.join().unwrap();
+        let failed = src.snapshot(&later);
+        assert_eq!(failed.agents, first.agents);
+        assert_eq!(failed.status.error.as_deref(), Some(LIST_FAILED));
+        assert_eq!(*script.hits.lock().unwrap(), 2);
     }
 
     #[test]
@@ -573,14 +601,14 @@ mod tests {
             hits: Mutex::new(0),
         });
         let src = source(script.clone());
-        assert!(src.snapshot(&req()).status.ok);
+        assert!(settled(&src, &req()).status.ok);
         assert_eq!(*script.hits.lock().unwrap(), 1);
-        let _ = src.snapshot(&req());
+        let _ = settled(&src, &req());
         assert_eq!(*script.hits.lock().unwrap(), 1);
         *script.mode.lock().unwrap() = "bad";
         let mut later = req();
         later.now_ms = NOW + 21_000;
-        let bad = src.snapshot(&later);
+        let bad = settled(&src, &later);
         assert_eq!(bad.status.error.as_deref(), Some(LIST_FAILED));
         let shown = format!(
             "{} {}",
