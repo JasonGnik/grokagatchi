@@ -762,7 +762,7 @@ async function runAll() {
     const evidence = path.join(root, sample);
     try {
       await cleanup();
-      await launch({ server, sample, runId, evidence, fixture, graceMs: features.includes("drop") ? 8000 : undefined });
+      await launch({ server, sample, runId, evidence, fixture, graceMs: features.includes("drop") ? 20000 : undefined });
       await doctor();
       for (const feature of features) {
         const result = await drive(feature);
@@ -1895,6 +1895,20 @@ async function startDemo(instance) {
   await waitFor("replacement /health", async () => (await fetch(`${instance.serverUrl}/health`)).ok);
 }
 
+async function observeSleep(page) {
+  await page.evaluate(() => {
+    const lcd = document.querySelector(".lcd");
+    window.firstSleep = null;
+    window.sleepObserver = new MutationObserver(() => {
+      if (lcd.querySelector('[data-k="re"]') || !lcd.querySelector('.vtl[data-id="demo-web"] .spr:not(.st-done)')) {
+        window.firstSleep = Date.now();
+        window.sleepObserver.disconnect();
+      }
+    });
+    window.sleepObserver.observe(lcd, { childList: true, subtree: true, attributes: true });
+  });
+}
+
 async function checkDrop(ctx) {
   const { page, instance, evidence } = ctx;
   const health = async () => (await getJson(`${instance.bridgeUrl}/health`)).body;
@@ -1915,9 +1929,22 @@ async function checkDrop(ctx) {
     window.dropObserver.observe(lcd, { childList: true, subtree: true, characterData: true });
   });
   const tag = page.locator('[data-k="re"]', { hasText: "zzz resting…" });
-  try {
+  const checkSleepDelay = async (captureBrief = false) => {
+    await observeSleep(page);
     await stopMock(instance);
-    await tag.waitFor({ timeout: 4000 });
+    await waitFor("cached reconnect", async () => (await health()).reconnectingSince != null, 4000);
+    const { reconnectingSince } = await health();
+    if (captureBrief) {
+      await assertGeometry(page);
+      await capture(page, evidence, "drop-brief");
+    }
+    await tag.waitFor({ timeout: 12_000 + 4000 });
+    const elapsed = await page.evaluate(() => window.firstSleep) - reconnectingSince;
+    if (elapsed < 12_000 || elapsed > 16_000) throw new Error(`grid slept after ${elapsed}ms`);
+    if (JSON.stringify(await tiles()) !== JSON.stringify(before)) throw new Error("cached tiles changed");
+  };
+  try {
+    await checkSleepDelay(true);
     const faces = page.locator(".vtl .spr");
     if (JSON.stringify(await tiles()) !== JSON.stringify(before) || await faces.count() < before.length ||
         await page.locator(".vtl .spr:not(.st-done)").count()) throw new Error("cached tiles changed or stayed awake");
@@ -1939,8 +1966,7 @@ async function checkDrop(ctx) {
     await capture(page, evidence, "drop-recovered");
 
     const start = Date.now();
-    await stopMock(instance);
-    await tag.waitFor({ timeout: 4000 });
+    await checkSleepDelay();
     await page.locator(".v-t", { hasText: "RESTING" }).waitFor({ timeout: graceMs + 5000 });
     if (Date.now() - start < graceMs) throw new Error("RESTING appeared before grace expired");
     await assertResting(ctx);
@@ -4025,22 +4051,31 @@ async function checkDeviceStall(ctx) {
 
 async function checkDeviceReconnect(ctx) {
   await ctx.page.locator(".v-t", { hasText: HOME_TITLE }).waitFor({ timeout: 15000 });
+  const health = async () => (await getJson(`${ctx.instance.bridgeUrl}/health`)).body;
+  await ctx.page.locator('.vtl[data-id="demo-web"] .spr:not(.st-done)').waitFor({ timeout: 5000 });
+  await observeSleep(ctx.page);
   const dropped = await fetch(`${ctx.instance.bridgeUrl}/invoke/drop_feed`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: "{}",
   });
   if (!dropped.ok) throw new Error(`drop ${dropped.status}`);
-  await ctx.page.locator("[data-k=re]", { hasText: "zzz resting…" }).waitFor({ timeout: 5000 });
+  await waitFor("cached reconnect", async () => (await health()).reconnectingSince != null, 5000);
   const lcd = await ctx.page.locator(".lcd").innerText();
   const host = new URL(ctx.instance.serverUrl).host;
   if (!lcd.includes("Api") && !lcd.includes("Web") && !lcd.includes("Docs")) throw new Error(lcd);
   if (lcd.includes(host) || /https?:/i.test(lcd) || lcd.toLowerCase().includes("timed out") || lcd.includes("error sending")) {
     throw new Error(lcd);
   }
+  await waitFor("live after brief drop", async () => (await health()).status === "live", 8000);
+  const slept = await ctx.page.evaluate(() => {
+    window.sleepObserver.disconnect();
+    return window.firstSleep;
+  });
+  if (slept != null) throw new Error("brief drop put the grid to sleep");
   await ctx.page.locator("[data-k=re]").waitFor({ state: "hidden", timeout: 8000 });
   await ctx.page.locator(".v-t", { hasText: HOME_TITLE }).waitFor({ timeout: 8000 });
-  return "a blip kept the last screen and said zzz resting…";
+  return "brief drop kept the grid awake through recovery";
 }
 
 async function checkDevicePause(ctx) {

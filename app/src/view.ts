@@ -16,6 +16,7 @@ import {
   providerOf,
   providerUsage,
   pullRequestNumber,
+  restingAt,
   tokenSplit,
   type BotView,
   type FeedSnapshot,
@@ -256,7 +257,7 @@ function footer(hint: string, page: (typeof PAGE_ORDER)[number] | "bot", pages =
 const restingTag = '<span class="re" data-k="re">zzz resting…</span>';
 
 function header(title: string, snap: FeedSnapshot, now: number, mid = ""): string {
-  const tag = snap.demo ? '<button class="demo-tag" data-act="demo" title="Exit Demo">DEMO ×</button>' : snap.reconnecting ? restingTag : "";
+  const tag = snap.demo ? '<button class="demo-tag" data-act="demo" title="Exit Demo">DEMO ×</button>' : now >= restingAt(snap) ? restingTag : "";
   return `<div class="v-hd">${title ? `<span class="v-t">${esc(title)}</span>` : ""}${mid}${tag || usageRings(snap, now)}</div>`;
 }
 
@@ -972,7 +973,7 @@ function settingsView(snap: FeedSnapshot, input: ScreenInput, hint: string): { m
 }
 
 export function deviceView(snap: FeedSnapshot, input: ScreenInput): DeviceView {
-  if (snap.reconnecting) input = { ...input, resting: true };
+  if (input.now >= restingAt(snap)) input = { ...input, resting: true };
   if (!PAGE_ORDER.includes(input.device.page)) input = { ...input, device: device() };
   const social = snap.demo ? undefined : input.social;
   if (social && (input.device.page === "friends" || input.device.notice === "github" || social.received)) {

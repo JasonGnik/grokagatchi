@@ -225,14 +225,18 @@ test("incomplete and estimated splits cannot create a subagent total", () => {
 test("cached bots sleep through Home, drill-in, detail and logs without changing navigation", () => {
   const summary = { agents: [root, { ...root, id: "helper", parent_id: root.id }] };
   const live = { status: "live", summary };
-  const cached = { status: "connecting", reconnecting: true, summary, error: "refused" };
+  const cached = { status: "connecting", reconnecting: true, reconnecting_since_ms: now - 12_000, summary, error: "refused" };
   const input = { now, device: device(), appearance: { characters: {} } };
   const html = snap => Object.values(deviceView(snap, input).sections).join("");
   const ids = deviceView(live, input).gridIds;
   assert.deepEqual(ids, ["root"]);
   assert.deepEqual(deviceView(cached, input).gridIds, ids);
   for (const marker of [/data-bot="Test"/, /class="branches"/, /data-agent="root"/, /class="lg-h"/]) {
+    for (const elapsed of [0, 1_000, 11_999]) {
+      assert.equal(html({ ...cached, reconnecting_since_ms: now - elapsed }), html(live));
+    }
     const sleeping = html(cached);
+    assert.equal(html({ ...cached, reconnecting_since_ms: now - 179_999 }), sleeping);
     assert.match(sleeping, marker);
     assert.match(sleeping, /zzz resting…/);
     assert.doesNotMatch(sleeping, /Can't reach|refused|OFFLINE|CONNECTING|reconnecting…/);

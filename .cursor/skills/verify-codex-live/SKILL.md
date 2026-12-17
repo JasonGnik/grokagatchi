@@ -78,7 +78,7 @@ node .cursor/skills/verify-codex-live/verify.mjs drive cloud
 node .cursor/skills/verify-codex-live/verify.mjs drive geometry
 ```
 
-For a fast drop drive, prefix the mock demo launch with `GG_FEED_GRACE_MS=8000`. The full run uses this shortened grace for its mock demo.
+For a fast drop drive, prefix the mock demo launch with `GG_FEED_GRACE_MS=20000`. The full run uses this shortened grace for its mock demo.
 
 Each feature file says which launch makes every one of its ids PASS. The script prints `PASS`, `SKIP`, or `FAIL` and the observed text. Exit 0 means every applicable check passed. Exit 1 means a check failed. Exit 2 means the current instance matches none of that feature's checks.
 

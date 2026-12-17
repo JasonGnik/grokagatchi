@@ -91,6 +91,8 @@ pub struct FeedSnapshot {
     pub summary: Option<Summary>,
     /// True while a cached link is reconnecting inside its grace window.
     pub reconnecting: bool,
+    /// First failure among cached links still reconnecting, in epoch milliseconds.
+    pub reconnecting_since_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -183,9 +185,13 @@ fn snapshot_from(states: &[LinkState]) -> FeedSnapshot {
     } else {
         Status::Offline
     };
-    let reconnecting = states
+    let mut reconnecting_links = states
         .iter()
-        .any(|s| s.status == Status::Connecting && s.summary.is_some());
+        .filter(|s| s.status == Status::Connecting && s.summary.is_some())
+        .peekable();
+    // Reconfiguring can start a cached connection before its first failure.
+    let reconnecting = reconnecting_links.peek().is_some();
+    let reconnecting_since_ms = reconnecting_links.filter_map(|s| s.down_since_ms).min();
     let error = if status == Status::Live {
         None
     } else {
@@ -208,6 +214,7 @@ fn snapshot_from(states: &[LinkState]) -> FeedSnapshot {
         retry_at_ms,
         summary: merge_summaries(&parts, states.len() > 1),
         reconnecting,
+        reconnecting_since_ms,
     }
 }
 
@@ -675,16 +682,53 @@ mod tests {
                 }
             );
             assert_eq!(snap.reconnecting, elapsed < 180_000);
+            assert_eq!(
+                snap.reconnecting_since_ms,
+                (elapsed < 180_000).then_some(50_000)
+            );
             assert!(snap.summary.is_some());
             assert_eq!(snap.error.as_deref(), Some("timed out"));
         }
         link.recovered();
         assert_eq!(link.down_since_ms, None);
         assert_eq!(link.status, Status::Live);
+        assert_eq!(
+            snapshot_from(std::slice::from_ref(&link)).reconnecting_since_ms,
+            None
+        );
         assert!(link.error.is_none() && link.retry_at_ms.is_none());
         assert_eq!(link.failed(300_000, "down".into()), Duration::from_secs(1));
         assert_eq!(link.down_since_ms, Some(300_000));
+        assert_eq!(
+            snapshot_from(std::slice::from_ref(&link)).reconnecting_since_ms,
+            Some(300_000)
+        );
         assert_eq!(link.status, Status::Connecting);
+    }
+
+    #[test]
+    fn only_continuously_failing_cached_links_count_toward_rest() {
+        let mut links = [LinkState::connecting("a"), LinkState::connecting("b")];
+        for link in &mut links {
+            link.summary = Some(serde_json::from_str(LIVE).unwrap());
+            link.recovered();
+        }
+        links[1].failed(1_000, "down".into());
+        let partial = snapshot_from(&links);
+        assert_eq!(partial.status, Status::Live);
+        assert!(partial.reconnecting);
+        assert_eq!(partial.reconnecting_since_ms, Some(1_000));
+
+        links[0].failed(9_000, "down".into());
+        assert_eq!(snapshot_from(&links).reconnecting_since_ms, Some(1_000));
+        links[1].recovered();
+        assert_eq!(snapshot_from(&links).reconnecting_since_ms, Some(9_000));
+        links[0].recovered();
+        assert!(!snapshot_from(&links).reconnecting);
+        assert_eq!(snapshot_from(&links).reconnecting_since_ms, None);
+
+        links[1].failed(14_000, "down".into());
+        assert_eq!(snapshot_from(&links).reconnecting_since_ms, Some(14_000));
     }
 
     #[test]
