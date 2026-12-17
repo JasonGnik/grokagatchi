@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.11
+
+### Changed
+
+- A brief feed drop keeps showing the last live view. Bots only show "zzz resting…" after the feed has been down for 12 seconds. The RESTING page still appears after three minutes.
+
 ## 0.1.10
 
 ### Fixed
