@@ -25,6 +25,7 @@ fn state_with(hosts: &[&str], logins: &[&str]) -> AppState {
     cfg.allowed_hosts = hosts.iter().map(|s| (*s).to_string()).collect();
     cfg.allowed_logins = logins.iter().map(|s| (*s).to_string()).collect();
     let src = CodexSource {
+        cache: Default::default(),
         rollouts: Default::default(),
         db_path: cfg.db_path.clone().unwrap(),
         sessions_dir: cfg.sessions_dir.clone().unwrap(),

@@ -162,6 +162,7 @@ con.commit()
     assert!(status.success(), "rollout_path rewrite failed");
 
     let src = CodexSource {
+        cache: Default::default(),
         rollouts: Default::default(),
         db_path: db,
         sessions_dir: dir.path().to_path_buf(),

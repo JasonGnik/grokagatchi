@@ -154,7 +154,11 @@ async fn health(State(state): State<AppState>) -> Json<Health> {
         ok,
         db_readable: all(|h| h.store_readable),
         sessions_dir: all(|h| h.sessions_dir),
-        process_scan: all(|h| h.process_scan),
+        process_scan: inputs
+            .iter()
+            .filter_map(|h| h.process_scan)
+            .reduce(|a, b| a && b)
+            .unwrap_or(false),
         now_ms: state.config.now_ms.unwrap_or_else(crate::time::now_ms),
         version: env!("CARGO_PKG_VERSION").to_string(),
         warnings,

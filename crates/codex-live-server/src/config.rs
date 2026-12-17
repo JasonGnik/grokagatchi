@@ -363,6 +363,7 @@ impl Config {
                 bots: bots.clone(),
             }),
             Box::new(OpenCodeSource {
+                cache: Default::default(),
                 db_path: self.opencode_db_path.clone(),
                 workspace: self.workspace.clone(),
                 bots,
@@ -407,6 +408,7 @@ impl Config {
 
     pub fn codex_source(&self, bots: BotMap) -> CodexSource {
         CodexSource {
+            cache: Default::default(),
             rollouts: Default::default(),
             db_path: self
                 .db_path

@@ -246,7 +246,7 @@ impl SessionSource for CodexCloudSource {
             present: false,
             store_readable: true,
             sessions_dir: true,
-            process_scan: true,
+            process_scan: None,
             warning,
         }
     }

@@ -1,11 +1,15 @@
 //! SQLite boundary. Opens the Codex thread DB read-only, selects an explicit allowlist of
 //! columns, and returns typed rows. Only a redacted goal is retained from title.
 
+use crate::source::read::regular_file;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 /// Columns that must never appear in a query.
 pub const FORBIDDEN_COLUMNS: &[&str] = &[
@@ -78,36 +82,154 @@ impl std::fmt::Display for DbError {
     }
 }
 
-pub fn read_snapshot(path: &Path) -> Result<DbSnapshot, DbError> {
-    let mut snapshot = open_read_only(path).and_then(|c| query(&c))?;
-    snapshot.goals = read_goals(&path.with_file_name("goals_1.sqlite")).unwrap_or_default();
-    Ok(snapshot)
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: SystemTime,
+    // Same-size writes can share a timestamp. Include SQLite's change counter
+    // (offset 24) or the WAL generation salts and header checksum.
+    header: [u8; 32],
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
 }
 
-fn read_goals(path: &Path) -> Option<HashMap<String, String>> {
-    let conn = open_read_only(path).ok()?;
-    let mut stmt = conn
-        .prepare("SELECT thread_id, objective FROM thread_goals")
-        .ok()?;
-    let rows = stmt
-        .query_map([], |row| {
-            let id: String = row.get(0)?;
-            let objective: String = row.get(1)?;
-            Ok(crate::redact::sentence(&objective).map(|text| (id, text)))
+impl Stamp {
+    fn of(file: &File) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        let m = file.metadata()?;
+        let mut header = [0; 32];
+        let mut reader = file;
+        reader.read_exact(&mut header[..m.len().min(32) as usize])?;
+        reader.rewind()?;
+        Ok(Self {
+            len: m.len(),
+            modified: m.modified()?,
+            header,
+            #[cfg(unix)]
+            identity: (m.dev(), m.ino(), m.ctime(), m.ctime_nsec()),
         })
-        .ok()?;
-    Some(rows.flatten().flatten().collect())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Fingerprint {
+    path: PathBuf,
+    db: Stamp,
+    wal: Option<Stamp>,
+}
+
+struct Store {
+    db: File,
+    wal: Option<File>,
+    key: Fingerprint,
+}
+
+impl Store {
+    fn open(path: &Path) -> Result<Self, DbError> {
+        let db = regular_file(path)?;
+        let mut name = path.as_os_str().to_owned();
+        name.push("-wal");
+        let wal = match regular_file(Path::new(&name)) {
+            Ok(file) => Some(file),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        let key = Fingerprint {
+            path: path.to_owned(),
+            db: Stamp::of(&db)?,
+            wal: wal.as_ref().map(Stamp::of).transpose()?,
+        };
+        Ok(Self { db, wal, key })
+    }
+}
+
+impl Fingerprint {
+    fn verify(&self) -> Result<(), DbError> {
+        if Store::open(&self.path)?.key != *self {
+            return Err(DbError("store changed during snapshot".into()));
+        }
+        Ok(())
+    }
+}
+
+/// One parsed result per store. Serialize misses so concurrent feed and HTTP
+/// requests share a single copy. Health never takes this lock.
+#[derive(Debug, Default, Clone)]
+pub struct SnapshotCache<T>(Arc<Mutex<Option<(Fingerprint, T)>>>);
+
+impl<T: Clone> SnapshotCache<T> {
+    pub(crate) fn read(
+        &self,
+        path: &Path,
+        query: impl FnOnce(&Connection) -> Result<T, DbError>,
+    ) -> Result<T, DbError> {
+        let mut entry = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let store = Store::open(path)?;
+        if let Some((key, value)) = &*entry {
+            if *key == store.key {
+                return Ok(value.clone());
+            }
+        }
+        let conn = snapshot_connection(&store, false)?;
+        let value = query(&conn)?;
+        // Immutable connections read the original throughout the query.
+        if conn._dir.is_none() {
+            store.key.verify()?;
+        }
+        *entry = Some((store.key, value.clone()));
+        Ok(value)
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct CodexCache {
+    state: SnapshotCache<DbSnapshot>,
+    goals: SnapshotCache<HashMap<String, String>>,
+}
+
+impl CodexCache {
+    pub fn read(&self, path: &Path) -> Result<DbSnapshot, DbError> {
+        let mut snapshot = self.state.read(path, query)?;
+        snapshot.goals = self
+            .goals
+            .read(&path.with_file_name("goals_1.sqlite"), read_goals)
+            .unwrap_or_default();
+        Ok(snapshot)
+    }
+}
+
+pub fn read_snapshot(path: &Path) -> Result<DbSnapshot, DbError> {
+    CodexCache::default().read(path)
+}
+
+fn read_goals(conn: &Connection) -> Result<HashMap<String, String>, DbError> {
+    let mut stmt = conn.prepare("SELECT thread_id, objective FROM thread_goals")?;
+    let rows = stmt.query_map([], |row| {
+        let id: String = row.get(0)?;
+        let objective: String = row.get(1)?;
+        Ok(crate::redact::sentence(&objective).map(|text| (id, text)))
+    })?;
+    Ok(rows.flatten().flatten().collect())
+}
+
+impl From<rusqlite::Error> for DbError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self(e.to_string())
+    }
 }
 
 pub fn read_via_copy(path: &Path) -> Result<DbSnapshot, DbError> {
-    snapshot_connection(path, true).and_then(|c| query(&c))
+    snapshot_connection(&Store::open(path)?, true).and_then(|c| query(&c))
 }
 
 pub fn is_readable(path: &Path) -> bool {
-    open_read_only(path).is_ok_and(|conn| {
-        conn.query_row("SELECT COUNT(*) FROM threads", [], |r| r.get::<_, i64>(0))
-            .is_ok()
-    })
+    // Schema and rows may still be in the WAL. Probe only the main header.
+    let mut header = [0; 100];
+    regular_file(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .is_ok()
+        && header.starts_with(b"SQLite format 3\0")
 }
 
 // Drop the connection before removing the private WAL index on Windows.
@@ -123,8 +245,9 @@ impl std::ops::Deref for SnapshotConnection {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn open_read_only(path: &Path) -> Result<SnapshotConnection, DbError> {
-    snapshot_connection(path, false)
+    snapshot_connection(&Store::open(path)?, false)
 }
 
 impl From<std::io::Error> for DbError {
@@ -133,7 +256,14 @@ impl From<std::io::Error> for DbError {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SNAPSHOTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn private_dir() -> std::io::Result<tempfile::TempDir> {
+    #[cfg(test)]
+    SNAPSHOTS.set(SNAPSHOTS.get() + 1);
     let mut builder = tempfile::Builder::new();
     builder.prefix("grokagatchi-");
     #[cfg(unix)]
@@ -144,8 +274,7 @@ fn private_dir() -> std::io::Result<tempfile::TempDir> {
     builder.tempdir()
 }
 
-fn copy_snapshot(source: std::fs::File, dest: PathBuf) -> Result<(), DbError> {
-    use std::io::Read;
+fn copy_snapshot(source: &File, dest: PathBuf) -> Result<(), DbError> {
     let mut options = std::fs::OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]
@@ -162,33 +291,18 @@ fn copy_snapshot(source: std::fs::File, dest: PathBuf) -> Result<(), DbError> {
 
 // Even mode=ro can create SQLite sidecars. Immutable reads ignore pending WAL
 // frames, so give SQLite a private copy when there are frames to replay.
-fn snapshot_connection(path: &Path, force_copy: bool) -> Result<SnapshotConnection, DbError> {
-    use crate::source::read::regular_file;
-    let db = regular_file(path)?;
-    let mut name = path.as_os_str().to_owned();
-    name.push("-wal");
-    let wal_path = PathBuf::from(name);
-    let wal = match regular_file(&wal_path) {
-        Ok(file) if file.metadata()?.len() > 0 => Some(file),
-        Ok(_) => None,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.into()),
-    };
-    let dir = (force_copy || wal.is_some())
-        .then(private_dir)
-        .transpose()?;
+fn snapshot_connection(store: &Store, force_copy: bool) -> Result<SnapshotConnection, DbError> {
+    let frames = store.key.wal.as_ref().is_some_and(|w| w.len > 0);
+    let dir = (force_copy || frames).then(private_dir).transpose()?;
     let uri = if let Some(dir) = &dir {
-        let before = db.metadata()?.modified()?;
-        copy_snapshot(db, dir.path().join("snapshot.db"))?;
-        if let Some(wal) = wal {
+        copy_snapshot(&store.db, dir.path().join("snapshot.db"))?;
+        if let Some(wal) = &store.wal {
             copy_snapshot(wal, dir.path().join("snapshot.db-wal"))?;
         }
-        if path.symlink_metadata()?.modified()? != before {
-            return Err(DbError("store changed during snapshot".into()));
-        }
+        store.key.verify()?;
         dir.path().join("snapshot.db")
     } else {
-        path.to_path_buf()
+        store.key.path.clone()
     };
     // macOS exposes temporary roots via /var or /tmp aliases. Resolve just
     // the directory so SQLite still enforces NOFOLLOW on the final file.
@@ -381,7 +495,7 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
         let fixture =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/state_fixture.sqlite");
-        let conn = snapshot_connection(&fixture, true).unwrap();
+        let conn = snapshot_connection(&Store::open(&fixture).unwrap(), true).unwrap();
         let dir = conn._dir.as_ref().unwrap().path();
         assert_eq!(dir.metadata().unwrap().mode() & 0o777, 0o700);
         assert_eq!(
@@ -417,6 +531,67 @@ mod tests {
         assert_eq!(tokens(read_snapshot(&db).unwrap()), 4242);
         assert_eq!(tokens(read_via_copy(&db).unwrap()), 4242);
         drop(writer);
+    }
+
+    #[test]
+    fn unchanged_store_skips_copy_and_query_and_changes_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("store.db");
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(n); INSERT INTO t VALUES(1)")
+            .unwrap();
+        let calls = std::cell::Cell::new(0);
+        let cache = SnapshotCache::default();
+        let read = || {
+            cache
+                .read(&path, |conn| {
+                    calls.set(calls.get() + 1);
+                    Ok(conn.query_row("SELECT sum(n) FROM t", [], |r| r.get::<_, i64>(0))?)
+                })
+                .unwrap()
+        };
+
+        let start = SNAPSHOTS.get();
+        assert!(is_readable(&path));
+        assert_eq!(SNAPSHOTS.get(), start);
+        assert_eq!(read(), 1);
+        assert_eq!(read(), 1);
+        assert_eq!(calls.get(), 1);
+        assert_eq!(SNAPSHOTS.get(), start + 1);
+        writer.execute_batch("INSERT INTO t VALUES(2)").unwrap();
+        assert_eq!(read(), 3);
+        assert_eq!(SNAPSHOTS.get(), start + 2);
+        writer.execute_batch("PRAGMA journal_mode=DELETE").unwrap();
+        assert_eq!(read(), 3);
+        writer.execute_batch("INSERT INTO t VALUES(4)").unwrap();
+        assert_eq!(read(), 7);
+        assert_eq!(calls.get(), 4);
+    }
+
+    #[test]
+    fn state_and_goals_refresh_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let state = Connection::open(&path).unwrap();
+        state.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE threads(id, rollout_path, created_at, updated_at, cwd)").unwrap();
+        let goals = Connection::open(dir.path().join("goals_1.sqlite")).unwrap();
+        goals.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE thread_goals(thread_id, objective); INSERT INTO thread_goals VALUES('a','First')").unwrap();
+        let cache = CodexCache::default();
+        let start = SNAPSHOTS.get();
+        assert_eq!(cache.read(&path).unwrap().goals["a"], "First");
+        assert_eq!(cache.read(&path).unwrap().goals["a"], "First");
+        assert_eq!(SNAPSHOTS.get(), start + 2);
+        goals
+            .execute_batch("UPDATE thread_goals SET objective='Second'")
+            .unwrap();
+        assert_eq!(cache.read(&path).unwrap().goals["a"], "Second");
+        assert_eq!(SNAPSHOTS.get(), start + 3);
+        state
+            .execute_batch("INSERT INTO threads VALUES('a','p',1,1,'/')")
+            .unwrap();
+        assert_eq!(cache.read(&path).unwrap().threads.len(), 1);
+        assert_eq!(SNAPSHOTS.get(), start + 4);
     }
 
     #[test]

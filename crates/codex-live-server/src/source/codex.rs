@@ -24,6 +24,7 @@ pub struct CodexSource {
     /// `None` disables the process scan (treated like a non-Linux host).
     pub proc_root: Option<PathBuf>,
     pub bots: BotMap,
+    pub cache: db::CodexCache,
     pub rollouts: rollout::RolloutCache,
 }
 
@@ -73,7 +74,7 @@ impl SessionSource for CodexSource {
             return absent(Provider::Codex);
         }
         let procs = self.scan_processes();
-        match db::read_snapshot(&self.db_path) {
+        match self.cache.read(&self.db_path) {
             Ok(db) => assemble(
                 &db,
                 &procs,
@@ -142,10 +143,11 @@ impl SessionSource for CodexSource {
             present,
             store_readable,
             sessions_dir,
-            process_scan: self
-                .proc_root
-                .as_deref()
-                .is_some_and(crate::procfs::proc_readable),
+            process_scan: Some(
+                self.proc_root
+                    .as_deref()
+                    .is_some_and(crate::procfs::proc_readable),
+            ),
             warning,
         }
     }
