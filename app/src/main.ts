@@ -15,7 +15,7 @@ import {
   turnLog, turnSheet, type Control, type Device,
 } from "./machine";
 import { demoSnapshot } from "./demo";
-import { connection, duration, isLiveSession, limits, splitBots, type Config, type FeedSnapshot } from "./model";
+import { connection, duration, isLiveSession, limits, restingAt, splitBots, type Config, type FeedSnapshot } from "./model";
 import { DEFAULT_SHELL_ID, installShell, paintCharm, type LocalSettings } from "./shell";
 import { updateHeader, advancedHtml, applyEdit, controlContext, deviceView, idsFor, offlineView, setupView, type ScreenInput } from "./view";
 
@@ -130,11 +130,16 @@ function screen(now = Date.now()): ScreenInput {
 // Elapsed minutes can change the sort order between painting and input.
 let renderedGridIds: string[] | undefined;
 let nextReset = Infinity;
+let restTimer: number | undefined;
 
 function render() {
   syncPause();
   if (!snap?.demo && snap?.status === "live") testResult = "";
   const now = Date.now();
+  // A reconnect attempt may still be pending when the cached grid should sleep.
+  window.clearTimeout(restTimer);
+  const restAt = snap ? restingAt(snap) : Infinity;
+  if (restAt > now && Number.isFinite(restAt)) restTimer = window.setTimeout(render, restAt - now);
   const readings = snap?.summary ? limits(snap.summary, now) : [];
   nextReset = Math.min(...readings.map(row => row.resetsAtMs ?? Infinity));
   const enabled = appearance.notifications && !snap?.demo;

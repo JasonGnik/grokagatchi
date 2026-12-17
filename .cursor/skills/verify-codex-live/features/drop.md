@@ -1,6 +1,6 @@
 # Feed drops
 
-When a live feed goes quiet, the bots close their eyes and stay in place. The grid wakes automatically when the feed returns. A longer outage opens RESTING.
+When a live feed goes quiet, the grid keeps its live appearance for 12 seconds. Then the bots close their eyes in place. The grid wakes automatically when the feed returns. A longer outage opens RESTING.
 
 ## Sub-features
 
@@ -13,13 +13,13 @@ Open Home with a live feed. Pause the server, browse the sleeping bots, then res
 ## Driving it with verify-codex-live
 
 ```bash
-GG_FEED_GRACE_MS=8000 node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample demo
+GG_FEED_GRACE_MS=20000 node .cursor/skills/verify-codex-live/verify.mjs launch --server mock --sample demo
 node .cursor/skills/verify-codex-live/verify.mjs doctor
 node .cursor/skills/verify-codex-live/verify.mjs drive drop
 node .cursor/skills/verify-codex-live/verify.mjs cleanup
 ```
 
-The drive stops the mock twice and restarts it on the same port. It captures `drop-sleeping.png`, `drop-recovered.png`, and `drop-long.png` with matching text snapshots.
+The drive stops the mock twice and restarts it on the same port. It captures `drop-brief.png`, `drop-sleeping.png`, `drop-recovered.png`, and `drop-long.png` with matching text snapshots.
 
 ## Gotchas
 

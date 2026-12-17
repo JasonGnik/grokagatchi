@@ -151,6 +151,8 @@ function emit() {
   const servers = activeServers();
   if (holdConnecting) return;
   const states = servers.map((url) => links.get(url) ?? { status: "connecting", error: null, retry_at_ms: null, summary: null, down_since_ms: null });
+  const reconnecting = states.filter(s => s.status === "connecting" && s.summary != null);
+  const failures = reconnecting.map(s => s.down_since_ms).filter(t => t != null);
   const live = states.some((s) => s.status === "live");
   const connecting = states.some((s) => s.status === "connecting");
   const status = live ? "live" : connecting ? "connecting" : "offline";
@@ -164,7 +166,8 @@ function emit() {
     error,
     retry_at_ms: status === "offline" && retriesAt.length ? Math.min(...retriesAt) : null,
     summary: mergeSummaries(parts, servers.length > 1),
-    reconnecting: states.some((s) => s.status === "connecting" && s.summary != null),
+    reconnecting: reconnecting.length > 0,
+    reconnecting_since_ms: failures.length ? Math.min(...failures) : null,
   });
 }
 
@@ -363,6 +366,7 @@ createServer((req, res) => {
     send(res, 200, {
       ok: true,
       graceMs: FEED_GRACE_MS,
+      reconnectingSince: snap.reconnecting_since_ms,
       server: snap.server,
       status: snap.status,
       error: snap.error,

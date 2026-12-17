@@ -27,6 +27,6 @@ Preconditions:
 ## Gotchas
 
 - The down server returns 503 on every route, including `/health` and `/events`. That text is the Test result, not the LCD.
-- A [short drop](./drop.md) keeps sleeping bots on the last screen for up to three minutes. Retry waits are 1s, 2s, then 3s until the grace expires and 10s thereafter. A wall-clock jump retries immediately.
+- During a [feed drop](./drop.md) the grid stays awake for 12 seconds, then shows sleeping bots until the three-minute mark. Retry waits are 1s, 2s, then 3s until the grace expires and 10s thereafter. A wall-clock jump retries immediately.
 - CONNECTING is the screen before the first byte. After about 10 seconds with no summary it adds "Can't reach your server. Is Tailscale on?"
 - Retry recovery replaces the down process with `mock-server.mjs --demo` on the same port. Cleanup still stops that process, because launch's pid record is updated.

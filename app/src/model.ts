@@ -22,6 +22,14 @@ export interface FeedSnapshot {
   summary: Summary | null;
   /** Set while reconnecting with a cached summary. */
   reconnecting?: boolean;
+  reconnecting_since_ms?: number | null;
+}
+
+/** Delay only the sleeping presentation. Alerts use reconnecting immediately. */
+export function restingAt(feed: FeedSnapshot): number {
+  return feed.reconnecting && feed.reconnecting_since_ms != null
+    ? feed.reconnecting_since_ms + 12_000
+    : Infinity;
 }
 
 /** Mirrors `config::Config` in src-tauri/src/config.rs. */
