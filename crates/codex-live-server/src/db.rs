@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{Read, Seek};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -156,7 +156,14 @@ impl Fingerprint {
 /// One parsed result per store. Serialize misses so concurrent feed and HTTP
 /// requests share a single copy. Health never takes this lock.
 #[derive(Debug, Default, Clone)]
-pub struct SnapshotCache<T>(Arc<Mutex<Option<(Fingerprint, T)>>>);
+pub struct SnapshotCache<T>(Arc<Mutex<Option<Entry<T>>>>);
+
+#[derive(Debug)]
+struct Entry<T> {
+    key: Fingerprint,
+    value: T,
+    private: Option<tempfile::TempDir>,
+}
 
 impl<T: Clone> SnapshotCache<T> {
     pub(crate) fn read(
@@ -166,18 +173,28 @@ impl<T: Clone> SnapshotCache<T> {
     ) -> Result<T, DbError> {
         let mut entry = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let store = Store::open(path)?;
-        if let Some((key, value)) = &*entry {
-            if *key == store.key {
-                return Ok(value.clone());
+        if let Some(previous) = entry.as_ref() {
+            if previous.key == store.key {
+                return Ok(previous.value.clone());
             }
         }
-        let conn = snapshot_connection(&store, false)?;
+        // Only reuse our own closed, read-only copy. A checkpoint or a
+        // replacement of the main file invalidates the base image.
+        let previous = entry
+            .as_mut()
+            .filter(|e| e.key.path == store.key.path && e.key.db == store.key.db)
+            .and_then(|e| e.private.take());
+        let conn = snapshot_connection(&store, false, previous)?;
         let value = query(&conn)?;
-        // Immutable connections read the original throughout the query.
         if conn._dir.is_none() {
             store.key.verify()?;
         }
-        *entry = Some((store.key, value.clone()));
+        drop(conn.conn);
+        *entry = Some(Entry {
+            key: store.key,
+            value: value.clone(),
+            private: conn._dir,
+        });
         Ok(value)
     }
 }
@@ -185,12 +202,16 @@ impl<T: Clone> SnapshotCache<T> {
 #[derive(Debug, Default, Clone)]
 pub struct CodexCache {
     state: SnapshotCache<DbSnapshot>,
+    titles: Arc<Mutex<Titles>>,
     goals: SnapshotCache<HashMap<String, String>>,
 }
 
 impl CodexCache {
     pub fn read(&self, path: &Path) -> Result<DbSnapshot, DbError> {
-        let mut snapshot = self.state.read(path, query)?;
+        let mut snapshot = self.state.read(path, |conn| {
+            let mut titles = self.titles.lock().unwrap_or_else(|e| e.into_inner());
+            query(conn, &mut titles)
+        })?;
         snapshot.goals = self
             .goals
             .read(&path.with_file_name("goals_1.sqlite"), read_goals)
@@ -220,7 +241,7 @@ impl From<rusqlite::Error> for DbError {
 }
 
 pub fn read_via_copy(path: &Path) -> Result<DbSnapshot, DbError> {
-    snapshot_connection(&Store::open(path)?, true).and_then(|c| query(&c))
+    snapshot_connection(&Store::open(path)?, true, None).and_then(|c| query(&c, &mut Titles::new()))
 }
 
 pub fn is_readable(path: &Path) -> bool {
@@ -247,7 +268,7 @@ impl std::ops::Deref for SnapshotConnection {
 
 #[cfg(test)]
 pub(crate) fn open_read_only(path: &Path) -> Result<SnapshotConnection, DbError> {
-    snapshot_connection(&Store::open(path)?, false)
+    snapshot_connection(&Store::open(path)?, false, None)
 }
 
 impl From<std::io::Error> for DbError {
@@ -289,15 +310,53 @@ fn copy_snapshot(source: &File, dest: PathBuf) -> Result<(), DbError> {
     Ok(())
 }
 
+// SQLite can recycle an existing WAL in place, even when its length
+// grows. Compare the old bytes too, writing only changed blocks and the
+// new tail. Never carry a WAL index across snapshots.
+fn sync_wal(mut source: &File, dest: PathBuf, size: u64) -> Result<(), DbError> {
+    let mut out = File::options().read(true).write(true).open(dest)?;
+    let mut remaining = out.metadata()?.len().min(size);
+    let mut old = [0; 16384];
+    let mut new = [0; 16384];
+    while remaining > 0 {
+        let n = remaining.min(old.len() as u64) as usize;
+        source.read_exact(&mut new[..n])?;
+        out.read_exact(&mut old[..n])?;
+        if old[..n] != new[..n] {
+            out.seek_relative(-(n as i64))?;
+            out.write_all(&new[..n])?;
+        }
+        remaining -= n as u64;
+    }
+    let tail = size - out.stream_position()?;
+    if std::io::copy(&mut source.take(tail), &mut out)? != tail {
+        return Err(DbError("store changed during snapshot".into()));
+    }
+    out.set_len(size)?;
+    Ok(())
+}
+
 // Even mode=ro can create SQLite sidecars. Immutable reads ignore pending WAL
 // frames, so give SQLite a private copy when there are frames to replay.
-fn snapshot_connection(store: &Store, force_copy: bool) -> Result<SnapshotConnection, DbError> {
+fn snapshot_connection(
+    store: &Store,
+    force_copy: bool,
+    previous: Option<tempfile::TempDir>,
+) -> Result<SnapshotConnection, DbError> {
     let frames = store.key.wal.as_ref().is_some_and(|w| w.len > 0);
     let dir = (force_copy || frames).then(private_dir).transpose()?;
     let uri = if let Some(dir) = &dir {
-        copy_snapshot(&store.db, dir.path().join("snapshot.db"))?;
-        if let Some(wal) = &store.wal {
-            copy_snapshot(wal, dir.path().join("snapshot.db-wal"))?;
+        let db = dir.path().join("snapshot.db");
+        let wal = dir.path().join("snapshot.db-wal");
+        if let (Some(prev), Some(source), Some(stamp)) = (previous, &store.wal, &store.key.wal) {
+            std::fs::rename(prev.path().join("snapshot.db"), &db)?;
+            std::fs::rename(prev.path().join("snapshot.db-wal"), &wal)?;
+            sync_wal(source, wal, stamp.len)?;
+        } else {
+            copy_snapshot(&store.db, db)?;
+            if let Some(source) = &store.wal {
+                copy_snapshot(source, wal)?;
+            }
         }
         store.key.verify()?;
         dir.path().join("snapshot.db")
@@ -364,13 +423,18 @@ fn table_columns(conn: &Connection, table: &str) -> rusqlite::Result<HashSet<Str
     Ok(cols)
 }
 
-fn query(conn: &Connection) -> Result<DbSnapshot, DbError> {
+// Cache only digests and redacted output. A title can change without
+// updated_at moving, and token updates need not invalidate a title.
+type Titles = HashMap<[u8; 32], Option<String>>;
+
+fn query(conn: &Connection, titles: &mut Titles) -> Result<DbSnapshot, DbError> {
     let err = |e: rusqlite::Error| DbError(e.to_string());
     let present = table_columns(conn, "threads").map_err(err)?;
     if let Some(missing) = REQUIRED_COLUMNS.iter().find(|c| !present.contains(**c)) {
         return Err(DbError(format!("threads table missing column {missing}")));
     }
     let mut stmt = conn.prepare(&thread_select_sql(&present)).map_err(err)?;
+    let mut next = Titles::new();
     let threads = stmt
         .query_map([], |r| {
             let created_s: i64 = r.get("created_at")?;
@@ -379,11 +443,19 @@ fn query(conn: &Connection) -> Result<DbSnapshot, DbError> {
             let thread_source: Option<String> = r.get("thread_source")?;
             let spawn = source.as_deref().and_then(parse_spawn);
             Ok(ThreadRow {
-                task_summary: r
-                    .get_ref("title")?
-                    .as_str()
-                    .ok()
-                    .and_then(crate::task::title),
+                task_summary: r.get_ref("title")?.as_str().ok().and_then(|raw| {
+                    let key: [u8; 32] = ring::digest::digest(&ring::digest::SHA256, raw.as_bytes())
+                        .as_ref()
+                        .try_into()
+                        .unwrap();
+                    next.entry(key)
+                        .or_insert_with(|| {
+                            titles
+                                .remove(&key)
+                                .unwrap_or_else(|| crate::task::title(raw))
+                        })
+                        .clone()
+                }),
                 id: r.get("id")?,
                 rollout_path: r.get("rollout_path")?,
                 created_ms: r
@@ -433,6 +505,7 @@ fn query(conn: &Connection) -> Result<DbSnapshot, DbError> {
             rows
         }
     };
+    *titles = next;
     Ok(DbSnapshot {
         threads,
         edges,
@@ -495,7 +568,7 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
         let fixture =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/state_fixture.sqlite");
-        let conn = snapshot_connection(&Store::open(&fixture).unwrap(), true).unwrap();
+        let conn = snapshot_connection(&Store::open(&fixture).unwrap(), true, None).unwrap();
         let dir = conn._dir.as_ref().unwrap().path();
         assert_eq!(dir.metadata().unwrap().mode() & 0o777, 0o700);
         assert_eq!(
@@ -567,6 +640,79 @@ mod tests {
         writer.execute_batch("INSERT INTO t VALUES(4)").unwrap();
         assert_eq!(read(), 7);
         assert_eq!(calls.get(), 4);
+    }
+
+    #[test]
+    fn wal_updates_reuse_private_base_and_invalidate_by_title_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+            CREATE TABLE threads(id, rollout_path, created_at, updated_at, cwd, title, tokens_used);
+            INSERT INTO threads VALUES('a','p',1,1,'/', 'First task',1)",
+            )
+            .unwrap();
+        let cache = CodexCache::default();
+        let read = || cache.read(&path).unwrap().threads.remove(0);
+        assert_eq!(read().task_summary.as_deref(), Some("First task"));
+        #[cfg(unix)]
+        let base_inode = || {
+            use std::os::unix::fs::MetadataExt;
+            cache
+                .state
+                .0
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .private
+                .as_ref()
+                .unwrap()
+                .path()
+                .join("snapshot.db")
+                .metadata()
+                .unwrap()
+                .ino()
+        };
+        #[cfg(unix)]
+        let original = base_inode();
+        writer
+            .execute_batch("UPDATE threads SET tokens_used=2")
+            .unwrap();
+        let row = read();
+        assert_eq!(row.tokens_used, 2);
+        assert_eq!(row.task_summary.as_deref(), Some("First task"));
+        #[cfg(unix)]
+        assert_eq!(base_inode(), original);
+        writer
+            .execute_batch("UPDATE threads SET title='Second task'")
+            .unwrap();
+        assert_eq!(read().task_summary.as_deref(), Some("Second task"));
+        assert_eq!(cache.titles.lock().unwrap().len(), 1);
+        writer
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); UPDATE threads SET title=NULL")
+            .unwrap();
+        assert_eq!(read().task_summary, None);
+        assert!(cache.titles.lock().unwrap().is_empty());
+        writer.execute_batch("DELETE FROM threads").unwrap();
+        assert!(cache.read(&path).unwrap().threads.is_empty());
+    }
+
+    #[test]
+    fn wal_sync_handles_in_place_rewrites_growth_and_truncation() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("src");
+        let dest = dir.path().join("dest");
+        std::fs::write(&dest, vec![0; 50000]).unwrap();
+        for size in [51000, 51000, 20000, 1] {
+            let mut bytes = vec![1; size];
+            bytes[0] = std::fs::read(&dest).unwrap()[0] + 1;
+            std::fs::write(&source, &bytes).unwrap();
+            sync_wal(&File::open(&source).unwrap(), dest.clone(), size as u64).unwrap();
+            assert!(std::fs::read(&dest).unwrap() == bytes);
+        }
     }
 
     #[test]

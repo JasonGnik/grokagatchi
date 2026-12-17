@@ -104,7 +104,7 @@ watchdog_smoke() (
   [[ -z $(parse_peer_online 100.64.0.4 <<< "$peers") ]]
 
   export PATH="$state/bin:$PATH"
-  printf '#!/bin/bash\nexit 1\n' > "$state/bin/dmesg"
+  printf '#!/bin/bash\ncat "$HOME/marker"\n' > "$state/bin/dmesg"
   printf '%s\n' '#!/bin/bash' "echo '{\"ok\":true}'" > "$state/bin/curl"
   # Substitute only the daemon arguments so /proc/PID/exe is a real managed binary.
   cp /bin/sleep "$TAILSCALED_BIN"
@@ -118,8 +118,8 @@ EOF
 #!/bin/bash
 [[ $1 == "--socket=$HOME/.grokagatchi/tailscale/tailscaled.sock" ]] || exit 1
 case "$2 $3" in
-  'status --json') cat "$HOME/status.json" ;;
-  'serve status') echo http://127.0.0.1:12345 ;;
+  'status --json') touch "$HOME/polled"; cat "$HOME/status.json" ;;
+  'serve status') [[ ! -f $HOME/broken ]] && echo http://127.0.0.1:12345 ;;
   'debug metrics')
     echo controlclient_map_response_message_other 99
     echo controlclient_map_response_message 42
@@ -140,6 +140,34 @@ EOF
   daemon=$!
   printf '%s\n' "$daemon" > "$(pid_file tailscaled)"
   log=$state/log/watchdog.log
+  WATCH_INTERVAL=1 TS_CONTROL_STALE_SECS=60 bash "$state/lib/watchdog.sh" >>"$log" 2>&1 &
+  wd=$!
+  trap 'kill "$wd" 2>/dev/null || true; wait "$wd" 2>/dev/null || true; stop_ours tailscaled' EXIT
+  for ((i=0; i<60; i++)); do
+    [[ -f $HOME/polled ]] && break
+    sleep 0.1
+  done
+  [[ -f $HOME/polled ]]
+  echo 'virtual machine fork 1' > "$HOME/marker"
+  for ((i=0; i<60; i++)); do
+    grep -q 'resume: tailscaled healthy, kept' "$log" && break
+    sleep 0.1
+  done
+  sleep 1.3
+  [[ $(grep -c 'resume: tailscaled healthy, kept' "$log") == 1 ]]
+  [[ $(read_pid tailscaled) == "$daemon" && ! -f $HOME/starts ]]
+  touch "$HOME/broken"
+  echo 'virtual machine fork 2' > "$HOME/marker"
+  for ((i=0; i<60; i++)); do
+    [[ -s $HOME/starts ]] && break
+    sleep 0.1
+  done
+  grep -q 'restarting tailscaled reason=vm_resumed' "$log"
+  [[ $(cat "$HOME/starts") == start ]]
+  kill "$wd"
+  wait "$wd" || true
+  rm "$HOME/broken" "$HOME/starts"
+  daemon=$(read_pid tailscaled)
   WATCH_INTERVAL=1 TS_CONTROL_STALE_SECS=3 bash "$state/lib/watchdog.sh" >>"$log" 2>&1 &
   wd=$!
   trap 'kill "$wd" 2>/dev/null || true; wait "$wd" 2>/dev/null || true; stop_ours tailscaled' EXIT

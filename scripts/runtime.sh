@@ -210,7 +210,7 @@ stop_ours() {
 }
 
 health_body() {
-  curl -q -fsS --noproxy "*" --max-time 2 "http://127.0.0.1:${BIND_PORT:?}/health" 2>/dev/null
+  curl -q -fsS --noproxy "*" --max-time 5 "http://127.0.0.1:${BIND_PORT:?}/health" 2>/dev/null
 }
 
 health_ok() {
