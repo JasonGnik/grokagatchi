@@ -2,7 +2,7 @@
 
 use super::finish::{finish, Observed};
 use super::{absent, SessionSource, SnapshotRequest, SourceHealth, SourceSnapshot};
-use crate::db::open_read_only;
+use crate::db;
 use crate::naming::BotMap;
 use crate::phrase::Observation;
 use crate::redact::clean;
@@ -14,10 +14,11 @@ use codex_live_types::{
 use rusqlite::Connection;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub struct OpenCodeSource {
+    pub cache: db::SnapshotCache<Vec<Observed>>,
     pub db_path: PathBuf,
     pub workspace: PathBuf,
     pub bots: BotMap,
@@ -32,8 +33,9 @@ impl SessionSource for OpenCodeSource {
         if !self.installed() {
             return absent(Provider::OpenCode);
         }
-        match read_rows(&self.db_path) {
-            Ok((rows, total)) => SourceSnapshot {
+        match self.cache.read(&self.db_path, read_rows) {
+            Ok(rows) => SourceSnapshot {
+                threads_total: rows.len() as u32,
                 present: true,
                 agents: finish(
                     Provider::OpenCode,
@@ -43,7 +45,6 @@ impl SessionSource for OpenCodeSource {
                     &self.workspace,
                     false,
                 ),
-                threads_total: total,
                 rate_limits: None,
                 processes: Vec::new(),
                 status: status(true, None),
@@ -63,9 +64,10 @@ impl SessionSource for OpenCodeSource {
         let present = self.installed();
         SourceHealth {
             present,
-            store_readable: !self.db_path.exists() || open_read_only(&self.db_path).is_ok(),
+            store_readable: !self.db_path.try_exists().unwrap_or(true)
+                || db::is_readable(&self.db_path),
             sessions_dir: true,
-            process_scan: false,
+            process_scan: None,
             warning: None,
         }
     }
@@ -87,11 +89,10 @@ fn status(ok: bool, error: Option<String>) -> SourceStatus {
     }
 }
 
-fn read_rows(path: &Path) -> rusqlite::Result<(Vec<Observed>, u32)> {
-    let conn = open_read_only(path).map_err(|_| rusqlite::Error::InvalidQuery)?;
-    let mut rows = sessions(&conn)?;
-    let todos = todos(&conn)?;
-    let parts = parts(&conn)?;
+fn read_rows(conn: &Connection) -> Result<Vec<Observed>, db::DbError> {
+    let mut rows = sessions(conn)?;
+    let todos = todos(conn)?;
+    let parts = parts(conn)?;
     for row in &mut rows {
         if let Some(steps) = todos.get(&row.id) {
             row.observation.steps = steps.clone();
@@ -100,8 +101,7 @@ fn read_rows(path: &Path) -> rusqlite::Result<(Vec<Observed>, u32)> {
             apply_parts(row, events);
         }
     }
-    let total = rows.len() as u32;
-    Ok((rows, total))
+    Ok(rows)
 }
 
 fn sessions(conn: &Connection) -> rusqlite::Result<Vec<Observed>> {
@@ -367,9 +367,36 @@ mod tests {
     }
 
     #[test]
+    fn health_skips_wal_and_snapshots_reuse_parsed_rows() {
+        let dir = fixture_db();
+        let source = OpenCodeSource {
+            cache: Default::default(),
+            db_path: dir.path().join("opencode.db"),
+            workspace: "/workspace".into(),
+            bots: BotMap::defaults(),
+        };
+        let writer = Connection::open(&source.db_path).unwrap();
+        writer
+            .execute_batch("PRAGMA journal_mode=WAL; DELETE FROM session WHERE id='s2'")
+            .unwrap();
+        let start = db::SNAPSHOTS.get();
+        assert!(source.health().store_readable);
+        assert_eq!(db::SNAPSHOTS.get(), start);
+        assert_eq!(source.snapshot(&req()).threads_total, 1);
+        let mut later = req();
+        later.now_ms += 2 * later.window_ms;
+        assert!(source.snapshot(&later).agents.is_empty());
+        assert_eq!(db::SNAPSHOTS.get(), start + 1);
+        writer.execute_batch("DELETE FROM session").unwrap();
+        assert_eq!(source.snapshot(&req()).threads_total, 0);
+        assert_eq!(db::SNAPSHOTS.get(), start + 2);
+    }
+
+    #[test]
     fn fixture_counts_usage_and_drops_prompts() {
         let dir = fixture_db();
         let source = OpenCodeSource {
+            cache: Default::default(),
             db_path: dir.path().join("opencode.db"),
             workspace: "/workspace".into(),
             bots: BotMap::defaults(),
@@ -402,7 +429,7 @@ mod tests {
     fn read_only_open_refuses_missing_writes() {
         let dir = fixture_db();
         let path = dir.path().join("opencode.db");
-        let conn = open_read_only(&path).unwrap();
+        let conn = db::open_read_only(&path).unwrap();
         let err = conn
             .execute("CREATE TABLE should_fail (id integer)", [])
             .expect_err("read-only connection must not write");

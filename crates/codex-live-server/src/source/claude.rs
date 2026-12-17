@@ -158,7 +158,7 @@ impl SessionSource for ClaudeSource {
             present: dir.is_dir(),
             store_readable: dir.is_dir(),
             sessions_dir: dir.is_dir(),
-            process_scan: self.proc_root.as_deref().is_some_and(procfs::proc_readable),
+            process_scan: Some(self.proc_root.as_deref().is_some_and(procfs::proc_readable)),
             warning: None,
         }
     }

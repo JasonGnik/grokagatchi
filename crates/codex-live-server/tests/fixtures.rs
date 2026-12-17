@@ -25,6 +25,7 @@ fn repo() -> PathBuf {
 
 fn source(proc_root: Option<PathBuf>, sessions: Option<PathBuf>) -> CodexSource {
     CodexSource {
+        cache: Default::default(),
         rollouts: Default::default(),
         db_path: repo().join("fixtures/state_fixture.sqlite"),
         sessions_dir: sessions.unwrap_or_else(|| repo().join("fixtures/sessions")),
@@ -527,6 +528,30 @@ async fn health_distinguishes_missing_codex_inputs_from_a_broken_index() {
     let h = check().await;
     assert!(!h.ok && !h.db_readable);
     assert!(h.warnings[0].contains("Cannot read"));
+}
+
+#[tokio::test]
+async fn health_counts_only_sources_that_scan_processes() {
+    use codex_live_server::source::opencode::OpenCodeSource;
+
+    let proc = empty_proc();
+    for available in [true, false] {
+        let codex = source(available.then(|| proc.path().into()), None);
+        let opencode = OpenCodeSource {
+            cache: Default::default(),
+            db_path: proc.path().join("opencode.db"),
+            workspace: codex.workspace.clone(),
+            bots: codex.bots.clone(),
+        };
+        assert!(opencode.health().present);
+        let state = AppState::new(
+            Config::parse_from(["server"]),
+            vec![Box::new(codex), Box::new(opencode)],
+        );
+        let (_, _, body) = get(state, "/health").await;
+        let health: codex_live_types::Health = serde_json::from_str(&body).unwrap();
+        assert_eq!(health.process_scan, available);
+    }
 }
 
 #[tokio::test]

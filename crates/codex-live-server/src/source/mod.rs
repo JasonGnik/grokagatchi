@@ -70,7 +70,8 @@ pub struct SourceHealth {
     pub present: bool,
     pub store_readable: bool,
     pub sessions_dir: bool,
-    pub process_scan: bool,
+    /// None for providers that do not scan processes.
+    pub process_scan: Option<bool>,
     /// Non-secret setup or cloud problem surfaced on `/health`.
     pub warning: Option<String>,
 }
