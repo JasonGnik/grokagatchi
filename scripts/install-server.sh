@@ -47,12 +47,17 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 source "$ROOT/scripts/runtime.sh"
 # shellcheck disable=SC1091
 source "$ROOT/scripts/platform.sh"
+# shellcheck disable=SC1091
+source "$ROOT/scripts/ensure-running.sh"
+# shellcheck disable=SC1091
+source "$ROOT/scripts/autostart.sh"
 require_python
 
 usage() {
   cat <<'EOF'
 usage: scripts/install-server.sh [options]
 
+  --no-autostart    skip boot hook registration
   --no-tunnel       start the server and the watchdog, skip Tailscale
   --tunnel          start Tailscale even when an earlier run saved --no-tunnel
   --hostname NAME   tailnet machine name (default grokagatchi)
@@ -75,6 +80,7 @@ EOF
 BIND="${GROKAGATCHI_BIND:-${BIND:-127.0.0.1:8787}}"
 HOSTNAME="${GROKAGATCHI_HOSTNAME:-grokagatchi}"
 TUNNEL=1
+AUTOSTART=1
 UPDATE=0
 FORCE_REAUTH=0
 VERSION="${GROKAGATCHI_VERSION:-latest}"
@@ -93,6 +99,7 @@ while [[ $# -gt 0 ]]; do
       [[ -n ${2:-} && $2 != --* && $2 != *[[:cntrl:]]* ]] || die "$1 needs a value" ;;
   esac
   case "$1" in
+    --no-autostart) AUTOSTART=0; shift ;;
     --no-tunnel) TUNNEL=0; TUNNEL_SET=1; shift ;;
     --tunnel) TUNNEL=1; TUNNEL_SET=1; shift ;;
     --update) UPDATE=1; shift ;;
@@ -508,7 +515,9 @@ ensure_login_and_serve() {
   fi
 }
 
-ensure_watchdog() {
+# Keep the parent install lock while fd 9 in this subshell guards starts.
+ensure_watchdog() (
+  lock_watchdog || die "could not lock watchdog"
   local dest_rt dest_wd pid changed=0
   dest_rt="${GROKAGATCHI_STATE}/lib/runtime.sh"
   dest_wd="${GROKAGATCHI_STATE}/lib/watchdog.sh"
@@ -519,18 +528,17 @@ ensure_watchdog() {
   fi
   copy_if_changed "$ROOT/scripts/runtime.sh" "$dest_rt"
   copy_if_changed "$ROOT/scripts/watchdog.sh" "$dest_wd"
-  pid=$(read_pid watchdog)
-  if [[ $changed -eq 0 ]] && managed_pid watchdog "$pid"; then
+  if find_watchdog && [[ $changed -eq 0 ]]; then
     say "watchdog already running"
     return 0
   fi
-  stop_ours watchdog
+  stop_watchdog
   say "starting watchdog"
-  spawn_detached "$(pid_file watchdog)" "${GROKAGATCHI_STATE}/log/watchdog.log" "$dest_wd"
+  start_watchdog || die "watchdog did not start"
   sleep 0.2
   pid=$(read_pid watchdog)
   pid_alive "$pid" || die "watchdog exited immediately"
-}
+)
 
 write_env_if_changed
 write_install_marker
@@ -550,3 +558,7 @@ else
 fi
 ensure_watchdog
 print_status
+if [[ $AUTOSTART == 1 ]]; then
+  copy_if_changed "$ROOT/scripts/ensure-running.sh" "$GROKAGATCHI_STATE/lib/ensure-running.sh"
+  register_autostart
+fi

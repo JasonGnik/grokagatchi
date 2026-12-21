@@ -32,7 +32,13 @@ if ! state_is_ours; then
 fi
 
 load_env || die "refusing to remove invalid installation"
-stop_ours watchdog
+# shellcheck disable=SC1091
+source "$ROOT/ensure-running.sh"
+# shellcheck disable=SC1091
+source "$ROOT/autostart.sh"
+lock_watchdog || die "could not lock watchdog"
+remove_autostart
+find_watchdog && stop_watchdog
 
 if [[ $TUNNEL == 1 && -S $TS_SOCKET ]] && managed_pid tailscaled "$(read_pid tailscaled)"; then
   if command -v timeout >/dev/null 2>&1; then

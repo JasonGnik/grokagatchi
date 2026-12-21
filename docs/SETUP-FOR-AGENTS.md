@@ -9,6 +9,8 @@ cd grokagatchi
 
 Choose one mode. The installer verifies the server against `SHA256SUMS`, starts it on loopback and installs a watchdog.
 
+The installer sets the server to start again after a reboot using available user hooks (systemd and XDG autostart on Linux, LaunchAgent on macOS, and cron where available). Desktop hooks wait for login. Use `--no-autostart` to skip registration. `bash scripts/uninstall.sh` removes the hooks.
+
 - **Local preview or your own private tunnel** · Run `bash scripts/install-server.sh --no-tunnel --bind 127.0.0.1:18787`, then [verify](#verify). Expect `tunnel=skipped`. For laptop access, forward the port privately and use the laptop end in **Settings → Advanced**.
 - **Remote with Tailscale** · Run `bash scripts/install-server.sh`, then follow [pairing](#pairing). Agents setting up remote access for someone should complete pairing and [relay the laptop steps](#relay-to-the-user) unless asked for local-only setup or a separate tunnel.
 
