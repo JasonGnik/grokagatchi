@@ -18,6 +18,11 @@ HOME=$(mktemp -d)
 export HOME
 export TMPDIR="$HOME" WORKSPACE="$HOME/workspace" PROC_ROOT="$HOME/proc" CODEX_CLOUD=off
 mkdir -p "$WORKSPACE" "$PROC_ROOT/1"
+# HOME alone does not isolate the user's crontab or systemd manager.
+mkdir "$HOME/hooks"
+ln -s /bin/false "$HOME/hooks/systemctl"
+ln -s /bin/false "$HOME/hooks/crontab"
+export PATH="$HOME/hooks:$PATH"
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 if [[ ${2:-} != --watchdog-only ]]; then

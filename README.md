@@ -78,6 +78,8 @@ bash scripts/install-server.sh
 
 If your projects live outside `/workspace`, add `--workspace "$HOME/code"` with your project parent folder.
 
+The installer sets the server to start again after a reboot using available user hooks (systemd and XDG autostart on Linux, LaunchAgent on macOS, and cron where available). Desktop hooks wait for login. Use `--no-autostart` to skip registration. `bash scripts/uninstall.sh` removes the hooks.
+
 For Tailscale, [install it on your laptop](https://tailscale.com/download), sign in and privately open the installer’s one-time `login_url` with that account. Run `bash scripts/status.sh` on the box. Once online, check `account=` matches the laptop. On the welcome screen, choose **Watch on another machine**. In **Advanced**, paste the HTTPS `tailnet_url` → **Test → Save**.
 
 Anyone on your tailnet can read the feed until you [restrict TCP 443](#private-access). Keep the loopback port private.
